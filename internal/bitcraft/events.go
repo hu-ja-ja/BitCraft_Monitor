@@ -1,0 +1,377 @@
+package bitcraft
+
+import (
+	"time"
+
+	"github.com/hu-ja-ja/BitCraft_Monitor/internal/relay"
+)
+
+// EventKind is a user-facing notification.
+type EventKind int
+
+const (
+	EventStaminaFull EventKind = iota
+	EventPassiveDone
+	EventCraftDone
+	EventGatherDone
+	EventTravelDone
+)
+
+// Event is a notification candidate.
+type Event struct {
+	Kind         EventKind
+	AccountID    uint64
+	RecipeID     int
+	Building     uint64
+	BuildingName string
+	TargetName   string
+	Count        int
+	Value        float64
+	Max          float64
+}
+
+type passiveCandidate struct {
+	account      uint64
+	building     uint64
+	buildingName string
+	recipe       int
+}
+
+// DetectEvents turns one transaction's row changes into notifications.
+func DetectEvents(changes []Change, st *Store, static *Static, tracked map[uint64]bool, now time.Time) []Event {
+	var events []Event
+	passive := map[[2]uint64]*passiveCandidate{}
+
+	for _, ch := range changes {
+		switch ch.Table {
+		case "stamina_state":
+			if !tracked[ch.Key] || ch.Before == nil || ch.After == nil {
+				continue
+			}
+			before, ok1 := relay.ToFloat64(ch.Before["stamina"])
+			after, ok2 := relay.ToFloat64(ch.After["stamina"])
+			max := maxStamina(st, ch.Key)
+			if ok1 && ok2 && max > 0 && before < max && after >= max {
+				events = append(events, Event{Kind: EventStaminaFull, AccountID: ch.Key, Value: after, Max: max})
+			}
+
+		case "passive_craft_state":
+			after := ch.After
+			owner := ownerOf(ch)
+			if after == nil || !tracked[owner] {
+				continue
+			}
+			status, _ := relay.EnumIndex(after["status"])
+			if status != PassiveComplete {
+				continue
+			}
+			if ch.Before != nil {
+				old, _ := relay.EnumIndex(ch.Before["status"])
+				if old == PassiveComplete {
+					continue
+				}
+			}
+			building, _ := relay.ToUint64(after["building_entity_id"])
+			recipe, _ := relay.ToInt(after["recipe_id"])
+			key := [2]uint64{owner, uint64(recipe)}
+			if passive[key] == nil {
+				passive[key] = &passiveCandidate{
+					account:      owner,
+					building:     building,
+					buildingName: buildingName(st, static, after),
+					recipe:       recipe,
+				}
+			}
+
+		case "progressive_action_state":
+			row := ch.After
+			if row == nil {
+				// A finished project can be removed in the same transaction
+				// that removes the action row; its last state is Before.
+				row = ch.Before
+			}
+			if row == nil {
+				continue
+			}
+			owner := ownerOf(ch)
+			recipeID, _ := relay.ToInt(row["recipe_id"])
+			count, _ := relay.ToInt(row["craft_count"])
+			progress, _ := relay.ToInt(row["progress"])
+			recipe, ok := static.Recipe(recipeID)
+			if !ok || recipe.Actions <= 0 || count <= 0 {
+				continue
+			}
+			total := recipe.Actions * count
+			if progress < total {
+				continue
+			}
+			if ch.After == nil && st.Completed(ch.Key) {
+				// The project was already reported complete; this is the
+				// collection that removes its row.
+				continue
+			}
+			if ch.After != nil && ch.Before != nil {
+				old, _ := relay.ToInt(ch.Before["progress"])
+				if old >= total {
+					continue
+				}
+			}
+			building, _ := relay.ToUint64(row["building_entity_id"])
+			buildingName := buildingName(st, static, row)
+			accounts := map[uint64]bool{}
+			if tracked[owner] {
+				accounts[owner] = true
+			}
+			for _, worker := range craftWorkers(st, building, recipeID, tracked) {
+				accounts[worker] = true
+			}
+			for account := range accounts {
+				events = append(events, Event{
+					Kind:         EventCraftDone,
+					AccountID:    account,
+					RecipeID:     recipeID,
+					Building:     building,
+					BuildingName: buildingName,
+				})
+			}
+			st.MarkCompleted(ch.Key)
+
+		case "resource_health_state":
+			before, ok1 := resourceHealth(ch.Before)
+			after, ok2 := resourceHealth(ch.After)
+			if !ok1 || before <= 0 || (ok2 && after > 0) {
+				continue
+			}
+			owner := extractOwnerFromChanges(changes, ch.Key, tracked)
+			if owner == 0 {
+				owner = extractOwner(st, ch.Key, tracked)
+			}
+			if owner == 0 {
+				continue
+			}
+			name := resourceNameFromChanges(changes, static, ch.Key)
+			if name == "" {
+				name = resourceName(st, static, ch.Key)
+			}
+			events = append(events, Event{
+				Kind:       EventGatherDone,
+				AccountID:  owner,
+				Building:   ch.Key,
+				TargetName: name,
+			})
+
+		}
+	}
+
+	for _, c := range passive {
+		if hasOpenPassive(st, c.account, c.recipe) {
+			continue
+		}
+		events = append(events, Event{
+			Kind:         EventPassiveDone,
+			AccountID:    c.account,
+			RecipeID:     c.recipe,
+			Building:     c.building,
+			BuildingName: c.buildingName,
+			Count:        completedPassives(st, c.account, c.recipe),
+		})
+	}
+	return events
+}
+
+func ownerOf(ch Change) uint64 {
+	if ch.After != nil {
+		if id, ok := relay.ToUint64(ch.After["owner_entity_id"]); ok {
+			return id
+		}
+	}
+	if ch.Before != nil {
+		id, _ := relay.ToUint64(ch.Before["owner_entity_id"])
+		return id
+	}
+	return 0
+}
+
+func maxStamina(st *Store, account uint64) float64 {
+	row, ok := st.Row("character_stats_state", account)
+	if !ok {
+		return 0
+	}
+	values, ok := row["values"].([]any)
+	if !ok || len(values) < 2 {
+		return 0
+	}
+	max, _ := relay.ToFloat64(values[1])
+	return max
+}
+
+func resourceHealth(row relay.Row) (float64, bool) {
+	if row == nil {
+		return 0, false
+	}
+	return relay.ToFloat64(row["health"])
+}
+
+func extractOwner(st *Store, target uint64, tracked map[uint64]bool) uint64 {
+	for _, row := range st.Rows("player_action_state") {
+		owner, _ := relay.ToUint64(row["entity_id"])
+		if !tracked[owner] {
+			continue
+		}
+		action, _ := relay.EnumIndex(row["action_type"])
+		if action != 4 {
+			continue
+		}
+		t, ok := optionValue(row["target"])
+		if !ok {
+			continue
+		}
+		if id, ok := relay.ToUint64(t); ok && id == target {
+			return owner
+		}
+	}
+	return 0
+}
+
+// extractOwnerFromChanges reads the extract action as it was before the
+// transaction. The server ends the action in the same transaction that
+// removes the depleted node, so the store no longer has it.
+func extractOwnerFromChanges(changes []Change, target uint64, tracked map[uint64]bool) uint64 {
+	for _, ch := range changes {
+		if ch.Table != "player_action_state" {
+			continue
+		}
+		for _, row := range []relay.Row{ch.Before, ch.After} {
+			if row == nil {
+				continue
+			}
+			owner, _ := relay.ToUint64(row["entity_id"])
+			if !tracked[owner] {
+				continue
+			}
+			action, _ := relay.EnumIndex(row["action_type"])
+			if action != 4 {
+				continue
+			}
+			t, ok := optionValue(row["target"])
+			if !ok {
+				continue
+			}
+			if id, ok := relay.ToUint64(t); ok && id == target {
+				return owner
+			}
+		}
+	}
+	return 0
+}
+
+func resourceName(st *Store, static *Static, target uint64) string {
+	state, ok := st.Row("resource_state", target)
+	if !ok {
+		return ""
+	}
+	resourceID, ok := relay.ToInt(state["resource_id"])
+	if !ok {
+		return ""
+	}
+	res, ok := static.Resource(resourceID)
+	if !ok {
+		return ""
+	}
+	return res.Name
+}
+
+// resourceNameFromChanges reads the node's description from the row as it
+// was before the transaction, when the depletion removes it.
+func resourceNameFromChanges(changes []Change, static *Static, target uint64) string {
+	for _, ch := range changes {
+		if ch.Table != "resource_state" {
+			continue
+		}
+		for _, row := range []relay.Row{ch.Before, ch.After} {
+			if row == nil {
+				continue
+			}
+			resourceID, ok := relay.ToInt(row["resource_id"])
+			if !ok {
+				continue
+			}
+			if res, ok := static.Resource(resourceID); ok {
+				return res.Name
+			}
+		}
+	}
+	return ""
+}
+
+// craftWorkers are the tracked accounts currently crafting the given recipe
+// at a building, including public projects owned by someone else.
+func craftWorkers(st *Store, building uint64, recipe int, tracked map[uint64]bool) []uint64 {
+	seen := map[uint64]bool{}
+	for _, row := range st.Rows("player_action_state") {
+		owner, _ := relay.ToUint64(row["entity_id"])
+		if !tracked[owner] {
+			continue
+		}
+		action, _ := relay.EnumIndex(row["action_type"])
+		if action != 20 {
+			continue
+		}
+		t, ok := optionValue(row["target"])
+		if !ok {
+			continue
+		}
+		if id, ok := relay.ToUint64(t); !ok || id != building {
+			continue
+		}
+		r, ok := optionValue(row["recipe_id"])
+		if !ok {
+			continue
+		}
+		if id, ok := relay.ToInt(r); !ok || id != recipe {
+			continue
+		}
+		seen[owner] = true
+	}
+	for id := range tracked {
+		if b, r, at, ok := st.LastCraft(id); ok && b == building && r == recipe && time.Since(at) < 2*time.Minute {
+			seen[id] = true
+		}
+	}
+	out := make([]uint64, 0, len(seen))
+	for id := range seen {
+		out = append(out, id)
+	}
+	return out
+}
+
+// hasOpenPassive reports whether the account still has queued or processing
+// crafts of the recipe. One notification per item follows its slowest entry.
+func hasOpenPassive(st *Store, account uint64, recipe int) bool {
+	for _, row := range st.RowsWhere("passive_craft_state", "owner_entity_id", account) {
+		if r, _ := relay.ToInt(row["recipe_id"]); r != recipe {
+			continue
+		}
+		status, _ := relay.EnumIndex(row["status"])
+		if status == PassiveQueued || status == PassiveProcessing {
+			return true
+		}
+	}
+	return false
+}
+
+// completedPassives counts the account's finished, uncollected crafts of the
+// recipe. Earlier ones of the queue finished in transactions that stayed
+// silent, so their rows carry the batch size.
+func completedPassives(st *Store, account uint64, recipe int) int {
+	n := 0
+	for _, row := range st.RowsWhere("passive_craft_state", "owner_entity_id", account) {
+		if r, _ := relay.ToInt(row["recipe_id"]); r != recipe {
+			continue
+		}
+		if status, _ := relay.EnumIndex(row["status"]); status == PassiveComplete {
+			n++
+		}
+	}
+	return max(n, 1)
+}

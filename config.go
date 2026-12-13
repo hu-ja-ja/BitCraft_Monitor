@@ -1,0 +1,137 @@
+package main
+
+import (
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"sync"
+	"time"
+
+	"github.com/egoist/mygo/i18n"
+	"github.com/hu-ja-ja/BitCraft_Monitor/internal/bitcraft"
+)
+
+// Config is the persisted user configuration.
+type Config struct {
+	Accounts      []bitcraft.Account `json:"accounts"`
+	Notifications NotificationPrefs  `json:"notifications"`
+	Panel         PanelPrefs         `json:"panel"`
+	Locale        string             `json:"locale"`
+}
+
+// NotificationPrefs lets each notification kind be turned off.
+type NotificationPrefs struct {
+	Stamina bool `json:"stamina"`
+	Passive bool `json:"passive"`
+	Active  bool `json:"active"`
+	Travel  bool `json:"travel"`
+}
+
+// PanelPrefs is the overlay's appearance and behavior.
+type PanelPrefs struct {
+	Opacity     float64 `json:"opacity"`
+	AlwaysOnTop bool    `json:"always_on_top"`
+	Locked      bool    `json:"locked"`
+	Positioned  bool    `json:"positioned"`
+	Health      bool    `json:"health"`
+}
+
+func defaultConfig() Config {
+	return Config{
+		Notifications: NotificationPrefs{Stamina: true, Passive: true, Active: true, Travel: true},
+		Panel:         PanelPrefs{Opacity: 0.82, AlwaysOnTop: true, Health: true},
+	}
+}
+
+// settingsStore serializes config reads and writes.
+type settingsStore struct {
+	mu   sync.Mutex
+	path string
+	cfg  Config
+	log  *slog.Logger
+}
+
+func loadSettings(path string, log *slog.Logger) *settingsStore {
+	s := &settingsStore{path: path, cfg: defaultConfig(), log: log}
+	b, err := os.ReadFile(path)
+	switch {
+	case err == nil:
+		if err := json.Unmarshal(b, &s.cfg); err != nil {
+			s.warn("config unreadable; keeping a backup", err)
+			if err := os.Rename(path, path+".bak"); err != nil {
+				s.warn("config backup failed", err)
+			}
+			s.cfg = defaultConfig()
+		}
+	case errors.Is(err, os.ErrNotExist):
+	default:
+		s.warn("config read failed", err)
+	}
+	if s.cfg.Locale != "" && i18n.Normalize(s.cfg.Locale) == "" {
+		if s.log != nil {
+			s.log.Warn("config locale is not a language tag", "path", path, "locale", s.cfg.Locale)
+		}
+		s.cfg.Locale = ""
+	}
+	if s.cfg.Panel.Opacity < 0.35 {
+		s.cfg.Panel.Opacity = 0.35
+	}
+	if s.cfg.Panel.Opacity > 1 {
+		s.cfg.Panel.Opacity = 1
+	}
+	return s
+}
+
+func (s *settingsStore) warn(msg string, err error) {
+	if s.log != nil {
+		s.log.Warn(msg, "path", s.path, "err", err)
+	}
+}
+
+func (s *settingsStore) Get() Config {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.cfg
+}
+
+func (s *settingsStore) Update(fn func(*Config)) {
+	s.mu.Lock()
+	fn(&s.cfg)
+	s.saveLocked()
+	s.mu.Unlock()
+}
+
+func (s *settingsStore) SetAccounts(accounts []bitcraft.Account) {
+	s.mu.Lock()
+	s.cfg.Accounts = append([]bitcraft.Account(nil), accounts...)
+	s.saveLocked()
+	s.mu.Unlock()
+}
+
+func (s *settingsStore) saveLocked() {
+	b, err := json.MarshalIndent(s.cfg, "", "  ")
+	if err != nil {
+		s.warn("config encode failed", err)
+		return
+	}
+	if err := os.MkdirAll(filepath.Dir(s.path), 0o755); err != nil {
+		s.warn("config directory failed", err)
+		return
+	}
+	tmp := s.path + ".tmp"
+	for attempt := 0; attempt < 3; attempt++ {
+		if err := os.WriteFile(tmp, b, 0o644); err != nil {
+			s.warn("config write failed", err)
+			time.Sleep(10 * time.Millisecond)
+			continue
+		}
+		if err := os.Rename(tmp, s.path); err == nil {
+			return
+		} else {
+			s.warn("config rename failed", err)
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+}

@@ -1,0 +1,22 @@
+[tools]
+go = "1.27.5"
+
+[tasks.dev]
+description = "Run the app with live reload"
+run = "go tool mygo dev"
+
+[tasks.build]
+description = "Build the app"
+run = "go tool mygo build"
+
+[tasks.test]
+description = "Run tests"
+run = "go test ./..."
+
+[tasks.fmt]
+description = "Format Go code"
+run = "go fmt ./..."
+
+[tasks.generate]
+description = "Generate mygo bindings and locales"
+run = "go tool mygo generate"

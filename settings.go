@@ -1,0 +1,329 @@
+package main
+
+import (
+	"fmt"
+	"strconv"
+
+	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"github.com/hu-ja-ja/BitCraft_Monitor/internal/bitcraft"
+	"github.com/hu-ja-ja/BitCraft_Monitor/internal/relay"
+	"github.com/hu-ja-ja/BitCraft_Monitor/locales"
+)
+
+type prefs struct {
+	opacity     float64
+	alwaysOnTop bool
+	locked      bool
+	showHealth  bool
+	locale      string
+	stamina     bool
+	passive     bool
+	active      bool
+	travel      bool
+}
+
+func (a *App) settingsView() {
+	ui.Current().Root().Style(s.Background(cDark))
+	accounts := a.accounts
+
+	ui.Watch(func() prefs {
+		return prefs{
+			opacity:     a.opacity.Get(),
+			alwaysOnTop: a.alwaysOnTop.Get(),
+			locked:      a.locked.Get(),
+			showHealth:  a.showHealth.Get(),
+			locale:      a.locale.Get(),
+			stamina:     a.notifyStamina.Get(),
+			passive:     a.notifyPassive.Get(),
+			active:      a.notifyActive.Get(),
+			travel:      a.notifyTravel.Get(),
+		}
+	}, func(p, prev prefs) {
+		if prev == (prefs{}) {
+			return
+		}
+		a.applyPrefs(p, prev)
+	})
+
+	ui.Column().Style(
+		s.Width(s.Fill), s.Height(s.Fill),
+		s.Background(cDark), s.Font(fontUI), s.FontSize(12), s.TextColor(cText),
+	).Children(func() {
+		ui.Row().Style(
+			s.Height(46), s.Padding(0, 16), s.Gap(10), s.Align(s.Center),
+			s.BorderWidth(0, 0, 1, 0), s.BorderColor(cBorder),
+		).Children(func() {
+			ui.Box().Style(s.Width(10), s.Height(20), s.Background(cAccent))
+			ui.Text(locales.SettingsTitle).Style(
+				s.FontSize(14), s.FontWeight(s.Bold), s.LetterSpacing(1),
+			)
+			ui.Text("v" + appVersion).Style(faintStyle)
+			ui.Spacer()
+			ui.Text(func() string {
+				if a.snap.Get().Relay == relay.StateLive {
+					return locales.RelayConnected()
+				}
+				return locales.RelayConnecting()
+			}).Style(s.Dynamic(func() s.Attr {
+				c := cMuted
+				if a.snap.Get().Relay == relay.StateLive {
+					c = cSuccess
+				}
+				return s.TextColor(c)
+			}))
+		})
+
+		ui.ScrollView().Style(s.Grow(1), s.Padding(16), s.Gap(12)).Children(func() {
+			a.accountsSection(accounts)
+			a.notificationsSection()
+			a.appearanceSection()
+			a.statusSection()
+		})
+	})
+}
+
+func (a *App) accountsSection(accounts *ui.Signal[[]bitcraft.AccountView]) {
+	ui.Column().Style(sectionStyle).Children(func() {
+		ui.Row().Style(s.Align(s.Center)).Children(func() {
+			ui.Text(locales.AccountsSection).Style(labelStyle)
+			ui.Spacer()
+			ui.Text(func() string { return strconv.Itoa(len(accounts.Get())) }).Style(monoStyle)
+		})
+		ui.Text(locales.AccountsHint).Style(mutedStyle)
+
+		ui.Show(func() bool { return len(accounts.Get()) == 0 }, func() {
+			ui.Text(locales.NoAccountsSettings).Style(faintStyle)
+		})
+
+		ui.For(accounts, func(v bitcraft.AccountView) uint64 { return v.EntityID }, func(v bitcraft.AccountView) {
+			ui.Row().Style(
+				s.Gap(8), s.Align(s.Center), s.Padding(6),
+				s.BorderWidth(1), s.BorderColor(cBorder),
+			).Children(func() {
+				ui.Box().Style(s.Width(7), s.Height(7), s.Background(func() s.Color {
+					if v.Online {
+						return cSuccess
+					}
+					return cFaint
+				}()))
+				ui.Text(v.Username).Style(s.FontWeight(s.Bold), s.SingleLine(true), s.Grow(1))
+				ui.Text(regionText(v)).Style(mutedStyle, s.NoWrap(true))
+				iconButton(iconTrash, locales.RemoveAction(), func() { a.removePlayer(v.EntityID) })
+			})
+		})
+
+		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+			ui.SearchField(a.searchQuery).
+				OnSubmit(a.searchPlayers).
+				OnChange(a.onSearchChange).
+				Placeholder(locales.SearchPlaceholder()).
+				Label(locales.SearchAction()).
+				Style(s.Grow(1), s.Radius(0))
+			ui.Button(locales.SearchAction).Style(textButtonStyle).OnClick(a.searchPlayers)
+		})
+
+		ui.Show(func() bool { return a.searching.Get() }, func() {
+			ui.Text(locales.Loading).Style(faintStyle)
+		})
+		ui.Show(func() bool { return a.searchError.Get() != "" }, func() {
+			ui.Text(func() string { return a.searchError.Get() }).Style(s.TextColor(cDanger))
+		})
+		ui.Show(func() bool {
+			return a.searched.Get() && !a.searching.Get() && a.searchError.Get() == "" && len(a.searchResults.Get()) == 0
+		}, func() {
+			ui.Text(locales.SearchEmpty).Style(faintStyle)
+		})
+		ui.Show(func() bool {
+			return len(a.searchResults.Get()) > 0 && !a.searching.Get()
+		}, func() {
+			ui.For(a.searchResults, func(p bitcraft.Player) uint64 { return p.EntityID.Uint64() }, func(p bitcraft.Player) {
+				ui.Row().Style(
+					s.Gap(8), s.Align(s.Center), s.Padding(6),
+					s.Background(cPanel), s.BorderWidth(1), s.BorderColor(cBorder),
+				).Children(func() {
+					ui.Text(p.Username).Style(s.FontWeight(s.Bold), s.SingleLine(true), s.Grow(1))
+					ui.Text(func() string {
+						return locales.RegionLabel(strconv.Itoa(p.Region))
+					}).Style(mutedStyle, s.NoWrap(true))
+					ui.Text(func() string {
+						if p.SignedIn {
+							return locales.Online()
+						}
+						return locales.Offline()
+					}).Style(faintStyle, s.NoWrap(true))
+					ui.Button(func() string {
+						if a.isTracked(p.EntityID.Uint64()) {
+							return locales.AddedLabel()
+						}
+						return locales.AddAction()
+					}).Disabled(func() bool {
+						return a.isTracked(p.EntityID.Uint64())
+					}).Style(textButtonStyle).OnClick(func() {
+						a.addPlayer(p)
+					})
+				})
+			})
+		})
+	})
+}
+
+func (a *App) notificationsSection() {
+	ui.Column().Style(sectionStyle).Children(func() {
+		ui.Text(locales.NotificationsSection).Style(labelStyle)
+		switchRow(locales.NotifyStamina, a.notifyStamina)
+		switchRow(locales.NotifyPassive, a.notifyPassive)
+		switchRow(locales.NotifyActive, a.notifyActive)
+		switchRow(locales.NotifyTravel, a.notifyTravel)
+	})
+}
+
+func (a *App) appearanceSection() {
+	languages := append([]string{""}, mygo.App.Languages()...)
+	ui.Column().Style(sectionStyle).Children(func() {
+		ui.Text(locales.AppearanceSection).Style(labelStyle)
+
+		ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+			ui.Text(locales.OpacityLabel).Style(s.Grow(1))
+			ui.Text(func() string {
+				return fmt.Sprintf("%.0f%%", a.opacity.Get()*100)
+			}).Style(monoStyle)
+			squareSlider(a.opacity, 0.35, 1).Label(locales.OpacityLabel()).Style(s.Width(190))
+		})
+
+		switchRow(locales.AlwaysOnTop, a.alwaysOnTop)
+		switchRow(locales.ClickThrough, a.locked)
+		switchRow(locales.ShowHealth, a.showHealth)
+
+		ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+			ui.Text(locales.LanguageLabel).Style(s.Grow(1))
+			ui.SelectNamed(a.locale, languages, func(v string) string {
+				if v == "" {
+					return locales.SystemLanguage()
+				}
+				return i18n.Autonym(v)
+			}).Label(locales.LanguageLabel()).Style(s.Width(190), s.Radius(0))
+		})
+
+		ui.Row().Style(s.Gap(8)).Children(func() {
+			ui.Button(locales.ResetPositionAction).Style(textButtonStyle).OnClick(func() {
+				if a.overlay != nil {
+					p := defaultOverlayPosition()
+					a.overlay.SetPosition(p.X, p.Y)
+				}
+			})
+		})
+	})
+}
+
+func (a *App) statusSection() {
+	ui.Column().Style(sectionStyle).Children(func() {
+		ui.Text(locales.StatusSection).Style(labelStyle)
+		statusRow(locales.RelayLabel, func() string {
+			switch a.snap.Get().Relay {
+			case relay.StateLive:
+				return locales.RelayConnected()
+			case relay.StateReconnecting:
+				return locales.RelayConnecting()
+			default:
+				return locales.RelayDisconnected()
+			}
+		})
+		statusRow(locales.GameDataLabel, func() string {
+			switch bitcraft.StaticState(a.snap.Get().Static) {
+			case bitcraft.StaticReady:
+				return locales.GameDataReady()
+			case bitcraft.StaticFailed:
+				return locales.GameDataUnavailable()
+			default:
+				return locales.GameDataLoading()
+			}
+		})
+		statusRow(locales.VersionLabel, func() string { return appVersion })
+		ui.Row().Style(s.Gap(8)).Children(func() {
+			ui.Button(locales.TestNotification).Style(textButtonStyle).OnClick(a.testNotification)
+			ui.Button(locales.LicensesAction).Style(textButtonStyle).OnClick(a.openLicenses)
+		})
+		ui.Text(locales.Disclaimer).Style(faintStyle)
+	})
+}
+
+func switchRow(label func() string, signal *ui.Signal[bool]) {
+	ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+		ui.Text(label).Style(s.Grow(1))
+		squareSwitch(signal).Label(label())
+	})
+}
+
+// squareSwitch is a switch in the panel's square style, with the built-in
+// switch's click, keyboard and accessibility behavior. The theme's focus
+// ring draws around it.
+func squareSwitch(on *ui.Signal[bool]) ui.Element {
+	el := ui.SwitchBase(on).Style(
+		s.Width(36), s.Height(20), s.NoShrink(true), s.Radius(0),
+		s.Cursor(s.CursorPointer), s.Hover(s.Opacity(0.85)),
+	)
+	el.Draw(func(p *ui.Painter, r ui.Rect) {
+		p.Fill(r, cBorder, 0)
+		track, knob := cTrack, cMuted
+		if on.Peek() {
+			track, knob = cAccentDim, cAccent
+		}
+		p.Fill(ui.Rect{X: r.X + 1, Y: r.Y + 1, W: r.W - 2, H: r.H - 2}, track, 0)
+		k := r.H - 6
+		x := r.X + 3
+		if on.Peek() {
+			x = r.X + r.W - k - 3
+		}
+		p.Fill(ui.Rect{X: x, Y: r.Y + 3, W: k, H: k}, knob, 0)
+	})
+	ui.Effect(func() {
+		on.Get()
+		el.Repaint()
+	})
+	return el
+}
+
+// squareSlider is a slider in the panel's square style, with the built-in
+// slider's drag, click, keyboard and accessibility behavior. Its padding
+// leaves half the knob at each end, as SliderBase's pointer mapping
+// expects, and the focus ring draws around the knob.
+func squareSlider(value *ui.Signal[float64], lo, hi float64) ui.Element {
+	const (
+		knob float32 = 12
+		pad  float32 = knob / 2
+	)
+	el := ui.SliderBase(value, lo, hi).
+		Style(s.Height(18), s.Padding(0, pad), s.Cursor(s.CursorPointer)).
+		FocusRing(false)
+	el.Draw(func(p *ui.Painter, r ui.Rect) {
+		t := float32((value.Peek() - lo) / (hi - lo))
+		t = min(max(t, 0), 1)
+		x := r.X + t*(r.W-knob)
+		cy := r.Y + r.H/2
+		p.Fill(ui.Rect{X: r.X + pad, Y: cy - 2, W: r.W - 2*pad, H: 4}, cTrack, 0)
+		if w := x + knob/2 - r.X - pad; w > 0 {
+			p.Fill(ui.Rect{X: r.X + pad, Y: cy - 2, W: w, H: 4}, cAccentDim, 0)
+		}
+		box := ui.Rect{X: x, Y: cy - knob/2, W: knob, H: knob}
+		p.Fill(box, cText, 0)
+		if el.FocusVisible() {
+			p.FocusRing(box, 0)
+		}
+	})
+	ui.Effect(func() {
+		value.Get()
+		el.FocusVisible()
+		el.Repaint()
+	})
+	return el
+}
+
+func statusRow(label, value func() string) {
+	ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+		ui.Text(label).Style(s.TextColor(cMuted), s.Grow(1))
+		ui.Text(value).Style(monoStyle)
+	})
+}

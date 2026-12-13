@@ -1,0 +1,210 @@
+package bitcraft
+
+import (
+	"encoding/json"
+	"strconv"
+	"testing"
+	"time"
+
+	"github.com/hu-ja-ja/BitCraft_Monitor/internal/relay"
+)
+
+func enum(i int) []any {
+	return []any{json.Number(strconv.Itoa(i)), map[string]any{}}
+}
+
+func testStatic() *Static {
+	return &Static{
+		Recipes:   map[int]Recipe{5: {ID: 5, Name: "Make {0}", Actions: 50, Outputs: []Stack{{ItemID: 1}}}},
+		Items:     map[int]string{1: "Plank"},
+		Buildings: map[int]string{123: "Forge"},
+		Resources: map[int]Resource{42: {Name: "Ore", MaxHealth: 100}},
+	}
+}
+
+func seed(t *testing.T) *Store {
+	t.Helper()
+	s := NewStore()
+	s.Replace(relay.Batch{Tables: []relay.TableUpdate{
+		{Table: "character_stats_state", Inserts: []relay.Row{
+			row("entity_id", 7, "values", []any{json.Number("150"), json.Number("350")}),
+		}},
+		{Table: "stamina_state", Inserts: []relay.Row{
+			row("entity_id", 7, "stamina", json.Number("349")),
+		}},
+		{Table: "building_state", Inserts: []relay.Row{
+			row("entity_id", 900, "building_description_id", 123),
+		}},
+		{Table: "passive_craft_state", Inserts: []relay.Row{
+			row("entity_id", 100, "owner_entity_id", 7, "building_entity_id", 900, "recipe_id", 5, "status", enum(1)),
+		}},
+		{Table: "progressive_action_state", Inserts: []relay.Row{
+			row("entity_id", 200, "owner_entity_id", 7, "building_entity_id", 900, "recipe_id", 5, "craft_count", 1, "progress", 49),
+		}},
+		{Table: "resource_state", Inserts: []relay.Row{
+			row("entity_id", 901, "resource_id", 42),
+		}},
+		{Table: "resource_health_state", Inserts: []relay.Row{
+			row("entity_id", 901, "health", json.Number("10")),
+		}},
+		{Table: "player_action_state", Inserts: []relay.Row{
+			row("auto_id", 2, "entity_id", 7, "target", []any{json.Number("0"), json.Number("901")},
+				"recipe_id", []any{json.Number("1"), map[string]any{}}, "action_type", enum(4), "layer", enum(0)),
+		}},
+		{Table: "mobile_entity_state", Inserts: []relay.Row{
+			row("entity_id", 7, "is_walking", true),
+		}},
+	}})
+	return s
+}
+
+func TestStaminaFull(t *testing.T) {
+	s := seed(t)
+	tracked := map[uint64]bool{7: true}
+	b := relay.Batch{Tables: []relay.TableUpdate{{
+		Table:   "stamina_state",
+		Deletes: []uint64{7},
+		Inserts: []relay.Row{row("entity_id", 7, "stamina", json.Number("350"))},
+	}}}
+	changes := s.Apply(b)
+	ev := DetectEvents(changes, s, testStatic(), tracked, time.Now())
+	if len(ev) != 1 || ev[0].Kind != EventStaminaFull || ev[0].Max != 350 {
+		t.Fatalf("events = %+v", ev)
+	}
+}
+
+func TestPassiveQueue(t *testing.T) {
+	s := seed(t)
+	tracked := map[uint64]bool{7: true}
+	b := relay.Batch{Tables: []relay.TableUpdate{{
+		Table:   "passive_craft_state",
+		Deletes: []uint64{100},
+		Inserts: []relay.Row{row("entity_id", 100, "owner_entity_id", 7, "building_entity_id", 900, "recipe_id", 5, "status", enum(2))},
+	}}}
+	changes := s.Apply(b)
+	ev := DetectEvents(changes, s, testStatic(), tracked, time.Now())
+	if len(ev) != 1 || ev[0].Kind != EventPassiveDone || ev[0].BuildingName != "Forge" {
+		t.Fatalf("events = %+v", ev)
+	}
+
+	s2 := seed(t)
+	s2.Apply(relay.Batch{Tables: []relay.TableUpdate{{Table: "passive_craft_state", Inserts: []relay.Row{
+		row("entity_id", 101, "owner_entity_id", 7, "building_entity_id", 900, "recipe_id", 5, "status", enum(0)),
+	}}}})
+	changes = s2.Apply(b)
+	ev = DetectEvents(changes, s2, testStatic(), tracked, time.Now())
+	if len(ev) != 0 {
+		t.Fatalf("queue open, events = %+v", ev)
+	}
+
+	// A queue of another item does not hold the finished one back.
+	s3 := seed(t)
+	s3.Apply(relay.Batch{Tables: []relay.TableUpdate{{Table: "passive_craft_state", Inserts: []relay.Row{
+		row("entity_id", 101, "owner_entity_id", 7, "building_entity_id", 900, "recipe_id", 6, "status", enum(0)),
+	}}}})
+	changes = s3.Apply(b)
+	if ev = DetectEvents(changes, s3, testStatic(), tracked, time.Now()); len(ev) != 1 {
+		t.Fatalf("other item queued, events = %+v", ev)
+	}
+}
+
+func TestPassiveDoneCount(t *testing.T) {
+	s := seed(t)
+	tracked := map[uint64]bool{7: true}
+	// Two of the batch already finished and wait for collection.
+	s.Apply(relay.Batch{Tables: []relay.TableUpdate{{Table: "passive_craft_state", Inserts: []relay.Row{
+		row("entity_id", 101, "owner_entity_id", 7, "building_entity_id", 900, "recipe_id", 5, "status", enum(2)),
+		row("entity_id", 102, "owner_entity_id", 7, "building_entity_id", 900, "recipe_id", 5, "status", enum(2)),
+	}}}})
+	changes := s.Apply(relay.Batch{Tables: []relay.TableUpdate{{
+		Table:   "passive_craft_state",
+		Deletes: []uint64{100},
+		Inserts: []relay.Row{row("entity_id", 100, "owner_entity_id", 7, "building_entity_id", 900, "recipe_id", 5, "status", enum(2))},
+	}}})
+	ev := DetectEvents(changes, s, testStatic(), tracked, time.Now())
+	if len(ev) != 1 || ev[0].Kind != EventPassiveDone || ev[0].Count != 3 {
+		t.Fatalf("events = %+v", ev)
+	}
+}
+
+func TestCraftDone(t *testing.T) {
+	s := seed(t)
+	tracked := map[uint64]bool{7: true}
+	b := relay.Batch{Tables: []relay.TableUpdate{{
+		Table:   "progressive_action_state",
+		Deletes: []uint64{200},
+		Inserts: []relay.Row{row("entity_id", 200, "owner_entity_id", 7, "building_entity_id", 900, "recipe_id", 5, "craft_count", 1, "progress", 50)},
+	}}}
+	changes := s.Apply(b)
+	ev := DetectEvents(changes, s, testStatic(), tracked, time.Now())
+	if len(ev) != 1 || ev[0].Kind != EventCraftDone || ev[0].RecipeID != 5 || ev[0].BuildingName != "Forge" {
+		t.Fatalf("events = %+v", ev)
+	}
+}
+
+func TestCraftDoneHelper(t *testing.T) {
+	s := NewStore()
+	s.Replace(relay.Batch{Tables: []relay.TableUpdate{
+		{Table: "building_state", Inserts: []relay.Row{
+			row("entity_id", 900, "building_description_id", 123),
+		}},
+		{Table: "progressive_action_state", Inserts: []relay.Row{row("entity_id", 200, "owner_entity_id", 8, "building_entity_id", 900,
+			"recipe_id", 5, "craft_count", 1, "progress", 50)}},
+	}})
+	s.Apply(relay.Batch{Tables: []relay.TableUpdate{{
+		Table: "player_action_state",
+		Inserts: []relay.Row{row("auto_id", 3, "entity_id", 7, "target", []any{json.Number("0"), json.Number("900")},
+			"recipe_id", []any{json.Number("0"), json.Number("5")}, "action_type", enum(20), "layer", enum(0))},
+	}}})
+	// The project finishing and the helper's action row ending arrive together.
+	changes := s.Apply(relay.Batch{Tables: []relay.TableUpdate{
+		{Table: "progressive_action_state", Deletes: []uint64{200}},
+		{Table: "player_action_state", Deletes: []uint64{3}},
+	}})
+	ev := DetectEvents(changes, s, testStatic(), map[uint64]bool{7: true}, time.Now())
+	if len(ev) != 1 || ev[0].Kind != EventCraftDone || ev[0].AccountID != 7 || ev[0].BuildingName != "Forge" {
+		t.Fatalf("events = %+v", ev)
+	}
+}
+
+func TestGatherDone(t *testing.T) {
+	s := seed(t)
+	tracked := map[uint64]bool{7: true}
+	// The server deletes the depleted node and ends the extract action in
+	// the same transaction, so the post-apply store no longer names either.
+	b := relay.Batch{Tables: []relay.TableUpdate{
+		{Table: "resource_health_state", Deletes: []uint64{901}},
+		{Table: "resource_state", Deletes: []uint64{901}},
+		{Table: "player_action_state", Inserts: []relay.Row{
+			row("auto_id", 2, "entity_id", 7, "action_type", enum(0), "layer", enum(0)),
+		}},
+	}}
+	changes := s.Apply(b)
+	ev := DetectEvents(changes, s, testStatic(), tracked, time.Now())
+	if len(ev) != 1 || ev[0].Kind != EventGatherDone || ev[0].AccountID != 7 || ev[0].TargetName != "Ore" {
+		t.Fatalf("events = %+v", ev)
+	}
+}
+
+func TestCraftCollectDoesNotRepeat(t *testing.T) {
+	s := seed(t)
+	tracked := map[uint64]bool{7: true}
+	complete := relay.Batch{Tables: []relay.TableUpdate{{
+		Table:   "progressive_action_state",
+		Deletes: []uint64{200},
+		Inserts: []relay.Row{row("entity_id", 200, "owner_entity_id", 7, "building_entity_id", 900, "recipe_id", 5, "craft_count", 1, "progress", 50)},
+	}}}
+	changes := s.Apply(complete)
+	if ev := DetectEvents(changes, s, testStatic(), tracked, time.Now()); len(ev) != 1 {
+		t.Fatalf("completion events = %+v", ev)
+	}
+
+	// Collecting the finished project removes its row later.
+	changes = s.Apply(relay.Batch{Tables: []relay.TableUpdate{{
+		Table:   "progressive_action_state",
+		Deletes: []uint64{200},
+	}}})
+	if ev := DetectEvents(changes, s, testStatic(), tracked, time.Now()); len(ev) != 0 {
+		t.Fatalf("collect events = %+v", ev)
+	}
+}

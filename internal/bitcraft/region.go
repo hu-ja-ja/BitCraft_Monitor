@@ -1,0 +1,404 @@
+package bitcraft
+
+import (
+	"context"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/hu-ja-ja/BitCraft_Monitor/internal/relay"
+)
+
+// Region owns one relay connection and the rows of the accounts in it.
+type Region struct {
+	hub    *Hub
+	region int
+	port   int
+
+	ctx    context.Context
+	cancel context.CancelFunc
+
+	mu        sync.Mutex
+	accounts  []Account
+	store     *Store
+	client    *relay.Client
+	live      bool
+	synced    bool
+	buildings []uint64
+	resources []uint64
+
+	reloadMu  sync.Mutex
+	reloading bool
+}
+
+func newRegion(h *Hub, region, port int, accounts []Account) *Region {
+	ctx, cancel := context.WithCancel(h.ctx)
+	r := &Region{
+		hub:      h,
+		region:   region,
+		port:     port,
+		ctx:      ctx,
+		cancel:   cancel,
+		accounts: append([]Account(nil), accounts...),
+		store:    NewStore(),
+	}
+	return r
+}
+
+// Run loads the schema and keeps the subscription alive.
+func (r *Region) Run() {
+	schema := relay.LoadSchema(r.ctx, r.hub.api.HTTP,
+		"https://relay.bitcraftsync.app:"+strconv.Itoa(r.port),
+		r.hub.cacheDir, relay.DatabaseName(r.region), r.hub.log)
+
+	queries := r.queries()
+	r.hub.log.Debug("region subscribe", "region", r.region, "port", r.port, "accounts", r.accountIDs(), "queries", queries)
+	client := relay.NewClient(r.region, websocketURL(r.region, r.port, false), schema, r.queries,
+		r.hub.log.With("region", r.region))
+	client.OnSnapshot = r.onSnapshot
+	client.OnUpdate = r.onUpdate
+	client.OnStatus = r.onStatus
+	r.mu.Lock()
+	r.client = client
+	r.mu.Unlock()
+	client.Run(r.ctx)
+}
+
+func (r *Region) Stop() {
+	r.cancel()
+	r.mu.Lock()
+	r.live = false
+	r.mu.Unlock()
+}
+
+// SetAccounts updates the tracked players and resubscribes.
+func (r *Region) SetAccounts(accounts []Account) {
+	r.mu.Lock()
+	old := make([]uint64, 0, len(r.accounts))
+	for _, a := range r.accounts {
+		old = append(old, a.EntityID)
+	}
+	next := make([]uint64, 0, len(accounts))
+	for _, a := range accounts {
+		next = append(next, a.EntityID)
+	}
+	r.accounts = append([]Account(nil), accounts...)
+	changed := !sameIDs(old, next)
+	if changed {
+		r.synced = false
+	}
+	client := r.client
+	r.mu.Unlock()
+	if changed && client != nil {
+		client.Reload()
+	}
+}
+
+// Connected reports whether the relay subscription is live.
+func (r *Region) Connected() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.live
+}
+
+// Store returns the region's row cache.
+func (r *Region) Store() *Store {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.store
+}
+
+func sameIDs(a, b []uint64) bool {
+	aa := append([]uint64(nil), a...)
+	bb := append([]uint64(nil), b...)
+	sort.Slice(aa, func(i, j int) bool { return aa[i] < aa[j] })
+	sort.Slice(bb, func(i, j int) bool { return bb[i] < bb[j] })
+	return slices.Equal(aa, bb)
+}
+
+func (r *Region) accountIDs() []uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	ids := make([]uint64, 0, len(r.accounts))
+	for _, a := range r.accounts {
+		ids = append(ids, a.EntityID)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	return ids
+}
+
+func (r *Region) accountSet() map[uint64]bool {
+	ids := r.accountIDs()
+	out := make(map[uint64]bool, len(ids))
+	for _, id := range ids {
+		out[id] = true
+	}
+	return out
+}
+
+func (r *Region) queries() []string {
+	ids := r.accountIDs()
+	if len(ids) == 0 {
+		return nil
+	}
+	q := []string{
+		"SELECT * FROM player_state WHERE " + idCondition("entity_id", ids),
+		"SELECT * FROM stamina_state WHERE " + idCondition("entity_id", ids),
+		"SELECT * FROM health_state WHERE " + idCondition("entity_id", ids),
+		"SELECT * FROM mobile_entity_state WHERE " + idCondition("entity_id", ids),
+		"SELECT * FROM character_stats_state WHERE " + idCondition("entity_id", ids),
+		"SELECT * FROM passive_craft_state WHERE " + idCondition("owner_entity_id", ids),
+		"SELECT * FROM player_action_state WHERE " + idCondition("entity_id", ids),
+		"SELECT * FROM mounting_state WHERE " + idCondition("entity_id", ids),
+	}
+	if b := r.buildingIDs(); len(b) > 0 {
+		q = append(q,
+			"SELECT * FROM building_state WHERE "+idCondition("entity_id", b),
+			"SELECT * FROM progressive_action_state WHERE "+idCondition("building_entity_id", b),
+		)
+	}
+	if res := r.resourceIDs(); len(res) > 0 {
+		q = append(q,
+			"SELECT * FROM resource_health_state WHERE "+idCondition("entity_id", res),
+			"SELECT * FROM resource_state WHERE "+idCondition("entity_id", res),
+		)
+	}
+	return q
+}
+
+func idCondition(column string, ids []uint64) string {
+	var b strings.Builder
+	for i, id := range ids {
+		if i > 0 {
+			b.WriteString(" OR ")
+		}
+		b.WriteString(column)
+		b.WriteString(" = ")
+		b.WriteString(strconv.FormatUint(id, 10))
+	}
+	return b.String()
+}
+
+func (r *Region) buildingIDs() []uint64 {
+	tracked := r.accountSet()
+	seen := map[uint64]bool{}
+	for _, row := range r.store.Rows("passive_craft_state") {
+		owner, ok := relay.ToUint64(row["owner_entity_id"])
+		if !ok || !tracked[owner] {
+			continue
+		}
+		if id, ok := relay.ToUint64(row["building_entity_id"]); ok {
+			seen[id] = true
+		}
+	}
+	for _, row := range r.store.Rows("player_action_state") {
+		owner, ok := relay.ToUint64(row["entity_id"])
+		if !ok || !tracked[owner] {
+			continue
+		}
+		action, _ := relay.EnumIndex(row["action_type"])
+		if action != 20 { // craft
+			continue
+		}
+		if target, ok := optionValue(row["target"]); ok {
+			if id, ok := relay.ToUint64(target); ok {
+				seen[id] = true
+			}
+		}
+	}
+	ids := make([]uint64, 0, len(seen))
+	for id := range seen {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	return ids
+}
+
+// resourceIDs is the gathering object the tracked players are currently
+// extracting, if any. It is the target of an extract player action.
+func (r *Region) resourceIDs() []uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.resourceIDsLocked()
+}
+
+func (r *Region) resourceIDsLocked() []uint64 {
+	tracked := make(map[uint64]bool, len(r.accounts))
+	for _, a := range r.accounts {
+		tracked[a.EntityID] = true
+	}
+	seen := map[uint64]bool{}
+	for _, row := range r.store.Rows("player_action_state") {
+		owner, ok := relay.ToUint64(row["entity_id"])
+		if !ok || !tracked[owner] {
+			continue
+		}
+		action, _ := relay.EnumIndex(row["action_type"])
+		if action != 4 { // extract
+			continue
+		}
+		if target, ok := optionValue(row["target"]); ok {
+			if id, ok := relay.ToUint64(target); ok {
+				seen[id] = true
+			}
+		}
+	}
+	ids := make([]uint64, 0, len(seen))
+	for id := range seen {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	return ids
+}
+
+func (r *Region) onSnapshot(b relay.Batch) {
+	r.mu.Lock()
+	r.store.Replace(b)
+	r.synced = true
+	r.live = true
+	nextB := r.buildingIDsLocked()
+	nextR := r.resourceIDsLocked()
+	changed := !slices.Equal(nextB, r.buildings) || !slices.Equal(nextR, r.resources)
+	r.buildings = nextB
+	r.resources = nextR
+	r.mu.Unlock()
+	counts := map[string]int{}
+	for _, t := range b.Tables {
+		counts[t.Table] = len(t.Inserts)
+	}
+	r.hub.log.Debug("region snapshot", "region", r.region, "tables", len(b.Tables), "rows", counts)
+	if changed {
+		r.scheduleReload()
+	}
+}
+
+func (r *Region) onUpdate(b relay.Batch) {
+	changes := r.store.Apply(b)
+	r.mu.Lock()
+	synced := r.synced
+	tracked := make(map[uint64]bool, len(r.accounts))
+	for _, a := range r.accounts {
+		tracked[a.EntityID] = true
+	}
+	r.mu.Unlock()
+
+	for _, ch := range changes {
+		switch ch.Table {
+		case "player_state", "character_stats_state", "stamina_state", "progressive_action_state":
+			r.hub.log.Debug("row change", "table", ch.Table, "key", ch.Key,
+				"before", ch.Before != nil, "after", ch.After != nil)
+		}
+	}
+
+	if synced && len(changes) > 0 {
+		if ev := DetectEvents(changes, r.store, r.hub.Static(), tracked, time.Now()); len(ev) > 0 {
+			r.hub.notifyEvents(ev)
+		}
+	}
+	if hasDynamicTable(b) {
+		r.checkDynamic()
+	}
+}
+
+func hasDynamicTable(b relay.Batch) bool {
+	for _, t := range b.Tables {
+		switch t.Table {
+		case "passive_craft_state", "player_action_state":
+			return true
+		}
+	}
+	return false
+}
+
+// checkDynamic resubscribes when the buildings or gathering targets the app
+// needs to name or measure change.
+func (r *Region) checkDynamic() {
+	r.mu.Lock()
+	nextB := r.buildingIDsLocked()
+	nextR := r.resourceIDsLocked()
+	changed := !slices.Equal(nextB, r.buildings) || !slices.Equal(nextR, r.resources)
+	r.buildings = nextB
+	r.resources = nextR
+	r.mu.Unlock()
+	if changed {
+		r.scheduleReload()
+	}
+}
+
+// buildingIDsLocked must be called with r.mu held; it reads the store, which
+// has its own lock, so this order is the only one used.
+func (r *Region) buildingIDsLocked() []uint64 {
+	tracked := make(map[uint64]bool, len(r.accounts))
+	for _, a := range r.accounts {
+		tracked[a.EntityID] = true
+	}
+	seen := map[uint64]bool{}
+	for _, row := range r.store.Rows("passive_craft_state") {
+		owner, ok := relay.ToUint64(row["owner_entity_id"])
+		if !ok || !tracked[owner] {
+			continue
+		}
+		if id, ok := relay.ToUint64(row["building_entity_id"]); ok {
+			seen[id] = true
+		}
+	}
+	for _, row := range r.store.Rows("player_action_state") {
+		owner, ok := relay.ToUint64(row["entity_id"])
+		if !ok || !tracked[owner] {
+			continue
+		}
+		action, _ := relay.EnumIndex(row["action_type"])
+		if action != 20 { // craft
+			continue
+		}
+		if target, ok := optionValue(row["target"]); ok {
+			if id, ok := relay.ToUint64(target); ok {
+				seen[id] = true
+			}
+		}
+	}
+	ids := make([]uint64, 0, len(seen))
+	for id := range seen {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	return ids
+}
+
+func (r *Region) scheduleReload() {
+	r.reloadMu.Lock()
+	if r.reloading {
+		r.reloadMu.Unlock()
+		return
+	}
+	r.reloading = true
+	r.reloadMu.Unlock()
+
+	time.AfterFunc(time.Second, func() {
+		r.reloadMu.Lock()
+		r.reloading = false
+		r.reloadMu.Unlock()
+		if r.ctx.Err() != nil {
+			return
+		}
+		r.mu.Lock()
+		client := r.client
+		r.synced = false
+		r.mu.Unlock()
+		if client != nil {
+			client.Reload()
+		}
+	})
+}
+
+func (r *Region) onStatus(s relay.Status) {
+	r.mu.Lock()
+	r.live = s.State == relay.StateLive
+	r.mu.Unlock()
+	if s.Err != nil {
+		r.hub.log.Debug("relay status", "region", r.region, "state", s.State, "err", s.Err)
+	}
+}
