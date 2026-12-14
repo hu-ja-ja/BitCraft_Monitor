@@ -459,16 +459,7 @@ func craftAction(st *Store, static *Static, owner uint64, row relay.Row) *Curren
 			action.HasTarget = true
 		}
 	}
-	project, ok := relay.Row(nil), false
-	if id, found := st.CraftProject(owner); found {
-		if row, exists := st.Row("progressive_action_state", id); exists &&
-			projectMatches(row, action.Target, action.RecipeID) {
-			project, ok = row, true
-		}
-	}
-	if !ok {
-		project, ok = findProject(st, owner, action.RecipeID, action.Target)
-	}
+	project, ok := resolveCraftProject(st, owner, action.Target, action.RecipeID, 0, nil)
 	if !ok {
 		return action
 	}
@@ -506,22 +497,51 @@ func gatherAction(st *Store, static *Static, row relay.Row) *CurrentAction {
 	return action
 }
 
-func findProject(st *Store, owner uint64, recipeID int, building uint64) (relay.Row, bool) {
+// resolveCraftProject returns the project an account's craft action at the
+// building and recipe is working on. It prefers the project the last craft
+// transaction stepped, then falls back to findProject. extraID/extraRow name a
+// project that is no longer in the store, such as one removed on completion.
+func resolveCraftProject(st *Store, owner uint64, building uint64, recipeID int, extraID uint64, extraRow relay.Row) (relay.Row, bool) {
+	if id, found := st.CraftProject(owner); found {
+		if row, exists := st.Row("progressive_action_state", id); exists &&
+			projectMatches(row, building, recipeID) {
+			return row, true
+		}
+		if id == extraID && extraRow != nil && projectMatches(extraRow, building, recipeID) {
+			return extraRow, true
+		}
+	}
+	return findProject(st, owner, recipeID, building, extraRow)
+}
+
+func findProject(st *Store, owner uint64, recipeID int, building uint64, extraRow relay.Row) (relay.Row, bool) {
 	var best relay.Row
 	var bestLock int64 = -1
-	for _, row := range st.Rows("progressive_action_state") {
+	consider := func(row relay.Row) bool {
 		if !projectMatches(row, building, recipeID) {
-			continue
+			return false
 		}
 		if owner != 0 {
 			if id, _ := relay.ToUint64(row["owner_entity_id"]); id == owner {
-				return row, true
+				best = row
+				return true
 			}
 		}
 		lock, _ := relay.TimestampMicros(row["lock_expiration"])
 		if best == nil || lock > bestLock {
 			best = row
 			bestLock = lock
+		}
+		return false
+	}
+	for _, row := range st.Rows("progressive_action_state") {
+		if consider(row) {
+			return best, true
+		}
+	}
+	if extraRow != nil {
+		if consider(extraRow) {
+			return best, true
 		}
 	}
 	return best, best != nil

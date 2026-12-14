@@ -16,6 +16,12 @@ type Change struct {
 	After  relay.Row
 }
 
+type craftRef struct {
+	building uint64
+	recipe   int
+	at       time.Time
+}
+
 // Store is the local cache of the rows this app subscribes to.
 type Store struct {
 	mu     sync.RWMutex
@@ -25,6 +31,10 @@ type Store struct {
 	// projects of the same recipe are told apart by the transaction that
 	// carries both rows.
 	craftProject map[uint64]uint64
+	// lastCraft remembers each account's latest craft action. A project can
+	// complete after the action row is gone, so the row alone cannot say who
+	// was helping.
+	lastCraft map[uint64]craftRef
 	// completed remembers projects whose completion was already reported, so
 	// that collecting the finished project does not notify twice.
 	completed map[uint64]time.Time
@@ -35,6 +45,7 @@ func NewStore() *Store {
 	return &Store{
 		tables:       map[string]map[uint64]relay.Row{},
 		craftProject: map[uint64]uint64{},
+		lastCraft:    map[uint64]craftRef{},
 		completed:    map[uint64]time.Time{},
 	}
 }
@@ -109,6 +120,9 @@ func (s *Store) Apply(b relay.Batch) []Change {
 			} else {
 				rows[id] = st.after
 			}
+			if t.Table == "player_action_state" {
+				s.noteCraft(st.before, st.after)
+			}
 			changes = append(changes, Change{Table: t.Table, Key: id, Before: st.before, After: st.after})
 		}
 	}
@@ -142,35 +156,13 @@ func (s *Store) noteCraftProject(changes []Change) {
 		if ch.Table != "player_action_state" {
 			continue
 		}
-		// The action row is gone when the project completes, so read the row
-		// as it was before the transaction in that case.
+		// The action row is gone or switched away when the project completes,
+		// so read the row as it was before the transaction in that case.
 		row := ch.After
-		if row == nil {
+		if !isCraftAction(row) {
 			row = ch.Before
 		}
-		if row == nil {
-			continue
-		}
-		if action, _ := relay.EnumIndex(row["action_type"]); action != 20 {
-			continue
-		}
-		target, ok := optionValue(row["target"])
-		if !ok {
-			continue
-		}
-		building, ok := relay.ToUint64(target)
-		if !ok {
-			continue
-		}
-		recipe, ok := optionValue(row["recipe_id"])
-		if !ok {
-			continue
-		}
-		recipeID, ok := relay.ToInt(recipe)
-		if !ok {
-			continue
-		}
-		account, ok := relay.ToUint64(row["entity_id"])
+		account, building, recipeID, ok := craftRowTarget(row)
 		if !ok {
 			continue
 		}
@@ -187,6 +179,60 @@ func (s *Store) noteCraftProject(changes []Change) {
 			s.craftProject[account] = match
 		}
 	}
+}
+
+func isCraftAction(row relay.Row) bool {
+	if row == nil {
+		return false
+	}
+	action, _ := relay.EnumIndex(row["action_type"])
+	return action == 20
+}
+
+func craftRowTarget(row relay.Row) (account, building uint64, recipe int, ok bool) {
+	if !isCraftAction(row) {
+		return 0, 0, 0, false
+	}
+	target, ok := optionValue(row["target"])
+	if !ok {
+		return 0, 0, 0, false
+	}
+	building, ok = relay.ToUint64(target)
+	if !ok {
+		return 0, 0, 0, false
+	}
+	r, ok := optionValue(row["recipe_id"])
+	if !ok {
+		return 0, 0, 0, false
+	}
+	recipe, ok = relay.ToInt(r)
+	if !ok {
+		return 0, 0, 0, false
+	}
+	account, ok = relay.ToUint64(row["entity_id"])
+	return account, building, recipe, ok
+}
+
+// noteCraft records the craft action a player_action_state row shows, using
+// the Before row when the action ends or switches away.
+func (s *Store) noteCraft(before, after relay.Row) {
+	row := after
+	if !isCraftAction(row) {
+		row = before
+	}
+	account, building, recipe, ok := craftRowTarget(row)
+	if !ok {
+		return
+	}
+	s.lastCraft[account] = craftRef{building: building, recipe: recipe, at: time.Now()}
+}
+
+// LastCraft returns the account's latest craft action.
+func (s *Store) LastCraft(account uint64) (building uint64, recipe int, at time.Time, ok bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	c, ok := s.lastCraft[account]
+	return c.building, c.recipe, c.at, ok
 }
 
 // CraftProject returns the project an account's craft action last stepped.

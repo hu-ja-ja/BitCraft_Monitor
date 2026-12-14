@@ -122,7 +122,7 @@ func DetectEvents(changes []Change, st *Store, static *Static, tracked map[uint6
 			if tracked[owner] {
 				accounts[owner] = true
 			}
-			for _, worker := range projectWorkers(st, changes, ch.Key, building, recipeID, tracked) {
+			for _, worker := range projectWorkers(st, changes, ch.Key, row, building, recipeID, tracked, now) {
 				accounts[worker] = true
 			}
 			for account := range accounts {
@@ -305,16 +305,16 @@ func resourceNameFromChanges(changes []Change, static *Static, target uint64) st
 }
 
 // projectWorkers are the tracked accounts whose craft action is tied to the
-// given project, including public projects owned by someone else. Projects of
-// the same recipe at the same building stay distinct by their project id.
-func projectWorkers(st *Store, changes []Change, project, building uint64, recipe int, tracked map[uint64]bool) []uint64 {
-	active := map[uint64]bool{}
+// given project, including public projects owned by someone else. They are
+// resolved the same way as the current action display.
+func projectWorkers(st *Store, changes []Change, project uint64, projectRow relay.Row, building uint64, recipe int, tracked map[uint64]bool, now time.Time) []uint64 {
+	candidates := map[uint64]bool{}
 	includeRow := func(row relay.Row) {
 		if !craftRowMatches(row, building, recipe) {
 			return
 		}
 		if owner, ok := relay.ToUint64(row["entity_id"]); ok && tracked[owner] {
-			active[owner] = true
+			candidates[owner] = true
 		}
 	}
 	for _, row := range st.Rows("player_action_state") {
@@ -328,9 +328,19 @@ func projectWorkers(st *Store, changes []Change, project, building uint64, recip
 			includeRow(ch.After)
 		}
 	}
+	// The action row can also end shortly before the project completion.
+	for id := range tracked {
+		if b, r, at, ok := st.LastCraft(id); ok && b == building && r == recipe && now.Sub(at) < 2*time.Minute {
+			candidates[id] = true
+		}
+	}
 	var out []uint64
-	for id := range active {
-		if p, ok := st.CraftProject(id); ok && p == project {
+	for id := range candidates {
+		row, ok := resolveCraftProject(st, id, building, recipe, project, projectRow)
+		if !ok {
+			continue
+		}
+		if resolved, _ := relay.ToUint64(row["entity_id"]); resolved == project {
 			out = append(out, id)
 		}
 	}
@@ -338,25 +348,8 @@ func projectWorkers(st *Store, changes []Change, project, building uint64, recip
 }
 
 func craftRowMatches(row relay.Row, building uint64, recipe int) bool {
-	if row == nil {
-		return false
-	}
-	if action, _ := relay.EnumIndex(row["action_type"]); action != 20 {
-		return false
-	}
-	t, ok := optionValue(row["target"])
-	if !ok {
-		return false
-	}
-	if id, ok := relay.ToUint64(t); !ok || id != building {
-		return false
-	}
-	r, ok := optionValue(row["recipe_id"])
-	if !ok {
-		return false
-	}
-	id, ok := relay.ToInt(r)
-	return ok && id == recipe
+	_, b, r, ok := craftRowTarget(row)
+	return ok && b == building && r == recipe
 }
 
 // hasOpenPassive reports whether the account still has queued or processing
