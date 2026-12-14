@@ -39,6 +39,7 @@ type PanelPrefs struct {
 	Positioned  bool    `json:"positioned"`
 	Health      bool    `json:"health"`
 	HideOffline bool    `json:"hide_offline"`
+	Ping        bool    `json:"ping"`
 }
 
 func defaultConfig() Config {

@@ -62,6 +62,7 @@ type App struct {
 	alwaysOnTop  *ui.Signal[bool]
 	showHealth   *ui.Signal[bool]
 	hideOffline  *ui.Signal[bool]
+	showPing     *ui.Signal[bool]
 	locale       *ui.Signal[string]
 	gameLocale   *ui.Signal[string]
 	buffTip      *ui.Signal[buffTip]
@@ -145,6 +146,7 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 		alwaysOnTop:      ui.NewSignal(c.Panel.AlwaysOnTop),
 		showHealth:       ui.NewSignal(c.Panel.Health),
 		hideOffline:      ui.NewSignal(c.Panel.HideOffline),
+		showPing:         ui.NewSignal(c.Panel.Ping),
 		locale:           ui.NewSignal(c.Locale),
 		gameLocale:       ui.NewSignal(c.GameLocale),
 		buffTip:          ui.NewSignalFunc(buffTip{}, nil),
@@ -221,6 +223,7 @@ func (a *App) start() {
 
 	a.hub.Start(a.ctx, a.cfg.Get().Accounts)
 	a.hub.SetGameLocale(a.gameLocale.Peek())
+	a.setPingInterval()
 	go a.loop()
 
 	if len(a.cfg.Get().Accounts) == 0 {
@@ -760,6 +763,7 @@ func (a *App) persistPrefs() {
 		c.Panel.Locked = a.locked.Peek()
 		c.Panel.Health = a.showHealth.Peek()
 		c.Panel.HideOffline = a.hideOffline.Peek()
+		c.Panel.Ping = a.showPing.Peek()
 		c.Notifications = NotificationPrefs{
 			Stamina:   a.notifyStamina.Peek(),
 			Passive:   a.notifyPassive.Peek(),
@@ -786,6 +790,10 @@ func (a *App) applyPrefs(p, prev prefs) {
 		mygo.App.SetLocale(p.locale)
 	}
 	a.hideOffline.Set(p.hideOffline)
+	a.showPing.Set(p.showPing)
+	if p.showPing != prev.showPing {
+		a.setPingInterval()
+	}
 	if p.gameLocale != prev.gameLocale {
 		a.gameLocale.Set(p.gameLocale)
 		a.hub.SetGameLocale(p.gameLocale)
@@ -794,6 +802,16 @@ func (a *App) applyPrefs(p, prev prefs) {
 	visible := visibleAccounts(a.snap.Peek().Accounts, p.hideOffline)
 	a.visible.Set(visible)
 	a.applyHeight(visible, p.showHealth)
+}
+
+func (a *App) setPingInterval() {
+	every := 30 * time.Second
+	if a.showPing.Peek() {
+		every = 5 * time.Second
+	}
+	if a.hub != nil {
+		a.hub.SetPingInterval(every)
+	}
 }
 
 func (a *App) quit() {

@@ -68,6 +68,9 @@ func (r *Region) Run() {
 	r.client = client
 	r.stats = &client.Stats
 	r.mu.Unlock()
+	if every := time.Duration(r.hub.pingEvery.Load()); every > 0 {
+		client.SetPingInterval(every)
+	}
 	client.Run(r.ctx)
 }
 
@@ -118,6 +121,27 @@ func (r *Region) Connected() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.live
+}
+
+// PingMillis reports the live connection's last ping round trip, or 0.
+func (r *Region) PingMillis() int64 {
+	r.mu.Lock()
+	live, client := r.live, r.client
+	r.mu.Unlock()
+	if !live || client == nil {
+		return 0
+	}
+	return client.PingMillis()
+}
+
+// setPingInterval applies the hub's ping interval to the live connection.
+func (r *Region) setPingInterval(d time.Duration) {
+	r.mu.Lock()
+	client := r.client
+	r.mu.Unlock()
+	if client != nil {
+		client.SetPingInterval(d)
+	}
 }
 
 // Store returns the region's row cache.

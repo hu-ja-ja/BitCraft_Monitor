@@ -81,6 +81,7 @@
   "clickThrough": "クリック透過ロック",
   "showHealth": "HP表示",
   "hideOffline": "オフラインのプレイヤーを非表示",
+  "showRelayPing": "リレーping表示",
   "resetPositionAction": "位置をリセット",
   "languageLabel": "言語",
   "gameDataLanguageLabel": "ゲームデータの言語",

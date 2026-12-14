@@ -1006,6 +1006,18 @@ func (msgs Messages) HideOffline() string {
 	return Catalog.Format(msgs.locale, "hideOffline", nil)
 }
 
+// ShowRelayPing says "Show relay ping"
+// in the language the app shows.
+func ShowRelayPing() string {
+	return i18n.Say(func(l string) string { return In(l).ShowRelayPing() })
+}
+
+// ShowRelayPing says "Show relay ping"
+// in the language of msgs.
+func (msgs Messages) ShowRelayPing() string {
+	return Catalog.Format(msgs.locale, "showRelayPing", nil)
+}
+
 // ResetPositionAction says "Reset position"
 // in the language the app shows.
 func ResetPositionAction() string {

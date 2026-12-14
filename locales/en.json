@@ -81,6 +81,7 @@
   "clickThrough": "Click-through lock",
   "showHealth": "Show HP",
   "hideOffline": "Hide offline players",
+  "showRelayPing": "Show relay ping",
   "resetPositionAction": "Reset position",
   "languageLabel": "Language",
   "gameDataLanguageLabel": "Game data language",

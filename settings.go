@@ -20,6 +20,7 @@ type prefs struct {
 	locked      bool
 	showHealth  bool
 	hideOffline bool
+	showPing    bool
 	locale      string
 	gameLocale  string
 	stamina     bool
@@ -76,6 +77,7 @@ func (a *App) settingsView() {
 			locked:      a.locked.Get(),
 			showHealth:  a.showHealth.Get(),
 			hideOffline: a.hideOffline.Get(),
+			showPing:    a.showPing.Get(),
 			locale:      a.locale.Get(),
 			gameLocale:  a.gameLocale.Get(),
 			stamina:     a.notifyStamina.Get(),
@@ -259,6 +261,7 @@ func (a *App) appearanceSection() {
 		switchRow(locales.ClickThrough, a.locked)
 		switchRow(locales.ShowHealth, a.showHealth)
 		switchRow(locales.HideOffline, a.hideOffline)
+		switchRow(locales.ShowRelayPing, a.showPing)
 
 		ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
 			ui.Text(locales.LanguageLabel).Style(s.Grow(1))

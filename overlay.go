@@ -182,6 +182,13 @@ func (a *App) overlayHeader() {
 				}
 				return s.Of(s.FontSize(9), s.FontWeight(s.Bold), s.LetterSpacing(0.8), s.TextColor(c))
 			}))
+			ui.Show(func() bool {
+				return a.showPing.Get() && a.snap.Get().RelayPingMs > 0
+			}, func() {
+				ui.Text(func() string {
+					return strconv.FormatInt(a.snap.Get().RelayPingMs, 10) + " ms"
+				}).Style(s.Font(fontMono), s.FontSize(9), s.TextColor(cMuted))
+			})
 		})
 
 		ui.Show(func() bool { return a.locked.Get() }, func() {

@@ -47,6 +47,8 @@ type Hub struct {
 	staticRebuild sync.Mutex
 	staticFetches atomic.Int64
 
+	pingEvery atomic.Int64
+
 	textMu     sync.Mutex
 	text       map[string]string
 	textLocale string
@@ -74,6 +76,23 @@ func (h *Hub) SetPersist(fn func([]Account)) { h.persist = fn }
 
 // SetNotify installs the notification sink.
 func (h *Hub) SetNotify(fn func([]Event)) { h.notify = fn }
+
+// SetPingInterval sets how often live connections ping the relay.
+func (h *Hub) SetPingInterval(d time.Duration) {
+	if d <= 0 {
+		d = 30 * time.Second
+	}
+	h.pingEvery.Store(int64(d))
+	h.mu.Lock()
+	regions := make([]*Region, 0, len(h.regions))
+	for _, reg := range h.regions {
+		regions = append(regions, reg)
+	}
+	h.mu.Unlock()
+	for _, reg := range regions {
+		reg.setPingInterval(d)
+	}
+}
 
 // SetGameLocale switches the language of displayed game names. English is
 // the source text; other languages load their CSV in the background.
@@ -308,6 +327,13 @@ func (h *Hub) Snapshot() Snapshot {
 	}
 	h.mu.Unlock()
 
+	var ping int64
+	for _, reg := range regions {
+		if p := reg.PingMillis(); p > ping {
+			ping = p
+		}
+	}
+
 	h.staticMu.Lock()
 	static := h.static
 	if h.staticView != nil {
@@ -317,9 +343,10 @@ func (h *Hub) Snapshot() Snapshot {
 	h.staticMu.Unlock()
 
 	snap := Snapshot{
-		Now:      time.Now(),
-		Static:   int(staticState),
-		Accounts: make([]AccountView, 0, len(accounts)),
+		Now:         time.Now(),
+		Static:      int(staticState),
+		RelayPingMs: ping,
+		Accounts:    make([]AccountView, 0, len(accounts)),
 	}
 	anyLive := false
 	anyRegion := false

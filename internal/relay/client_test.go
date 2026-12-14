@@ -1,10 +1,17 @@
 package relay
 
 import (
+	"context"
 	"errors"
 	"io"
 	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
+	"time"
+
+	"github.com/coder/websocket"
 )
 
 func TestSubscriptionErrorEndsConnection(t *testing.T) {
@@ -12,5 +19,45 @@ func TestSubscriptionErrorEndsConnection(t *testing.T) {
 	_, err := c.handle([]byte(`{"SubscriptionError":{"error":"no such table"}}`))
 	if !errors.Is(err, errSubscriptionRejected) {
 		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestPingLoopMeasuresRoundTrip(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		for {
+			if _, _, err := conn.Read(r.Context()); err != nil {
+				return
+			}
+		}
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	url := "ws" + strings.TrimPrefix(srv.URL, "http")
+	conn, _, err := websocket.Dial(ctx, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.CloseNow()
+	c := NewClient(1, url, nil, nil, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	go func() {
+		for {
+			if _, _, err := conn.Read(ctx); err != nil {
+				return
+			}
+		}
+	}()
+	go c.pingLoop(ctx, conn)
+	deadline := time.Now().Add(2 * time.Second)
+	for c.PingMillis() == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	if got := c.PingMillis(); got < 1 {
+		t.Fatalf("ping = %d ms, want >= 1", got)
 	}
 }

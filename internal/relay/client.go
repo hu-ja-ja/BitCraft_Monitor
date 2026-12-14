@@ -60,21 +60,27 @@ type Client struct {
 
 	Stats Stats
 
-	reload chan struct{}
-	reqID  atomic.Uint64
-	write  sync.Mutex
+	reload    chan struct{}
+	reqID     atomic.Uint64
+	write     sync.Mutex
+	pingMs    atomic.Int64
+	pingEvery atomic.Int64
+	pingWake  chan struct{}
 }
+
+const defaultPingInterval = 30 * time.Second
 
 // NewClient builds a client. Queries is called whenever a subscription is
 // (re)sent, so the query set may change over the client's life.
 func NewClient(region int, url string, schema *Schema, queries func() []string, log *slog.Logger) *Client {
 	return &Client{
-		Region:  region,
-		URL:     url,
-		Queries: queries,
-		Schema:  schema,
-		Log:     log,
-		reload:  make(chan struct{}, 1),
+		Region:   region,
+		URL:      url,
+		Queries:  queries,
+		Schema:   schema,
+		Log:      log,
+		reload:   make(chan struct{}, 1),
+		pingWake: make(chan struct{}, 1),
 	}
 }
 
@@ -85,6 +91,25 @@ func (c *Client) Reload() {
 	default:
 	}
 }
+
+// SetPingInterval sets how often the client pings the relay, and pings once
+// now so the new interval takes effect without waiting out the old one.
+func (c *Client) SetPingInterval(d time.Duration) {
+	if d <= 0 {
+		d = defaultPingInterval
+	}
+	if c.pingEvery.Swap(int64(d)) == int64(d) {
+		return
+	}
+	select {
+	case c.pingWake <- struct{}{}:
+	default:
+	}
+}
+
+// PingMillis returns the last ping round trip in milliseconds, or 0 before
+// the first measurement.
+func (c *Client) PingMillis() int64 { return c.pingMs.Load() }
 
 func (c *Client) status(s Status) {
 	if c.OnStatus != nil {
@@ -122,6 +147,7 @@ func (c *Client) Run(ctx context.Context) {
 // received before the connection ended.
 func (c *Client) once(ctx context.Context) (bool, error) {
 	c.Stats.dials.Add(1)
+	c.pingMs.Store(0)
 	c.status(Status{State: StateConnecting})
 	dialCtx, cancelDial := context.WithTimeout(ctx, 20*time.Second)
 	defer cancelDial()
@@ -200,20 +226,33 @@ func (c *Client) sendSubscribe(ctx context.Context, conn *websocket.Conn) error 
 }
 
 func (c *Client) pingLoop(ctx context.Context, conn *websocket.Conn) {
-	t := time.NewTicker(30 * time.Second)
-	defer t.Stop()
 	for {
+		pingCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		start := time.Now()
+		err := conn.Ping(pingCtx)
+		cancel()
+		if err != nil {
+			c.pingMs.Store(0)
+			_ = conn.Close(websocket.StatusGoingAway, "ping failed")
+			return
+		}
+		ms := time.Since(start).Milliseconds()
+		if ms < 1 {
+			ms = 1
+		}
+		c.pingMs.Store(ms)
+		every := time.Duration(c.pingEvery.Load())
+		if every <= 0 {
+			every = defaultPingInterval
+		}
+		timer := time.NewTimer(every)
 		select {
 		case <-ctx.Done():
+			timer.Stop()
 			return
-		case <-t.C:
-			pingCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			err := conn.Ping(pingCtx)
-			cancel()
-			if err != nil {
-				_ = conn.Close(websocket.StatusGoingAway, "ping failed")
-				return
-			}
+		case <-timer.C:
+		case <-c.pingWake:
+			timer.Stop()
 		}
 	}
 }

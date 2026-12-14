@@ -92,10 +92,11 @@ type AccountView struct {
 
 // Snapshot is everything the overlay needs for one frame.
 type Snapshot struct {
-	Now      time.Time
-	Relay    relay.State
-	Static   int // 0 loading, 1 ready, 2 failed
-	Accounts []AccountView
+	Now         time.Time
+	Relay       relay.State
+	RelayPingMs int64 // the slowest live region's ping, 0 when unknown
+	Static      int   // 0 loading, 1 ready, 2 failed
+	Accounts    []AccountView
 }
 
 const (
