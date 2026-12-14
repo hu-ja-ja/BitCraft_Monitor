@@ -65,6 +65,7 @@ func (a *App) syncSettingsAccounts(views []bitcraft.AccountView) {
 }
 
 func (a *App) settingsView() {
+	ui.Current().SetTheme(appTheme())
 	ui.Current().Root().Style(s.Background(cDark))
 	accounts := a.settingsAccounts
 

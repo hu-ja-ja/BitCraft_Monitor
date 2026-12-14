@@ -2,6 +2,7 @@ package main
 
 import (
 	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
 )
 
 const (
@@ -32,6 +33,15 @@ func cardBG(alpha float64) s.Color {
 
 func headerBG(alpha float64) s.Color {
 	return s.RGBA(22, 29, 38, float32(alpha))
+}
+
+// appTheme is mygo's dark theme with tooltips in panel colors: Inverse
+// fills tooltips, which DarkTheme leaves light.
+func appTheme() *ui.Theme {
+	t := ui.DarkTheme()
+	t.Inverse = cPanel
+	t.InverseText = cText
+	return t
 }
 
 var (

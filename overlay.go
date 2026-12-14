@@ -16,6 +16,7 @@ import (
 )
 
 func (a *App) overlayView() {
+	ui.Current().SetTheme(appTheme())
 	ui.Current().Root().Style(s.Background(s.Transparent))
 	a.overlayCtx = ui.Current()
 	accounts := a.visible
