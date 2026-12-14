@@ -122,6 +122,7 @@
   "loading": "Loading...",
   "testNotification": "Test notification",
   "testNotificationBody": "Notifications are working.",
+  "checkUpdatesAction": "Check for Updates",
   "licensesAction": "Licenses",
   "licensesTitle": "Licenses - BitCraft Monitor",
   "licensesHint": "Third-party components used by this app and their licenses."

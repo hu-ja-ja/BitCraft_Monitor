@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/plugins/updater"
 )
 
 func main() {
@@ -22,6 +23,7 @@ func main() {
 	a := newApp(filepath.Join(userData, "config.json"), cacheDir, log)
 	mygo.App.OnSecondInstance(func([]string, string) { a.focusOverlay() })
 
+	mygo.Use(updater.Plugin)
 	mygo.Theme.SetSource(mygo.ThemeDark)
 	mygo.App.WhenReady(a.start)
 	mygo.App.OnQuit(func() {

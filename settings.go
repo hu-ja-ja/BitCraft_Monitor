@@ -7,6 +7,7 @@ import (
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/i18n"
+	"github.com/egoist/mygo/plugins/updater"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/hu-ja-ja/BitCraft_Monitor/internal/bitcraft"
@@ -404,7 +405,8 @@ func (a *App) infoTab() {
 
 		settingsGroup(locales.AboutSection(), func() {
 			statusRow(locales.VersionLabel, func() string { return "v" + appVersion })
-			ui.Row().Style(s.MinHeight(30), s.Align(s.Center), s.Justify(s.End)).Children(func() {
+			ui.Row().Style(s.MinHeight(30), s.Gap(6), s.Align(s.Center), s.Justify(s.End)).Children(func() {
+				ui.Button(locales.CheckUpdatesAction).Style(textButtonStyle).OnClick(updater.CheckForUpdates)
 				ui.Button(locales.LicensesAction).Style(textButtonStyle).OnClick(a.openLicenses)
 			})
 		})

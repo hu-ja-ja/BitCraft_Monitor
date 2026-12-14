@@ -1498,6 +1498,18 @@ func (msgs Messages) TestNotificationBody() string {
 	return Catalog.Format(msgs.locale, "testNotificationBody", nil)
 }
 
+// CheckUpdatesAction says "Check for Updates"
+// in the language the app shows.
+func CheckUpdatesAction() string {
+	return i18n.Say(func(l string) string { return In(l).CheckUpdatesAction() })
+}
+
+// CheckUpdatesAction says "Check for Updates"
+// in the language of msgs.
+func (msgs Messages) CheckUpdatesAction() string {
+	return Catalog.Format(msgs.locale, "checkUpdatesAction", nil)
+}
+
 // LicensesAction says "Licenses"
 // in the language the app shows.
 func LicensesAction() string {

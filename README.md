@@ -36,9 +36,10 @@ a game login: it reads the same public relay data a browser can read.
 - Tray icon, opacity, always-on-top and position settings
 - English and Japanese UI (MyGo ARB catalogs; adding a language is a JSON file)
 - No WebView: the UI is drawn natively by [MyGo](https://github.com/egoist/mygo)
+- Signed auto-updates from GitHub releases for installed builds
 
-Public project tracking, region-wide overviews, a signed installer and
-auto-updates are not part of this prototype yet.
+Public project tracking and region-wide overviews are not part of this
+prototype yet.
 
 ## Requirements
 
@@ -70,6 +71,19 @@ mise run build   # MyGo production build under build/windows-amd64/
 The first start downloads about 11 MB of static game data (recipes, items,
 buildings, buffs and creatures) from the relay and trims it to a local cache.
 Later starts load the cache and only refresh it when it is old.
+
+## Release
+
+Updates are signed with the MyGo update keys kept outside the repository:
+`mygo-update.key` (Ed25519) and `mygo-update-ml-dsa-65.key`. Set their
+contents as `MYGO_UPDATER_PRIVATE_KEY` and
+`MYGO_UPDATER_PRIVATE_KEY_ML_DSA_65`, bump `version` in `mygo.json` with a
+matching section in `CHANGELOG.md`, then either push a matching tag such as
+`v0.2.0` or run `mise run release` locally (needs a signed-in `gh`). Both
+create a draft GitHub release with the installer, update archive and
+manifest; review it and publish. The repository must be public for
+installed builds to read the release feed. The GitHub Actions workflow uses
+the same two keys from the repository secrets.
 
 ## Data source and limits
 
@@ -107,8 +121,7 @@ Later starts load the cache and only refresh it when it is old.
   implemented.
 - The native switches and sliders keep the toolkit's rounded controls; the
   panel, cards and bars are square.
-- Authenticode signing, the signed updater and CI/release automation are
-  intentionally left out of this prototype.
+- Authenticode signing is intentionally left out of this prototype.
 
 ## Licenses
 

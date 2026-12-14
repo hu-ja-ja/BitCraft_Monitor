@@ -7,6 +7,9 @@ workflows:
         - 'actions/checkout@v7.0.1'
         - 'jdx/jactionlint@v2.7.2'
         - 'jdx/mise-action@v5.6.1'
+    '.github/workflows/release.yml':
+        - 'actions/checkout@v7.0.1'
+        - 'jdx/mise-action@v5.6.1'
 dependencies:
     'actions/checkout@v7.0.1':
         ref: 'v7.0.1'

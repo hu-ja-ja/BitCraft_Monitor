@@ -9,6 +9,10 @@ run = "go tool mygo dev"
 description = "Build the app"
 run = "go tool mygo build"
 
+[tasks.release]
+description = "Build and upload a draft release (needs the update signing keys in the environment and a signed-in gh)"
+run = "go tool mygo build -upload"
+
 [tasks.test]
 description = "Run tests"
 run = "go test ./..."
