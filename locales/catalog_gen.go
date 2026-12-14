@@ -682,25 +682,85 @@ func (msgs Messages) SettingsWindowTitle() string {
 	return Catalog.Format(msgs.locale, "settingsWindowTitle", nil)
 }
 
-// AccountsSection says "ACCOUNTS"
+// TabAccounts says "Accounts"
+// in the language the app shows.
+func TabAccounts() string {
+	return i18n.Say(func(l string) string { return In(l).TabAccounts() })
+}
+
+// TabAccounts says "Accounts"
+// in the language of msgs.
+func (msgs Messages) TabAccounts() string {
+	return Catalog.Format(msgs.locale, "tabAccounts", nil)
+}
+
+// TabNotifications says "Notifications"
+// in the language the app shows.
+func TabNotifications() string {
+	return i18n.Say(func(l string) string { return In(l).TabNotifications() })
+}
+
+// TabNotifications says "Notifications"
+// in the language of msgs.
+func (msgs Messages) TabNotifications() string {
+	return Catalog.Format(msgs.locale, "tabNotifications", nil)
+}
+
+// TabAppearance says "Appearance"
+// in the language the app shows.
+func TabAppearance() string {
+	return i18n.Say(func(l string) string { return In(l).TabAppearance() })
+}
+
+// TabAppearance says "Appearance"
+// in the language of msgs.
+func (msgs Messages) TabAppearance() string {
+	return Catalog.Format(msgs.locale, "tabAppearance", nil)
+}
+
+// TabInfo says "About"
+// in the language the app shows.
+func TabInfo() string {
+	return i18n.Say(func(l string) string { return In(l).TabInfo() })
+}
+
+// TabInfo says "About"
+// in the language of msgs.
+func (msgs Messages) TabInfo() string {
+	return Catalog.Format(msgs.locale, "tabInfo", nil)
+}
+
+// AccountsSection says "Registered accounts"
 // in the language the app shows.
 func AccountsSection() string {
 	return i18n.Say(func(l string) string { return In(l).AccountsSection() })
 }
 
-// AccountsSection says "ACCOUNTS"
+// AccountsSection says "Registered accounts"
 // in the language of msgs.
 func (msgs Messages) AccountsSection() string {
 	return Catalog.Format(msgs.locale, "accountsSection", nil)
 }
 
-// AccountsHint says "Track one or more players by name."
+// AddPlayerSection says "Add player"
+// in the language the app shows.
+func AddPlayerSection() string {
+	return i18n.Say(func(l string) string { return In(l).AddPlayerSection() })
+}
+
+// AddPlayerSection says "Add player"
+// in the language of msgs.
+func (msgs Messages) AddPlayerSection() string {
+	return Catalog.Format(msgs.locale, "addPlayerSection", nil)
+}
+
+// AccountsHint says "Search by player name to add one or more accounts."
 // in the language the app shows.
 func AccountsHint() string {
 	return i18n.Say(func(l string) string { return In(l).AccountsHint() })
 }
 
-// AccountsHint says "Track one or more players by name."
+// AccountsHint says "Search by player name to add one or more accounts."
 // in the language of msgs.
 func (msgs Messages) AccountsHint() string {
 	return Catalog.Format(msgs.locale, "accountsHint", nil)
@@ -814,16 +874,28 @@ func (msgs Messages) AddedLabel() string {
 	return Catalog.Format(msgs.locale, "addedLabel", nil)
 }
 
-// NotificationsSection says "NOTIFICATIONS"
+// NotificationsSection says "Notification events"
 // in the language the app shows.
 func NotificationsSection() string {
 	return i18n.Say(func(l string) string { return In(l).NotificationsSection() })
 }
 
-// NotificationsSection says "NOTIFICATIONS"
+// NotificationsSection says "Notification events"
 // in the language of msgs.
 func (msgs Messages) NotificationsSection() string {
 	return Catalog.Format(msgs.locale, "notificationsSection", nil)
+}
+
+// NotifyClickSection says "Click action"
+// in the language the app shows.
+func NotifyClickSection() string {
+	return i18n.Say(func(l string) string { return In(l).NotifyClickSection() })
+}
+
+// NotifyClickSection says "Click action"
+// in the language of msgs.
+func (msgs Messages) NotifyClickSection() string {
+	return Catalog.Format(msgs.locale, "notifyClickSection", nil)
 }
 
 // NotifyStamina says "Stamina full"
@@ -874,25 +946,25 @@ func (msgs Messages) NotifyTravel() string {
 	return Catalog.Format(msgs.locale, "notifyTravel", nil)
 }
 
-// NotifyFocusGame says "Click notification to focus game window"
+// NotifyFocusGame says "Click notification to focus the game window"
 // in the language the app shows.
 func NotifyFocusGame() string {
 	return i18n.Say(func(l string) string { return In(l).NotifyFocusGame() })
 }
 
-// NotifyFocusGame says "Click notification to focus game window"
+// NotifyFocusGame says "Click notification to focus the game window"
 // in the language of msgs.
 func (msgs Messages) NotifyFocusGame() string {
 	return Catalog.Format(msgs.locale, "notifyFocusGame", nil)
 }
 
-// NotifyFocusHint says "When off, clicking a notification only shows the overlay. The game window is matched by its Windows user or Sandboxie…"
+// NotifyFocusHint says "When off, clicking a notification shows only the overlay. You can adjust window matching with the window keys on the …"
 // in the language the app shows.
 func NotifyFocusHint() string {
 	return i18n.Say(func(l string) string { return In(l).NotifyFocusHint() })
 }
 
-// NotifyFocusHint says "When off, clicking a notification only shows the overlay. The game window is matched by its Windows user or Sandboxie…"
+// NotifyFocusHint says "When off, clicking a notification shows only the overlay. You can adjust window matching with the window keys on the …"
 // in the language of msgs.
 func (msgs Messages) NotifyFocusHint() string {
 	return Catalog.Format(msgs.locale, "notifyFocusHint", nil)
@@ -910,40 +982,136 @@ func (msgs Messages) WindowKeyLabel() string {
 	return Catalog.Format(msgs.locale, "windowKeyLabel", nil)
 }
 
-// WindowKeyPlaceholder says "auto (empty)"
+// WindowKeyPlaceholder says "Auto (empty)"
 // in the language the app shows.
 func WindowKeyPlaceholder() string {
 	return i18n.Say(func(l string) string { return In(l).WindowKeyPlaceholder() })
 }
 
-// WindowKeyPlaceholder says "auto (empty)"
+// WindowKeyPlaceholder says "Auto (empty)"
 // in the language of msgs.
 func (msgs Messages) WindowKeyPlaceholder() string {
 	return Catalog.Format(msgs.locale, "windowKeyPlaceholder", nil)
 }
 
-// WindowKeyHint says "The Windows user running this account's game, or its Sandboxie sandbox name.\nLaunched directly: Owner\nbitcraft-previe…"
+// WindowKeyHint says "The Windows user running this account's game, or its Sandboxie sandbox name.\nExamples: Owner for a direct launch, bit…"
 // in the language the app shows.
 func WindowKeyHint() string {
 	return i18n.Say(func(l string) string { return In(l).WindowKeyHint() })
 }
 
-// WindowKeyHint says "The Windows user running this account's game, or its Sandboxie sandbox name.\nLaunched directly: Owner\nbitcraft-previe…"
+// WindowKeyHint says "The Windows user running this account's game, or its Sandboxie sandbox name.\nExamples: Owner for a direct launch, bit…"
 // in the language of msgs.
 func (msgs Messages) WindowKeyHint() string {
 	return Catalog.Format(msgs.locale, "windowKeyHint", nil)
 }
 
-// AppearanceSection says "APPEARANCE"
+// WindowKeyHelpIntro says "Identifies this account's game window."
 // in the language the app shows.
-func AppearanceSection() string {
-	return i18n.Say(func(l string) string { return In(l).AppearanceSection() })
+func WindowKeyHelpIntro() string {
+	return i18n.Say(func(l string) string { return In(l).WindowKeyHelpIntro() })
 }
 
-// AppearanceSection says "APPEARANCE"
+// WindowKeyHelpIntro says "Identifies this account's game window."
 // in the language of msgs.
-func (msgs Messages) AppearanceSection() string {
-	return Catalog.Format(msgs.locale, "appearanceSection", nil)
+func (msgs Messages) WindowKeyHelpIntro() string {
+	return Catalog.Format(msgs.locale, "windowKeyHelpIntro", nil)
+}
+
+// WindowKeyHelpExamples says "Examples"
+// in the language the app shows.
+func WindowKeyHelpExamples() string {
+	return i18n.Say(func(l string) string { return In(l).WindowKeyHelpExamples() })
+}
+
+// WindowKeyHelpExamples says "Examples"
+// in the language of msgs.
+func (msgs Messages) WindowKeyHelpExamples() string {
+	return Catalog.Format(msgs.locale, "windowKeyHelpExamples", nil)
+}
+
+// WindowKeyHelpDirect says "Direct launch"
+// in the language the app shows.
+func WindowKeyHelpDirect() string {
+	return i18n.Say(func(l string) string { return In(l).WindowKeyHelpDirect() })
+}
+
+// WindowKeyHelpDirect says "Direct launch"
+// in the language of msgs.
+func (msgs Messages) WindowKeyHelpDirect() string {
+	return Catalog.Format(msgs.locale, "windowKeyHelpDirect", nil)
+}
+
+// WindowKeyHelpPreview says "bitcraft-preview native"
+// in the language the app shows.
+func WindowKeyHelpPreview() string {
+	return i18n.Say(func(l string) string { return In(l).WindowKeyHelpPreview() })
+}
+
+// WindowKeyHelpPreview says "bitcraft-preview native"
+// in the language of msgs.
+func (msgs Messages) WindowKeyHelpPreview() string {
+	return Catalog.Format(msgs.locale, "windowKeyHelpPreview", nil)
+}
+
+// WindowKeyHelpSandbox says "Sandboxie"
+// in the language the app shows.
+func WindowKeyHelpSandbox() string {
+	return i18n.Say(func(l string) string { return In(l).WindowKeyHelpSandbox() })
+}
+
+// WindowKeyHelpSandbox says "Sandboxie"
+// in the language of msgs.
+func (msgs Messages) WindowKeyHelpSandbox() string {
+	return Catalog.Format(msgs.locale, "windowKeyHelpSandbox", nil)
+}
+
+// WindowKeyHelpFooter says "Leave empty to match automatically. Press Enter to save."
+// in the language the app shows.
+func WindowKeyHelpFooter() string {
+	return i18n.Say(func(l string) string { return In(l).WindowKeyHelpFooter() })
+}
+
+// WindowKeyHelpFooter says "Leave empty to match automatically. Press Enter to save."
+// in the language of msgs.
+func (msgs Messages) WindowKeyHelpFooter() string {
+	return Catalog.Format(msgs.locale, "windowKeyHelpFooter", nil)
+}
+
+// OverlaySection says "Overlay"
+// in the language the app shows.
+func OverlaySection() string {
+	return i18n.Say(func(l string) string { return In(l).OverlaySection() })
+}
+
+// OverlaySection says "Overlay"
+// in the language of msgs.
+func (msgs Messages) OverlaySection() string {
+	return Catalog.Format(msgs.locale, "overlaySection", nil)
+}
+
+// DisplaySection says "Displayed items"
+// in the language the app shows.
+func DisplaySection() string {
+	return i18n.Say(func(l string) string { return In(l).DisplaySection() })
+}
+
+// DisplaySection says "Displayed items"
+// in the language of msgs.
+func (msgs Messages) DisplaySection() string {
+	return Catalog.Format(msgs.locale, "displaySection", nil)
+}
+
+// LanguageSection says "Language"
+// in the language the app shows.
+func LanguageSection() string {
+	return i18n.Say(func(l string) string { return In(l).LanguageSection() })
+}
+
+// LanguageSection says "Language"
+// in the language of msgs.
+func (msgs Messages) LanguageSection() string {
+	return Catalog.Format(msgs.locale, "languageSection", nil)
 }
 
 // OpacityLabel says "Panel opacity"
@@ -1054,13 +1222,13 @@ func (msgs Messages) GameDataLanguageLabel() string {
 	return Catalog.Format(msgs.locale, "gameDataLanguageLabel", nil)
 }
 
-// GameDataLanguageHint says "Uses the game's own translated names for items, cargo, resources, recipes, buildings, buffs and creatures."
+// GameDataLanguageHint says "Uses the game's official translations for the names of items, cargo, resources, recipes, buildings, buffs and creatures."
 // in the language the app shows.
 func GameDataLanguageHint() string {
 	return i18n.Say(func(l string) string { return In(l).GameDataLanguageHint() })
 }
 
-// GameDataLanguageHint says "Uses the game's own translated names for items, cargo, resources, recipes, buildings, buffs and creatures."
+// GameDataLanguageHint says "Uses the game's official translations for the names of items, cargo, resources, recipes, buildings, buffs and creatures."
 // in the language of msgs.
 func (msgs Messages) GameDataLanguageHint() string {
 	return Catalog.Format(msgs.locale, "gameDataLanguageHint", nil)
@@ -1078,16 +1246,28 @@ func (msgs Messages) SystemLanguage() string {
 	return Catalog.Format(msgs.locale, "systemLanguage", nil)
 }
 
-// StatusSection says "STATUS"
+// ConnectionSection says "Connection"
 // in the language the app shows.
-func StatusSection() string {
-	return i18n.Say(func(l string) string { return In(l).StatusSection() })
+func ConnectionSection() string {
+	return i18n.Say(func(l string) string { return In(l).ConnectionSection() })
 }
 
-// StatusSection says "STATUS"
+// ConnectionSection says "Connection"
 // in the language of msgs.
-func (msgs Messages) StatusSection() string {
-	return Catalog.Format(msgs.locale, "statusSection", nil)
+func (msgs Messages) ConnectionSection() string {
+	return Catalog.Format(msgs.locale, "connectionSection", nil)
+}
+
+// AboutSection says "Application"
+// in the language the app shows.
+func AboutSection() string {
+	return i18n.Say(func(l string) string { return In(l).AboutSection() })
+}
+
+// AboutSection says "Application"
+// in the language of msgs.
+func (msgs Messages) AboutSection() string {
+	return Catalog.Format(msgs.locale, "aboutSection", nil)
 }
 
 // RelayLabel says "Relay"
@@ -1198,13 +1378,13 @@ func (msgs Messages) VersionLabel() string {
 	return Catalog.Format(msgs.locale, "versionLabel", nil)
 }
 
-// Disclaimer says "Unofficial fan tool. Reads public data from the BitCraftSync relay. No game input."
+// Disclaimer says "Unofficial fan tool. Reads only public data from the BitCraftSync relay and never sends game input."
 // in the language the app shows.
 func Disclaimer() string {
 	return i18n.Say(func(l string) string { return In(l).Disclaimer() })
 }
 
-// Disclaimer says "Unofficial fan tool. Reads public data from the BitCraftSync relay. No game input."
+// Disclaimer says "Unofficial fan tool. Reads only public data from the BitCraftSync relay and never sends game input."
 // in the language of msgs.
 func (msgs Messages) Disclaimer() string {
 	return Catalog.Format(msgs.locale, "disclaimer", nil)
@@ -1342,13 +1522,13 @@ func (msgs Messages) LicensesTitle() string {
 	return Catalog.Format(msgs.locale, "licensesTitle", nil)
 }
 
-// LicensesHint says "Third-party components and their licenses."
+// LicensesHint says "Third-party components used by this app and their licenses."
 // in the language the app shows.
 func LicensesHint() string {
 	return i18n.Say(func(l string) string { return In(l).LicensesHint() })
 }
 
-// LicensesHint says "Third-party components and their licenses."
+// LicensesHint says "Third-party components used by this app and their licenses."
 // in the language of msgs.
 func (msgs Messages) LicensesHint() string {
 	return Catalog.Format(msgs.locale, "licensesHint", nil)

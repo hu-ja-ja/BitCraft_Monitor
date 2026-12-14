@@ -56,6 +56,7 @@ type App struct {
 	// settingsAccounts is the stable projection Settings rows bind to, so
 	// the per-second snapshot does not rebuild them while typing.
 	settingsAccounts *ui.Signal[[]settingsAccount]
+	settingsTab      *ui.Signal[int]
 
 	locked       *ui.Signal[bool]
 	opacity      *ui.Signal[float64]
@@ -141,6 +142,7 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 		accounts:         ui.NewSignalFunc(initial.Accounts, nil),
 		visible:          ui.NewSignalFunc(initial.Accounts, nil),
 		settingsAccounts: ui.NewSignalFunc(settingsRows(initial.Accounts), nil),
+		settingsTab:      ui.NewSignal(0),
 		locked:           ui.NewSignal(c.Panel.Locked),
 		opacity:          ui.NewSignal(c.Panel.Opacity),
 		alwaysOnTop:      ui.NewSignal(c.Panel.AlwaysOnTop),
@@ -295,7 +297,7 @@ func (a *App) openSettings() {
 	a.settingsWin = mygo.NewWindow(mygo.WindowOptions{
 		Title:           locales.SettingsWindowTitle(),
 		Width:           640,
-		Height:          740,
+		Height:          670,
 		MinWidth:        520,
 		MinHeight:       560,
 		StateKey:        "settings",

@@ -14,6 +14,8 @@ import (
 	"github.com/hu-ja-ja/BitCraft_Monitor/locales"
 )
 
+const settingsControlWidth = 210
+
 type prefs struct {
 	opacity     float64
 	alwaysOnTop bool
@@ -67,6 +69,7 @@ func (a *App) syncSettingsAccounts(views []bitcraft.AccountView) {
 
 func (a *App) settingsView() {
 	ui.Current().SetTheme(appTheme())
+	ui.Current().SetTooltipStyle(tooltipStyle)
 	ui.Current().Root().Style(s.Background(cDark))
 	accounts := a.settingsAccounts
 
@@ -105,227 +108,313 @@ func (a *App) settingsView() {
 			ui.Text(locales.SettingsTitle).Style(
 				s.FontSize(14), s.FontWeight(s.Bold), s.LetterSpacing(1),
 			)
-			ui.Text("v" + appVersion).Style(faintStyle)
 			ui.Spacer()
-			ui.Text(func() string {
-				if a.snap.Get().Relay == relay.StateLive {
-					return locales.RelayConnected()
-				}
-				return locales.RelayConnecting()
-			}).Style(s.Dynamic(func() s.Attr {
+			ui.Text(func() string { return relayStatusText(a.snap.Get().Relay) }).Style(s.Dynamic(func() s.Attr {
 				c := cMuted
-				if a.snap.Get().Relay == relay.StateLive {
+				switch a.snap.Get().Relay {
+				case relay.StateLive:
 					c = cSuccess
+				case relay.StateReconnecting:
+					c = cAccent
 				}
 				return s.TextColor(c)
 			}))
 		})
 
-		ui.ScrollView().Style(s.Grow(1), s.Padding(16), s.Gap(12)).Children(func() {
-			a.accountsSection(accounts)
-			a.notificationsSection()
-			a.appearanceSection()
-			a.statusSection()
+		a.settingsTabs()
+		ui.TabPanels(a.settingsTab,
+			func() { a.accountsTab(accounts) },
+			a.notificationsTab,
+			a.appearanceTab,
+			a.infoTab,
+		)
+	})
+}
+
+func (a *App) settingsTabs() {
+	tab := a.settingsTab
+	labels := []string{
+		locales.TabAccounts(),
+		locales.TabNotifications(),
+		locales.TabAppearance(),
+		locales.TabInfo(),
+	}
+	tabs := ui.TabsBase(tab)
+	tabs.List.Style(
+		s.Width(s.Fill), s.Height(38), s.Padding(0, 8), s.Gap(2),
+		s.Align(s.Stretch), s.BorderWidth(0, 0, 1, 0), s.BorderColor(cBorder),
+	).Children(func() {
+		for i, name := range labels {
+			item := tabs.Tab()
+			item.Label(name).Style(settingsTabStyle).Children(func() {
+				ui.Text(name).Style(s.SingleLine(true))
+			})
+			item.Draw(func(p *ui.Painter, r ui.Rect) {
+				if tab.Peek() == i {
+					p.Fill(ui.Rect{X: r.X, Y: r.Y + r.H - 2, W: r.W, H: 2}, cAccent, 0)
+				}
+			})
+			ui.Effect(func() {
+				tab.Get()
+				item.Repaint()
+			})
+		}
+	})
+}
+
+func settingsScroll(children func()) {
+	ui.ScrollView().Style(
+		s.Grow(1), s.Width(s.Fill), s.Padding(16), s.Gap(16),
+	).Children(children)
+}
+
+func settingsGroup(title string, children func()) {
+	ui.Column().Style(groupStyle).Children(func() {
+		ui.Text(title).Style(groupTitleStyle)
+		children()
+	})
+}
+
+func (a *App) accountsTab(accounts *ui.Signal[[]settingsAccount]) {
+	settingsScroll(func() {
+		ui.Column().Style(groupStyle).Children(func() {
+			ui.Row().Style(s.Align(s.Center)).Children(func() {
+				ui.Text(locales.AccountsSection).Style(groupTitleStyle)
+				ui.Spacer()
+				ui.Text(func() string { return strconv.Itoa(len(accounts.Get())) }).Style(monoStyle)
+			})
+
+			ui.Show(func() bool { return len(accounts.Get()) == 0 }, func() {
+				ui.Text(locales.NoAccountsSettings).Style(faintStyle)
+			})
+
+			ui.For(accounts, func(v settingsAccount) uint64 { return v.EntityID }, func(v settingsAccount) {
+				a.settingsAccountRow(v)
+			})
+		})
+
+		settingsGroup(locales.AddPlayerSection(), func() {
+			ui.Text(locales.AccountsHint).Style(mutedStyle)
+			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+				ui.SearchField(a.searchQuery).
+					OnSubmit(a.searchPlayers).
+					OnChange(a.onSearchChange).
+					Placeholder(locales.SearchPlaceholder()).
+					Label(locales.SearchAction()).
+					Style(s.Grow(1), s.Radius(0))
+				ui.Button(locales.SearchAction).Style(textButtonStyle).OnClick(a.searchPlayers)
+			})
+
+			ui.Show(func() bool { return a.searching.Get() }, func() {
+				ui.Text(locales.Loading).Style(faintStyle)
+			})
+			ui.Show(func() bool { return a.searchError.Get() != "" }, func() {
+				ui.Text(func() string { return a.searchError.Get() }).Style(s.TextColor(cDanger))
+			})
+			ui.Show(func() bool {
+				return a.searched.Get() && !a.searching.Get() && a.searchError.Get() == "" && len(a.searchResults.Get()) == 0
+			}, func() {
+				ui.Text(locales.SearchEmpty).Style(faintStyle)
+			})
+			ui.Show(func() bool {
+				return len(a.searchResults.Get()) > 0 && !a.searching.Get()
+			}, func() {
+				ui.For(a.searchResults, func(p bitcraft.Player) uint64 { return p.EntityID.Uint64() }, func(p bitcraft.Player) {
+					ui.Row().Style(
+						s.Gap(8), s.Align(s.Center), s.PaddingTop(6),
+						s.BorderWidth(1, 0, 0, 0), s.BorderColor(cTrack),
+					).Children(func() {
+						ui.Text(p.Username).Style(s.FontWeight(s.Bold), s.SingleLine(true), s.Grow(1))
+						ui.Text(func() string {
+							return locales.RegionLabel(strconv.Itoa(p.Region))
+						}).Style(mutedStyle, s.NoWrap(true))
+						ui.Text(func() string {
+							if p.SignedIn {
+								return locales.Online()
+							}
+							return locales.Offline()
+						}).Style(faintStyle, s.NoWrap(true))
+						ui.Button(func() string {
+							if a.isTracked(p.EntityID.Uint64()) {
+								return locales.AddedLabel()
+							}
+							return locales.AddAction()
+						}).Disabled(func() bool {
+							return a.isTracked(p.EntityID.Uint64())
+						}).Style(textButtonStyle).OnClick(func() {
+							a.addPlayer(p)
+						})
+					})
+				})
+			})
 		})
 	})
 }
 
-func (a *App) accountsSection(accounts *ui.Signal[[]settingsAccount]) {
-	ui.Column().Style(sectionStyle).Children(func() {
-		ui.Row().Style(s.Align(s.Center)).Children(func() {
-			ui.Text(locales.AccountsSection).Style(labelStyle)
-			ui.Spacer()
-			ui.Text(func() string { return strconv.Itoa(len(accounts.Get())) }).Style(monoStyle)
+func (a *App) settingsAccountRow(v settingsAccount) {
+	sig := a.windowKeySignal(v.EntityID, v.WindowKey)
+	ui.Column().Style(
+		s.Width(s.Fill), s.Gap(6), s.PaddingTop(8),
+		s.BorderWidth(1, 0, 0, 0), s.BorderColor(cTrack),
+	).Children(func() {
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			ui.Box().Style(s.Width(7), s.Height(7), s.Background(func() s.Color {
+				if v.Online {
+					return cSuccess
+				}
+				return cFaint
+			}()))
+			ui.Text(v.Username).Style(s.FontWeight(s.Bold), s.SingleLine(true), s.Grow(1))
+			ui.Text(regionText(v.Region, v.RegionName)).Style(mutedStyle, s.NoWrap(true))
+			iconButton(iconTrash, locales.RemoveAction(), func() { a.removePlayer(v.EntityID) })
 		})
-		ui.Text(locales.AccountsHint).Style(mutedStyle)
-
-		ui.Show(func() bool { return len(accounts.Get()) == 0 }, func() {
-			ui.Text(locales.NoAccountsSettings).Style(faintStyle)
-		})
-
-		ui.For(accounts, func(v settingsAccount) uint64 { return v.EntityID }, func(v settingsAccount) {
-			sig := a.windowKeySignal(v.EntityID, v.WindowKey)
-			ui.Column().Style(
-				s.BorderWidth(1), s.BorderColor(cBorder),
-			).Children(func() {
-				ui.Row().Style(
-					s.Gap(8), s.Align(s.Center), s.Padding(6),
-				).Children(func() {
-					ui.Box().Style(s.Width(7), s.Height(7), s.Background(func() s.Color {
-						if v.Online {
-							return cSuccess
-						}
-						return cFaint
-					}()))
-					ui.Text(v.Username).Style(s.FontWeight(s.Bold), s.SingleLine(true), s.Grow(1))
-					ui.Text(regionText(v.Region, v.RegionName)).Style(mutedStyle, s.NoWrap(true))
-					iconButton(iconTrash, locales.RemoveAction(), func() { a.removePlayer(v.EntityID) })
-				})
-				ui.Row().Style(
-					s.Gap(8), s.Align(s.Center), s.Padding(6),
-				).Children(func() {
-					ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Tooltip(locales.WindowKeyHint()).Children(func() {
-						ui.Text(locales.WindowKeyLabel).Style(mutedStyle, s.NoWrap(true))
-						ui.Icon(iconInfo).Style(s.Width(11), s.Height(11), s.TextColor(cFaint))
-					})
-					ui.TextInput(sig).
-						OnSubmit(func() { a.setWindowKey(v.EntityID, sig.Peek()) }).
-						Placeholder(locales.WindowKeyPlaceholder()).
-						Label(locales.WindowKeyLabel()).
-						Style(s.Grow(1), s.Radius(0))
-				})
+		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			help := ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true))
+			help.Children(func() {
+				ui.Text(locales.WindowKeyLabel).Style(mutedStyle, s.NoWrap(true))
+				ui.Icon(iconInfo).Style(s.Width(11), s.Height(11), s.TextColor(cFaint))
 			})
-		})
-
-		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-			ui.SearchField(a.searchQuery).
-				OnSubmit(a.searchPlayers).
-				OnChange(a.onSearchChange).
-				Placeholder(locales.SearchPlaceholder()).
-				Label(locales.SearchAction()).
+			windowKeyHelp(help)
+			ui.TextInput(sig).
+				OnSubmit(func() { a.setWindowKey(v.EntityID, sig.Peek()) }).
+				Placeholder(locales.WindowKeyPlaceholder()).
+				Label(locales.WindowKeyLabel()).
 				Style(s.Grow(1), s.Radius(0))
-			ui.Button(locales.SearchAction).Style(textButtonStyle).OnClick(a.searchPlayers)
+		})
+	})
+}
+
+func windowKeyHelp(anchor ui.Element) {
+	ui.TooltipBase(anchor, locales.WindowKeyHint(), func(tip ui.Element) {
+		tip.Style(
+			s.Width(300), s.Padding(12), s.Gap(8), s.Radius(0),
+			s.Background(cPanel), s.BorderWidth(1), s.BorderColor(cBorder),
+			s.Font(fontUI), s.FontSize(11), s.TextColor(cText),
+			s.Shadow(s.BoxShadow{Y: 4, Blur: 16, Color: s.RGBA(0, 0, 0, 0.45)}),
+		).Children(func() {
+			ui.Text(locales.WindowKeyLabel()).Style(s.FontSize(11), s.FontWeight(s.Bold))
+			ui.Text(locales.WindowKeyHelpIntro()).Style(mutedStyle)
+			ui.Box().Style(separatorStyle)
+			ui.Text(locales.WindowKeyHelpExamples()).Style(groupTitleStyle)
+			windowKeyHelpExample(locales.WindowKeyHelpDirect(), "Owner")
+			windowKeyHelpExample(locales.WindowKeyHelpPreview(), "bitcraft1")
+			windowKeyHelpExample(locales.WindowKeyHelpSandbox(), "MyBox")
+			ui.Box().Style(separatorStyle)
+			ui.Text(locales.WindowKeyHelpFooter()).Style(mutedStyle)
+		})
+	})
+}
+
+func windowKeyHelpExample(label, value string) {
+	ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+		ui.Text(label).Style(mutedStyle, s.Grow(1), s.NoWrap(true))
+		ui.Text(value).Style(
+			s.Font(fontMono), s.FontSize(10), s.TextColor(cText),
+			s.Background(cTrack), s.Padding(1, 5), s.NoWrap(true),
+		)
+	})
+}
+
+func (a *App) notificationsTab() {
+	settingsScroll(func() {
+		settingsGroup(locales.NotificationsSection(), func() {
+			switchRow(locales.NotifyStamina, a.notifyStamina)
+			switchRow(locales.NotifyPassive, a.notifyPassive)
+			switchRow(locales.NotifyActive, a.notifyActive)
+			switchRow(locales.NotifyTravel, a.notifyTravel)
 		})
 
-		ui.Show(func() bool { return a.searching.Get() }, func() {
-			ui.Text(locales.Loading).Style(faintStyle)
+		settingsGroup(locales.NotifyClickSection(), func() {
+			switchRow(locales.NotifyFocusGame, a.notifyFocus)
+			ui.Text(locales.NotifyFocusHint).Style(mutedStyle)
+			ui.Row().Style(s.MinHeight(30), s.Align(s.Center), s.Justify(s.End)).Children(func() {
+				ui.Button(locales.TestNotification).Style(textButtonStyle).OnClick(a.testNotification)
+			})
 		})
-		ui.Show(func() bool { return a.searchError.Get() != "" }, func() {
-			ui.Text(func() string { return a.searchError.Get() }).Style(s.TextColor(cDanger))
-		})
-		ui.Show(func() bool {
-			return a.searched.Get() && !a.searching.Get() && a.searchError.Get() == "" && len(a.searchResults.Get()) == 0
-		}, func() {
-			ui.Text(locales.SearchEmpty).Style(faintStyle)
-		})
-		ui.Show(func() bool {
-			return len(a.searchResults.Get()) > 0 && !a.searching.Get()
-		}, func() {
-			ui.For(a.searchResults, func(p bitcraft.Player) uint64 { return p.EntityID.Uint64() }, func(p bitcraft.Player) {
-				ui.Row().Style(
-					s.Gap(8), s.Align(s.Center), s.Padding(6),
-					s.Background(cPanel), s.BorderWidth(1), s.BorderColor(cBorder),
-				).Children(func() {
-					ui.Text(p.Username).Style(s.FontWeight(s.Bold), s.SingleLine(true), s.Grow(1))
+	})
+}
+
+func (a *App) appearanceTab() {
+	languages := append([]string{""}, mygo.App.Languages()...)
+	settingsScroll(func() {
+		settingsGroup(locales.OverlaySection(), func() {
+			ui.Row().Style(settingRowStyle).Children(func() {
+				ui.Text(locales.OpacityLabel).Style(s.Grow(1))
+				ui.Row().Style(s.Width(settingsControlWidth), s.Gap(8), s.Align(s.Center)).Children(func() {
+					squareSlider(a.opacity, 0.35, 1).Label(locales.OpacityLabel()).Style(s.Grow(1))
 					ui.Text(func() string {
-						return locales.RegionLabel(strconv.Itoa(p.Region))
-					}).Style(mutedStyle, s.NoWrap(true))
-					ui.Text(func() string {
-						if p.SignedIn {
-							return locales.Online()
-						}
-						return locales.Offline()
-					}).Style(faintStyle, s.NoWrap(true))
-					ui.Button(func() string {
-						if a.isTracked(p.EntityID.Uint64()) {
-							return locales.AddedLabel()
-						}
-						return locales.AddAction()
-					}).Disabled(func() bool {
-						return a.isTracked(p.EntityID.Uint64())
-					}).Style(textButtonStyle).OnClick(func() {
-						a.addPlayer(p)
-					})
+						return fmt.Sprintf("%.0f%%", a.opacity.Get()*100)
+					}).Style(monoStyle, s.Width(36), s.TextAlign(s.End), s.NoShrink(true))
+				})
+			})
+			switchRow(locales.AlwaysOnTop, a.alwaysOnTop)
+			switchRow(locales.ClickThrough, a.locked)
+			ui.Row().Style(s.MinHeight(30), s.Align(s.Center), s.Justify(s.End)).Children(func() {
+				ui.Button(locales.ResetPositionAction).Style(textButtonStyle).OnClick(func() {
+					if a.overlay != nil {
+						p := defaultOverlayPosition()
+						a.overlay.SetPosition(p.X, p.Y)
+					}
 				})
 			})
 		})
+
+		settingsGroup(locales.DisplaySection(), func() {
+			switchRow(locales.ShowHealth, a.showHealth)
+			switchRow(locales.HideOffline, a.hideOffline)
+			switchRow(locales.ShowRelayPing, a.showPing)
+		})
+
+		settingsGroup(locales.LanguageSection(), func() {
+			ui.Row().Style(settingRowStyle).Children(func() {
+				ui.Text(locales.LanguageLabel).Style(s.Grow(1))
+				ui.SelectNamed(a.locale, languages, func(v string) string {
+					if v == "" {
+						return locales.SystemLanguage()
+					}
+					return i18n.Autonym(v)
+				}).Label(locales.LanguageLabel()).Style(s.Width(settingsControlWidth), s.Radius(0))
+			})
+			ui.Row().Style(settingRowStyle).Children(func() {
+				ui.Text(locales.GameDataLanguageLabel).Style(s.Grow(1))
+				ui.SelectNamed(a.gameLocale, bitcraft.GameLocales, gameLocaleName).
+					Label(locales.GameDataLanguageLabel()).
+					Style(s.Width(settingsControlWidth), s.Radius(0))
+			})
+			ui.Text(locales.GameDataLanguageHint).Style(mutedStyle)
+		})
 	})
 }
 
-func (a *App) notificationsSection() {
-	ui.Column().Style(sectionStyle).Children(func() {
-		ui.Text(locales.NotificationsSection).Style(labelStyle)
-		switchRow(locales.NotifyStamina, a.notifyStamina)
-		switchRow(locales.NotifyPassive, a.notifyPassive)
-		switchRow(locales.NotifyActive, a.notifyActive)
-		switchRow(locales.NotifyTravel, a.notifyTravel)
-		switchRow(locales.NotifyFocusGame, a.notifyFocus)
-		ui.Text(locales.NotifyFocusHint).Style(faintStyle)
-	})
-}
-
-func (a *App) appearanceSection() {
-	languages := append([]string{""}, mygo.App.Languages()...)
-	ui.Column().Style(sectionStyle).Children(func() {
-		ui.Text(locales.AppearanceSection).Style(labelStyle)
-
-		ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
-			ui.Text(locales.OpacityLabel).Style(s.Grow(1))
-			ui.Text(func() string {
-				return fmt.Sprintf("%.0f%%", a.opacity.Get()*100)
-			}).Style(monoStyle)
-			squareSlider(a.opacity, 0.35, 1).Label(locales.OpacityLabel()).Style(s.Width(190))
-		})
-
-		switchRow(locales.AlwaysOnTop, a.alwaysOnTop)
-		switchRow(locales.ClickThrough, a.locked)
-		switchRow(locales.ShowHealth, a.showHealth)
-		switchRow(locales.HideOffline, a.hideOffline)
-		switchRow(locales.ShowRelayPing, a.showPing)
-
-		ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
-			ui.Text(locales.LanguageLabel).Style(s.Grow(1))
-			ui.SelectNamed(a.locale, languages, func(v string) string {
-				if v == "" {
-					return locales.SystemLanguage()
-				}
-				return i18n.Autonym(v)
-			}).Label(locales.LanguageLabel()).Style(s.Width(190), s.Radius(0))
-		})
-
-		ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
-			ui.Text(locales.GameDataLanguageLabel).Style(s.Grow(1))
-			ui.SelectNamed(a.gameLocale, bitcraft.GameLocales, gameLocaleName).
-				Label(locales.GameDataLanguageLabel()).
-				Style(s.Width(190), s.Radius(0))
-		})
-		ui.Text(locales.GameDataLanguageHint).Style(faintStyle)
-
-		ui.Row().Style(s.Gap(8)).Children(func() {
-			ui.Button(locales.ResetPositionAction).Style(textButtonStyle).OnClick(func() {
-				if a.overlay != nil {
-					p := defaultOverlayPosition()
-					a.overlay.SetPosition(p.X, p.Y)
+func (a *App) infoTab() {
+	settingsScroll(func() {
+		settingsGroup(locales.ConnectionSection(), func() {
+			statusRow(locales.RelayLabel, func() string { return relayStatusText(a.snap.Get().Relay) })
+			statusRow(locales.GameDataLabel, func() string {
+				switch bitcraft.StaticState(a.snap.Get().Static) {
+				case bitcraft.StaticReady:
+					return locales.GameDataReady()
+				case bitcraft.StaticFailed:
+					return locales.GameDataUnavailable()
+				default:
+					return locales.GameDataLoading()
 				}
 			})
 		})
-	})
-}
 
-func (a *App) statusSection() {
-	ui.Column().Style(sectionStyle).Children(func() {
-		ui.Text(locales.StatusSection).Style(labelStyle)
-		statusRow(locales.RelayLabel, func() string {
-			switch a.snap.Get().Relay {
-			case relay.StateLive:
-				return locales.RelayConnected()
-			case relay.StateReconnecting:
-				return locales.RelayConnecting()
-			default:
-				return locales.RelayDisconnected()
-			}
+		settingsGroup(locales.AboutSection(), func() {
+			statusRow(locales.VersionLabel, func() string { return "v" + appVersion })
+			ui.Row().Style(s.MinHeight(30), s.Align(s.Center), s.Justify(s.End)).Children(func() {
+				ui.Button(locales.LicensesAction).Style(textButtonStyle).OnClick(a.openLicenses)
+			})
 		})
-		statusRow(locales.GameDataLabel, func() string {
-			switch bitcraft.StaticState(a.snap.Get().Static) {
-			case bitcraft.StaticReady:
-				return locales.GameDataReady()
-			case bitcraft.StaticFailed:
-				return locales.GameDataUnavailable()
-			default:
-				return locales.GameDataLoading()
-			}
-		})
-		statusRow(locales.VersionLabel, func() string { return appVersion })
-		ui.Row().Style(s.Gap(8)).Children(func() {
-			ui.Button(locales.TestNotification).Style(textButtonStyle).OnClick(a.testNotification)
-			ui.Button(locales.LicensesAction).Style(textButtonStyle).OnClick(a.openLicenses)
-		})
+
 		ui.Text(locales.Disclaimer).Style(faintStyle)
 	})
 }
 
 func switchRow(label func() string, signal *ui.Signal[bool]) {
-	ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+	ui.Row().Style(settingRowStyle).Children(func() {
 		ui.Text(label).Style(s.Grow(1))
 		squareSwitch(signal).Label(label())
 	})
@@ -396,10 +485,21 @@ func squareSlider(value *ui.Signal[float64], lo, hi float64) ui.Element {
 }
 
 func statusRow(label, value func() string) {
-	ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+	ui.Row().Style(s.MinHeight(30), s.Gap(10), s.Align(s.Center)).Children(func() {
 		ui.Text(label).Style(s.TextColor(cMuted), s.Grow(1))
 		ui.Text(value).Style(monoStyle)
 	})
+}
+
+func relayStatusText(state relay.State) string {
+	switch state {
+	case relay.StateLive:
+		return locales.RelayConnected()
+	case relay.StateReconnecting:
+		return locales.RelayConnecting()
+	default:
+		return locales.RelayDisconnected()
+	}
 }
 
 func gameLocaleName(code string) string {

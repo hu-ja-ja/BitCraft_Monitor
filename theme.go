@@ -81,6 +81,27 @@ var (
 		s.Width(s.Fill), s.Padding(12), s.Gap(10),
 		s.Background(cPanel), s.BorderWidth(1), s.BorderColor(cBorder),
 	)
+	groupStyle = s.Of(
+		s.Width(s.Fill), s.Padding(14), s.Gap(6),
+		s.Background(cPanel), s.BorderWidth(1), s.BorderColor(cBorder),
+	)
+	groupTitleStyle = s.Of(
+		s.FontSize(10), s.FontWeight(s.Bold), s.LetterSpacing(0.5),
+		s.TextColor(cMuted), s.NoWrap(true),
+	)
+	settingRowStyle  = s.Of(s.MinHeight(30), s.Gap(10), s.Align(s.Center))
+	settingsTabStyle = s.Of(
+		s.Height(s.Fill), s.Padding(0, 14), s.Radius(0),
+		s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
+		s.Background(s.Transparent), s.TextColor(cMuted),
+		s.Hover(s.Background(cHover), s.TextColor(cText)),
+		s.Checked(s.Background(cPanel), s.TextColor(cText), s.FontWeight(s.Bold)),
+	)
+	tooltipStyle = s.Of(
+		s.Radius(0), s.Padding(6, 10), s.MaxWidth(320),
+		s.Background(cPanel), s.TextColor(cText),
+		s.BorderWidth(1), s.BorderColor(cBorder),
+	)
 	separatorStyle = s.Of(s.Width(s.Fill), s.Height(1), s.Background(cBorder))
 	menuPanelStyle = s.Of(
 		s.Width(184), s.Padding(4), s.Gap(1),
