@@ -19,6 +19,7 @@ type Config struct {
 	Notifications NotificationPrefs  `json:"notifications"`
 	Panel         PanelPrefs         `json:"panel"`
 	Locale        string             `json:"locale"`
+	GameLocale    string             `json:"game_locale"`
 }
 
 // NotificationPrefs lets each notification kind be turned off.
@@ -36,12 +37,14 @@ type PanelPrefs struct {
 	Locked      bool    `json:"locked"`
 	Positioned  bool    `json:"positioned"`
 	Health      bool    `json:"health"`
+	HideOffline bool    `json:"hide_offline"`
 }
 
 func defaultConfig() Config {
 	return Config{
 		Notifications: NotificationPrefs{Stamina: true, Passive: true, Active: true, Travel: true},
 		Panel:         PanelPrefs{Opacity: 0.82, AlwaysOnTop: true, Health: true},
+		GameLocale:    "en",
 	}
 }
 
@@ -74,6 +77,15 @@ func loadSettings(path string, log *slog.Logger) *settingsStore {
 			s.log.Warn("config locale is not a language tag", "path", path, "locale", s.cfg.Locale)
 		}
 		s.cfg.Locale = ""
+	}
+	if s.cfg.GameLocale == "" {
+		s.cfg.GameLocale = "en"
+	}
+	if !bitcraft.ValidGameLocale(s.cfg.GameLocale) {
+		if s.log != nil {
+			s.log.Warn("config game locale is not available", "path", path, "locale", s.cfg.GameLocale)
+		}
+		s.cfg.GameLocale = "en"
 	}
 	if s.cfg.Panel.Opacity < 0.35 {
 		s.cfg.Panel.Opacity = 0.35

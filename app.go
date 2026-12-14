@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"slices"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -21,6 +22,25 @@ const (
 	overlayHeight = 260
 )
 
+// buffTip is the buff name shown while its badge is under the pointer, with
+// the buffs it stands for so it can go when they do.
+type buffTip struct {
+	Name  string
+	Stats []bitcraft.ActiveBuffStat
+	Owner uint64
+	Buffs []int
+}
+
+// buffTarget is a buff the pointer rests on, waiting out the grace before its
+// tip shows.
+type buffTarget struct {
+	owner uint64
+	ids   []int
+	name  string
+	stats []bitcraft.ActiveBuffStat
+	rect  ui.Rect
+}
+
 // App is the process-wide state.
 type App struct {
 	log    *slog.Logger
@@ -32,12 +52,24 @@ type App struct {
 
 	snap     *ui.Signal[bitcraft.Snapshot]
 	accounts *ui.Signal[[]bitcraft.AccountView]
+	visible  *ui.Signal[[]bitcraft.AccountView]
 
-	locked      *ui.Signal[bool]
-	opacity     *ui.Signal[float64]
-	alwaysOnTop *ui.Signal[bool]
-	showHealth  *ui.Signal[bool]
-	locale      *ui.Signal[string]
+	locked       *ui.Signal[bool]
+	opacity      *ui.Signal[float64]
+	alwaysOnTop  *ui.Signal[bool]
+	showHealth   *ui.Signal[bool]
+	hideOffline  *ui.Signal[bool]
+	locale       *ui.Signal[string]
+	gameLocale   *ui.Signal[string]
+	buffTip      *ui.Signal[buffTip]
+	buffTipRect  ui.Rect
+	buffTipW     int
+	buffTipH     int
+	buffHideSeq  int
+	buffSeq      int
+	buffPending  *buffTarget
+	buffFadeSeq  int
+	buffTipAlpha float64
 
 	notifyStamina *ui.Signal[bool]
 	notifyPassive *ui.Signal[bool]
@@ -58,6 +90,7 @@ type App struct {
 
 	overlayCtx       *ui.Context
 	menuWin          *mygo.Window
+	buffTipWin       *mygo.Window
 	menuTray         bool
 	rootEl           ui.Element
 	headerEl         ui.Element
@@ -98,11 +131,15 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 		cancel:      cancel,
 		snap:        ui.NewSignalFunc(initial, nil),
 		accounts:    ui.NewSignalFunc(initial.Accounts, nil),
+		visible:     ui.NewSignalFunc(initial.Accounts, nil),
 		locked:      ui.NewSignal(c.Panel.Locked),
 		opacity:     ui.NewSignal(c.Panel.Opacity),
 		alwaysOnTop: ui.NewSignal(c.Panel.AlwaysOnTop),
 		showHealth:  ui.NewSignal(c.Panel.Health),
+		hideOffline: ui.NewSignal(c.Panel.HideOffline),
 		locale:      ui.NewSignal(c.Locale),
+		gameLocale:  ui.NewSignal(c.GameLocale),
+		buffTip:     ui.NewSignalFunc(buffTip{}, nil),
 
 		notifyStamina: ui.NewSignal(c.Notifications.Stamina),
 		notifyPassive: ui.NewSignal(c.Notifications.Passive),
@@ -155,7 +192,7 @@ func (a *App) start() {
 	a.overlay.SetSize(overlayWidth, overlayHeight)
 	// The menu takes no focus, so the panel keeps it until the user goes
 	// elsewhere: a click there closes the menu, as it closes the system's.
-	a.overlay.OnBlur(a.hideMenu)
+	a.overlay.OnBlur(a.hidePopups)
 	a.windowHeight = overlayHeight
 	if !cfg.Panel.Positioned {
 		a.overlay.SetPosition(p.X, p.Y)
@@ -173,6 +210,7 @@ func (a *App) start() {
 	})
 
 	a.hub.Start(a.ctx, a.cfg.Get().Accounts)
+	a.hub.SetGameLocale(a.gameLocale.Peek())
 	go a.loop()
 
 	if len(a.cfg.Get().Accounts) == 0 {
@@ -181,6 +219,7 @@ func (a *App) start() {
 }
 
 func (a *App) stop() {
+	a.hideBuffTipNow()
 	a.persistPrefs()
 	a.cancel()
 	if a.hub != nil {
@@ -208,9 +247,12 @@ func (a *App) loop() {
 			snap := a.hub.Snapshot()
 			mygo.RunOnMain(func() {
 				a.notifyTravelDone(a.snap.Peek().Accounts, snap.Accounts, snap.Now)
+				visible := visibleAccounts(snap.Accounts, a.hideOffline.Peek())
 				a.snap.Set(snap)
 				a.accounts.Set(snap.Accounts)
-				a.applyHeight(snap.Accounts)
+				a.visible.Set(visible)
+				a.keepBuffTip(visible)
+				a.applyHeight(visible, a.showHealth.Peek())
 				a.scheduleRegion()
 			})
 		}
@@ -218,6 +260,7 @@ func (a *App) loop() {
 }
 
 func (a *App) openSettings() {
+	a.hideBuffTipNow()
 	if a.settingsWin != nil {
 		a.settingsWin.Show()
 		a.settingsWin.Focus()
@@ -276,7 +319,7 @@ func (a *App) toggleOverlay() {
 	if a.overlay == nil {
 		return
 	}
-	a.hideMenu()
+	a.hidePopups()
 	if a.overlay.IsVisible() {
 		a.overlay.Hide()
 	} else {
@@ -295,6 +338,7 @@ func (a *App) applyLock(locked bool) {
 		return
 	}
 	if locked {
+		a.hideBuffTipNow()
 		a.overlay.SetInputRegion([]mygo.Rectangle{{
 			X:      overlayWidth - 38,
 			Y:      4,
@@ -306,11 +350,11 @@ func (a *App) applyLock(locked bool) {
 	a.scheduleRegion()
 }
 
-func (a *App) applyHeight(accs []bitcraft.AccountView) {
+func (a *App) applyHeight(accs []bitcraft.AccountView, health bool) {
 	if a.overlay == nil {
 		return
 	}
-	h := desiredOverlayHeight(accs, a.showHealth.Peek())
+	h := desiredOverlayHeight(accs, health)
 	if h == a.windowHeight {
 		return
 	}
@@ -328,6 +372,9 @@ func desiredOverlayHeight(accs []bitcraft.AccountView, health bool) int {
 		h += 70 + 54
 		if !health {
 			h -= 11
+		}
+		if len(v.Buffs) > 0 {
+			h += 10
 		}
 		if n := len(v.Passive); n > 0 {
 			h += 20 + 34*min(n, 2)
@@ -423,12 +470,238 @@ func (a *App) updateRegion() {
 }
 
 func (a *App) accountExistsPeek(id uint64) bool {
-	for _, acc := range a.snap.Peek().Accounts {
+	for _, acc := range a.visible.Peek() {
 		if acc.EntityID == id {
 			return true
 		}
 	}
 	return false
+}
+
+// visibleAccounts drops players known to be offline. Accounts that have no
+// data yet stay visible as "connecting", so an empty start does not flicker.
+func visibleAccounts(accs []bitcraft.AccountView, hideOffline bool) []bitcraft.AccountView {
+	if !hideOffline {
+		return accs
+	}
+	out := make([]bitcraft.AccountView, 0, len(accs))
+	for _, v := range accs {
+		if v.HasData && !v.Online {
+			continue
+		}
+		out = append(out, v)
+	}
+	return out
+}
+
+func (a *App) showBuffTip(owner uint64, ids []int, name string, stats []bitcraft.ActiveBuffStat, r ui.Rect) {
+	a.buffHideSeq++
+	if a.menuWin != nil && a.menuWin.IsVisible() {
+		return
+	}
+	fw, fh := tooltipSize(name, stats)
+	w := a.buffTipWin
+	resize := false
+	if w == nil {
+		w = mygo.NewFlyout(mygo.FlyoutOptions{
+			Hidden:    true,
+			Parent:    a.overlay,
+			Placement: mygo.PlacementTop,
+			Gap:       4,
+			Width:     fw,
+			Height:    fh,
+			Content:   ui.View(a.buffTipView),
+		})
+		a.buffTipWin = w
+		w.OnClosed(func() {
+			if a.buffTipWin == w {
+				a.buffTipWin = nil
+			}
+		})
+	} else if fw != a.buffTipW || fh != a.buffTipH {
+		resize = true
+	}
+	a.buffTipW, a.buffTipH = fw, fh
+	// The tip shows only after the hover grace, so it is hidden here: the
+	// size lands before the first frame, not a frame after it.
+	if resize && w.IsVisible() {
+		w.Hide()
+	}
+	if resize {
+		w.SetSize(fw, fh)
+	}
+	a.buffTip.Set(buffTip{Name: name, Stats: stats, Owner: owner, Buffs: ids})
+	a.buffTipRect = r
+	w.SetAnchor(mygo.Rectangle{
+		X:      int(r.X),
+		Y:      int(r.Y),
+		Width:  int(r.W),
+		Height: int(r.H),
+	})
+	if !w.IsVisible() {
+		a.buffTipAlpha = 0
+		w.SetOpacity(0)
+		w.ShowInactive()
+	}
+	a.fadeBuffTip(w, 1)
+}
+
+const (
+	buffTipGrace = 300 * time.Millisecond
+	buffTipFade  = 120 * time.Millisecond
+)
+
+// fadeBuffTip ramps the tip to alpha: shown, it rises to 1, hidden, it falls
+// to 0 before the window goes. The newest fade outranks the rest.
+func (a *App) fadeBuffTip(w *mygo.Window, to float64) {
+	a.buffFadeSeq++
+	seq := a.buffFadeSeq
+	from := a.buffTipAlpha
+	if a.overlayCtx == nil || from == to {
+		a.buffTipAlpha = to
+		w.SetOpacity(to)
+		a.finishBuffFade(w, to, seq)
+		return
+	}
+	start := time.Now()
+	var step func()
+	step = func() {
+		if a.buffFadeSeq != seq {
+			return
+		}
+		p := min(float64(time.Since(start))/float64(buffTipFade), 1)
+		a.buffTipAlpha = from + (to-from)*p
+		w.SetOpacity(a.buffTipAlpha)
+		if p >= 1 {
+			a.finishBuffFade(w, to, seq)
+			return
+		}
+		a.overlayCtx.After(16*time.Millisecond, step)
+	}
+	step()
+}
+
+// finishBuffFade hides the tip and forgets what it said once it has faded
+// out; a fade in leaves it shown.
+func (a *App) finishBuffFade(w *mygo.Window, to float64, seq int) {
+	if to > 0 || a.buffTipWin != w || a.buffFadeSeq != seq {
+		return
+	}
+	w.Hide()
+	a.buffTip.Set(buffTip{})
+}
+
+// armBuffTip shows the tip once the pointer rests on a buff, as the taskbar
+// waits before its thumbnail: crossing badges shows nothing.
+func (a *App) armBuffTip(t *buffTarget) {
+	a.buffHideSeq++
+	cur := a.buffTip.Peek()
+	if cur.Name != "" && cur.Owner == t.owner && slices.Equal(cur.Buffs, t.ids) {
+		// Back on the buff that shows: no other buff's tip may still be due.
+		a.buffPending = nil
+		a.buffSeq++
+		if a.buffTipWin != nil {
+			// The pointer came back before the tip faded out.
+			a.fadeBuffTip(a.buffTipWin, 1)
+			if a.buffTipRect != t.rect && a.buffTipWin.IsVisible() {
+				a.buffTipRect = t.rect
+				a.buffTipWin.SetAnchor(mygo.Rectangle{
+					X:      int(t.rect.X),
+					Y:      int(t.rect.Y),
+					Width:  int(t.rect.W),
+					Height: int(t.rect.H),
+				})
+			}
+		}
+		return
+	}
+	// A pointer that keeps moving inside one badge keeps the wait it started.
+	if a.buffPending != nil && a.buffPending.owner == t.owner && slices.Equal(a.buffPending.ids, t.ids) {
+		a.buffPending.rect = t.rect
+		return
+	}
+	a.hideBuffTipNow()
+	a.buffPending = t
+	seq := a.buffSeq
+	show := func() {
+		if a.buffSeq != seq || !a.buffLive(t.owner, t.ids) {
+			return
+		}
+		a.buffPending = nil
+		a.showBuffTip(t.owner, t.ids, t.name, t.stats, t.rect)
+	}
+	if a.overlayCtx == nil {
+		show()
+		return
+	}
+	a.overlayCtx.After(buffTipGrace, show)
+}
+
+// hasBuffs reports whether the account still has every buff in ids.
+func hasBuffs(accs []bitcraft.AccountView, owner uint64, ids []int) bool {
+	live := map[int]bool{}
+	found := false
+	for _, v := range accs {
+		if v.EntityID != owner {
+			continue
+		}
+		found = true
+		for _, b := range v.Buffs {
+			live[b.ID] = true
+		}
+		break
+	}
+	if !found {
+		return false
+	}
+	for _, id := range ids {
+		if !live[id] {
+			return false
+		}
+	}
+	return true
+}
+
+// buffLive reports whether the visible account still has these buffs on it.
+func (a *App) buffLive(owner uint64, ids []int) bool {
+	return hasBuffs(a.visible.Peek(), owner, ids)
+}
+
+// keepBuffTip hides the tooltip once the buffs it names are gone: a removed
+// badge sends no hover-out.
+func (a *App) keepBuffTip(accs []bitcraft.AccountView) {
+	if t := a.buffTip.Peek(); t.Name != "" && !hasBuffs(accs, t.Owner, t.Buffs) {
+		a.hideBuffTipNow()
+	}
+}
+
+// hideBuffTipSoon waits out a row rebuild: the old row's hover-out and the
+// new row's hover-in come together, and the second cancels this.
+func (a *App) hideBuffTipSoon() {
+	a.buffHideSeq++
+	seq := a.buffHideSeq
+	if a.overlayCtx == nil {
+		a.hideBuffTipNow()
+		return
+	}
+	a.overlayCtx.After(80*time.Millisecond, func() {
+		if a.buffHideSeq == seq {
+			a.hideBuffTipNow()
+		}
+	})
+}
+
+func (a *App) hideBuffTipNow() {
+	a.buffHideSeq++
+	a.buffSeq++
+	a.buffPending = nil
+	a.buffTipRect = ui.Rect{}
+	if a.buffTipWin != nil && a.buffTipWin.IsVisible() {
+		a.fadeBuffTip(a.buffTipWin, 0)
+		return
+	}
+	a.buffTipAlpha = 0
+	a.buffTip.Set(buffTip{})
 }
 
 func defaultOverlayPosition() mygo.Point {
@@ -463,6 +736,7 @@ func (a *App) persistPrefs() {
 		c.Panel.AlwaysOnTop = a.alwaysOnTop.Peek()
 		c.Panel.Locked = a.locked.Peek()
 		c.Panel.Health = a.showHealth.Peek()
+		c.Panel.HideOffline = a.hideOffline.Peek()
 		c.Notifications = NotificationPrefs{
 			Stamina: a.notifyStamina.Peek(),
 			Passive: a.notifyPassive.Peek(),
@@ -470,6 +744,7 @@ func (a *App) persistPrefs() {
 			Travel:  a.notifyTravel.Peek(),
 		}
 		c.Locale = a.locale.Peek()
+		c.GameLocale = a.gameLocale.Peek()
 	})
 }
 
@@ -486,8 +761,15 @@ func (a *App) applyPrefs(p, prev prefs) {
 	if p.locale != prev.locale {
 		mygo.App.SetLocale(p.locale)
 	}
+	a.hideOffline.Set(p.hideOffline)
+	if p.gameLocale != prev.gameLocale {
+		a.gameLocale.Set(p.gameLocale)
+		a.hub.SetGameLocale(p.gameLocale)
+	}
 	a.persistPrefsSoon()
-	a.applyHeight(a.snap.Peek().Accounts)
+	visible := visibleAccounts(a.snap.Peek().Accounts, p.hideOffline)
+	a.visible.Set(visible)
+	a.applyHeight(visible, p.showHealth)
 }
 
 func (a *App) quit() {

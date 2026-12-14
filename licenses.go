@@ -40,6 +40,7 @@ func (a *App) licensesView() {
 			licenseEntry("BitCraft Monitor", "MPL-2.0", licenseText("app"))
 			licenseEntry("MyGo", "MIT", licenseText("mygo"))
 			licenseEntry("coder/websocket", "ISC", licenseText("websocket"))
+			licenseEntry("Lucide", "ISC", licenseText("lucide"))
 			licenseEntry("purego", "Apache-2.0", licenseText("purego"))
 			licenseEntry("go-text/typesetting", "BSD-3-Clause", licenseText("gotext"))
 			licenseEntry("golang.org/x/net", "BSD-3-Clause", licenseText("xnet"))

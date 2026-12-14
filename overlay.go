@@ -2,7 +2,10 @@ package main
 
 import (
 	"fmt"
+	"math"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -15,7 +18,7 @@ import (
 func (a *App) overlayView() {
 	ui.Current().Root().Style(s.Background(s.Transparent))
 	a.overlayCtx = ui.Current()
-	accounts := a.accounts
+	accounts := a.visible
 	root := ui.Column().Style(rootStyle)
 	a.rootEl = root.Focusable().FocusRing(false)
 	a.overlayMenu(root)
@@ -24,7 +27,11 @@ func (a *App) overlayView() {
 		ui.Column().Style(s.Grow(1), s.Padding(8), s.Gap(8)).Children(func() {
 			ui.ScrollView().Style(s.Grow(1), s.Gap(8)).Children(func() {
 				ui.Show(func() bool { return len(accounts.Get()) == 0 }, func() {
-					a.emptyOverlay()
+					ui.Show(func() bool { return len(a.accounts.Get()) == 0 }, func() {
+						a.emptyOverlay()
+					}, func() {
+						a.allOfflineOverlay()
+					})
 				})
 				ui.For(accounts, func(v bitcraft.AccountView) uint64 { return v.EntityID }, func(v bitcraft.AccountView) {
 					a.accountCard(v)
@@ -46,8 +53,9 @@ func (a *App) overlayMenu(root ui.Element) {
 			a.showMenu(false, ui.Point{X: ev.X, Y: ev.Y})
 		case ev.Kind == ui.InputPointerDown:
 			a.hideMenu()
+			a.hideBuffTipNow()
 		case ev.Kind == ui.InputKeyDown && ev.Key == ui.KeyEscape:
-			a.hideMenu()
+			a.hidePopups()
 		case ev.Kind == ui.InputKeyDown && (ev.Key == ui.KeyContextMenu || ev.Key == ui.KeyF10 && ev.Mods == ui.Shift):
 			if r := a.headerEl.Bounds(); r.W > 0 {
 				a.showMenu(false, ui.Point{X: r.X + r.W, Y: r.Y + r.H})
@@ -59,6 +67,7 @@ func (a *App) overlayMenu(root ui.Element) {
 // showMenu shows the menu next to a point of the overlay, or to the tray
 // icon.
 func (a *App) showMenu(tray bool, at ui.Point) {
+	a.hideBuffTipNow()
 	opts := mygo.FlyoutOptions{
 		FitContent: true,
 		Hidden:     true,
@@ -100,6 +109,12 @@ func (a *App) hideMenu() {
 	}
 }
 
+// hidePopups closes both transient flyouts of the panel.
+func (a *App) hidePopups() {
+	a.hideMenu()
+	a.hideBuffTipNow()
+}
+
 // menuView fills the menu of the overlay and of the tray icon.
 func (a *App) menuView() {
 	ui.Current().Root().Style(s.Background(s.Transparent))
@@ -127,6 +142,7 @@ func (a *App) menuItem(label string, click func()) {
 	ui.ButtonBase().Style(menuItemStyle).FocusRing(false).OnClick(func() {
 		// Close goes from the panel's input: here the menu hides, and the
 		// next open closes it as it makes a fresh one.
+		a.hideBuffTipNow()
 		if a.menuWin != nil {
 			a.menuWin.Hide()
 		}
@@ -191,6 +207,16 @@ func (a *App) emptyOverlay() {
 	})
 }
 
+// allOfflineOverlay fills the panel when every tracked player is offline and
+// the user chose to hide offline players.
+func (a *App) allOfflineOverlay() {
+	row := ui.Row().Style(s.Width(s.Fill), s.Padding(18), s.Align(s.Center), s.Justify(s.Center))
+	a.emptyEl = row
+	row.DragWindow().Children(func() {
+		ui.Text(locales.AllOffline).Style(mutedStyle)
+	})
+}
+
 func (a *App) accountCard(v bitcraft.AccountView) {
 	card := ui.Row().Style(s.Dynamic(func() s.Attr {
 		st := s.Of(cardStyle, s.Background(cardBG(a.opacity.Get())))
@@ -209,6 +235,7 @@ func (a *App) accountCard(v bitcraft.AccountView) {
 				ui.Text(v.Username).Style(
 					s.FontSize(12), s.FontWeight(s.Bold), s.Grow(1), s.SingleLine(true),
 				)
+				a.buffBadges(v.EntityID, v.Buffs)
 				ui.Text(regionText(v)).Style(mutedStyle, s.NoWrap(true))
 			})
 
@@ -262,6 +289,225 @@ func (a *App) accountCard(v bitcraft.AccountView) {
 			}
 		})
 	})
+}
+
+const (
+	maxBuffBadges  = 4
+	buffBadgeWidth = 32
+)
+
+func (a *App) buffBadges(owner uint64, buffs []bitcraft.ActiveBuff) {
+	if len(buffs) == 0 {
+		return
+	}
+	row := ui.Row().Style(s.Gap(0), s.Align(s.Center), s.NoShrink(true))
+	row.OnHover(func(in bool) {
+		if in {
+			a.buffHideSeq++
+		} else {
+			a.hideBuffTipSoon()
+		}
+	})
+	row.OnPointerMove(func(x, _ float32) {
+		a.hoverBuffTip(owner, buffs, x, row.Bounds())
+	})
+	row.Children(func() {
+		for i, b := range buffs {
+			if i >= maxBuffBadges {
+				break
+			}
+			a.buffBadge(b)
+		}
+		if len(buffs) > maxBuffBadges {
+			rest := make([]string, 0, len(buffs)-maxBuffBadges)
+			for _, b := range buffs[maxBuffBadges:] {
+				rest = append(rest, b.Name)
+			}
+			more := ui.Text(fmt.Sprintf("+%d", len(buffs)-maxBuffBadges)).Style(
+				s.FontSize(8), s.TextColor(cFaint), s.NoWrap(true), s.Padding(0, 3),
+			)
+			more.Label(strings.Join(rest, "\n"))
+		}
+	})
+}
+
+func (a *App) hoverBuffTip(owner uint64, buffs []bitcraft.ActiveBuff, x float32, row ui.Rect) {
+	shown := len(buffs)
+	if shown > maxBuffBadges {
+		shown = maxBuffBadges
+	}
+	if x < 0 {
+		x = 0
+	}
+	if x >= float32(shown*buffBadgeWidth) {
+		if len(buffs) <= maxBuffBadges {
+			return
+		}
+		rest := buffs[maxBuffBadges:]
+		names := make([]string, 0, len(rest))
+		ids := make([]int, 0, len(rest))
+		for _, b := range rest {
+			names = append(names, b.Name)
+			ids = append(ids, b.ID)
+		}
+		r := ui.Rect{X: row.X + float32(shown*buffBadgeWidth), Y: row.Y, W: buffBadgeWidth, H: row.H}
+		a.armBuffTip(&buffTarget{owner: owner, ids: ids, name: strings.Join(names, "\n"), rect: r})
+		return
+	}
+	idx := int(x / buffBadgeWidth)
+	if idx >= shown {
+		idx = shown - 1
+	}
+	b := buffs[idx]
+	r := ui.Rect{X: row.X + float32(idx*buffBadgeWidth), Y: row.Y, W: buffBadgeWidth, H: row.H}
+	a.armBuffTip(&buffTarget{
+		owner: owner, ids: []int{b.ID}, name: b.Name, stats: b.Stats, rect: r,
+	})
+}
+
+func (a *App) buffBadge(b bitcraft.ActiveBuff) {
+	col := ui.Column().Style(s.Width(buffBadgeWidth), s.Padding(0, 2), s.Align(s.Center), s.NoShrink(true))
+	col.Label(b.Name)
+	col.Children(func() {
+		if b.Persistent {
+			ui.Box().Style(s.Height(10))
+		} else {
+			ui.Text(buffTime(b.Remaining)).Style(
+				s.Font(fontMono), s.FontSize(8), s.TextColor(cMuted), s.NoWrap(true),
+			)
+		}
+		color := cText
+		if !b.Beneficial {
+			color = cDanger
+		}
+		ui.Icon(buffIcon(b.Icon)).Style(s.Width(14), s.Height(14), s.TextColor(color))
+	})
+}
+
+func statValue(s bitcraft.ActiveBuffStat) string {
+	v := s.Value
+	if s.Percent {
+		v *= 100
+	}
+	sign := ""
+	if v > 0 {
+		sign = "+"
+	}
+	text := strconv.FormatFloat(v, 'f', 2, 64)
+	if strings.Contains(text, ".") {
+		text = strings.TrimRight(text, "0")
+		text = strings.TrimRight(text, ".")
+	}
+	if text == "-0" {
+		text = "0"
+	}
+	if s.Percent {
+		text += "%"
+	}
+	return sign + text
+}
+
+const (
+	tipPadY   = 4
+	tipPadX   = 8
+	tipGap    = 4
+	tipRowGap = 12
+	tipIndent = 8
+	tipBorder = 2
+)
+
+// tooltipSize measures the same text the tooltip draws, so the flyout can be
+// sized before it shows. An unmeasured first frame would draw the padding as
+// a small empty box.
+func tooltipSize(name string, stats []bitcraft.ActiveBuffStat) (int, int) {
+	nameFont := ui.Font{Family: fontUI, Size: 10, Weight: 700}
+	statFont := ui.Font{Family: fontUI, Size: 10, Weight: 400}
+	nameLine := lineHeight(nameFont)
+	statLine := lineHeight(statFont)
+	if nameLine <= 0 {
+		nameLine = statLine
+	}
+	if statLine <= 0 {
+		statLine = 14
+		nameLine = 14
+	}
+
+	nameLines := strings.Split(name, "\n")
+	nameWidth := float32(0)
+	for _, line := range nameLines {
+		if w := textWidth(line, nameFont); w > nameWidth {
+			nameWidth = w
+		}
+	}
+	rowWidth := float32(0)
+	for _, stat := range stats {
+		w := textWidth(stat.Name, statFont) + tipRowGap + textWidth(statValue(stat), statFont)
+		if w > rowWidth {
+			rowWidth = w
+		}
+	}
+
+	width := max(nameWidth, tipIndent+rowWidth) + 2*tipPadX + tipBorder + 2
+	height := 2*tipPadY + tipBorder + float32(len(nameLines))*nameLine + 1
+	if len(stats) > 0 {
+		height += float32(len(stats)) * (tipGap + statLine)
+	}
+	width = min(max(width, 80), 360)
+	height = max(height, 24)
+	return int(math.Ceil(float64(width))), int(math.Ceil(float64(height)))
+}
+
+func lineHeight(f ui.Font) float32 {
+	m := f.Metrics()
+	return m.Ascent + m.Descent + m.LineGap
+}
+
+func textWidth(s string, f ui.Font) float32 {
+	var width float32
+	for _, g := range ui.Shape(s, f) {
+		if x := g.X + g.Advance; x > width {
+			width = x
+		}
+	}
+	return width
+}
+
+func (a *App) buffTipView() {
+	ui.Current().Root().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(s.Transparent))
+	ui.Column().Style(
+		s.Width(s.Fill), s.Height(s.Fill), s.Padding(tipPadY, tipPadX), s.Gap(tipGap),
+		s.Font(fontUI), s.Background(cPanel), s.BorderWidth(1), s.BorderColor(cBorder), s.Radius(0),
+	).Children(func() {
+		ui.Text(func() string { return a.buffTip.Get().Name }).Style(
+			s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(cText),
+		)
+		ui.For(func() []bitcraft.ActiveBuffStat { return a.buffTip.Get().Stats },
+			func(stat bitcraft.ActiveBuffStat) string { return stat.Name },
+			func(stat bitcraft.ActiveBuffStat) {
+				ui.Row().Style(s.Gap(tipRowGap), s.Align(s.Center), s.Padding(0, 0, 0, tipIndent)).Children(func() {
+					ui.Text(stat.Name).Style(
+						s.Grow(1), s.FontSize(10), s.TextColor(cMuted), s.SingleLine(true),
+					)
+					ui.Text(statValue(stat)).Style(
+						s.NoWrap(true), s.FontSize(10), s.TextColor(cMuted),
+					)
+				})
+			})
+	})
+}
+
+func buffTime(d time.Duration) string {
+	if d <= 0 {
+		return "0:00"
+	}
+	sec := int(d.Round(time.Second).Seconds())
+	if sec >= 3600 {
+		return fmt.Sprintf("%d:%02d", sec/3600, (sec%3600)/60)
+	}
+	if sec >= 60 {
+		return fmt.Sprintf("%d:%02d", sec/60, sec%60)
+	}
+	return fmt.Sprintf("0:%02d", sec)
 }
 
 func currentActionView(c *bitcraft.CurrentAction) {

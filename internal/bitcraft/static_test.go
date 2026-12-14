@@ -268,3 +268,207 @@ func TestRecipeName(t *testing.T) {
 		t.Errorf("missing recipe = %q", got)
 	}
 }
+
+func TestStaticLocalized(t *testing.T) {
+	s := &Static{
+		Recipes:   map[int]Recipe{1: {ID: 1, Name: "Craft {0}", Outputs: []Stack{{ItemID: 10}}}},
+		Items:     map[int]string{10: "Fiber"},
+		Buildings: map[int]string{2: "Loom"},
+		Resources: map[int]Resource{3: {Name: "Oak"}},
+		Buffs:     map[int]Buff{4: {Name: "Haste", Beneficial: true, Icon: 0x35, Stats: []BuffStat{{Type: 15, Value: 0.084, Percent: true}}}},
+		Enemies:   map[int]string{5: "Wolf"},
+		StatNames: map[int]string{15: "Crafting Speed"},
+	}
+	tr := func(v string) string {
+		switch v {
+		case "Craft {0}":
+			return "{0}を作る"
+		case "Fiber":
+			return "繊維"
+		case "Loom":
+			return "織機"
+		case "Oak":
+			return "オーク"
+		case "Haste":
+			return "迅速"
+		case "Wolf":
+			return "狼"
+		case "Crafting Speed":
+			return "クラフト速度"
+		}
+		return v
+	}
+	l := s.Localized(tr)
+	if got := l.RecipeName(1); got != "繊維を作る" {
+		t.Fatalf("recipe = %q", got)
+	}
+	if got := l.BuildingName(2); got != "織機" {
+		t.Fatalf("building = %q", got)
+	}
+	if got, _ := l.Resource(3); got.Name != "オーク" {
+		t.Fatalf("resource = %+v", got)
+	}
+	if got, _ := l.Buff(4); got.Name != "迅速" || !got.Beneficial || got.Icon != 0x35 || len(got.Stats) != 1 {
+		t.Fatalf("buff = %+v", got)
+	}
+	if got := l.StatName(15); got != "クラフト速度" {
+		t.Fatalf("stat = %q", got)
+	}
+	if got := l.EnemyName(5); got != "狼" {
+		t.Fatalf("enemy = %q", got)
+	}
+	if got := s.RecipeName(1); got != "Craft Fiber" {
+		t.Fatalf("source changed = %q", got)
+	}
+}
+
+func TestParseStaticBuffsEnemies(t *testing.T) {
+	b := relay.Batch{Tables: []relay.TableUpdate{
+		{Table: "buff_desc", Inserts: []relay.Row{
+			row("id", 7, "description", "Inner Light", "beneficial", true, "icon_asset_name", `\u0016`,
+				"stats", []any{
+					[]any{enum(15), json.Number("0.084"), true},
+					[]any{enum(16), json.Number("0.084"), true},
+				}),
+		}},
+		{Table: "character_stat_desc", Inserts: []relay.Row{
+			row("stat_type", 15, "name", "Crafting Speed"),
+			row("stat_type", 16, "name", "Gathering Speed"),
+		}},
+		{Table: "enemy_desc", Inserts: []relay.Row{
+			row("enemy_type", 3, "name", "Sagi Bird"),
+		}},
+	}}
+	s := ParseStatic(b)
+	got, ok := s.Buff(7)
+	if !ok || got.Name != "Inner Light" || !got.Beneficial || got.Icon != 0x16 {
+		t.Fatalf("buff = %+v, %v", got, ok)
+	}
+	if len(got.Stats) != 2 || got.Stats[0].Type != 15 || got.Stats[0].Value != 0.084 || !got.Stats[0].Percent {
+		t.Fatalf("buff stats = %+v", got.Stats)
+	}
+	if got := s.StatName(15); got != "Crafting Speed" {
+		t.Fatalf("stat = %q", got)
+	}
+	if got := s.EnemyName(3); got != "Sagi Bird" {
+		t.Fatalf("enemy = %q", got)
+	}
+}
+
+func TestActiveBuffs(t *testing.T) {
+	now := time.Unix(1000, 0)
+	s := NewStore()
+	s.Replace(relay.Batch{Tables: []relay.TableUpdate{
+		{Table: "player_state", Inserts: []relay.Row{row("entity_id", 7, "signed_in", true)}},
+		{Table: "active_buff_state", Inserts: []relay.Row{row(
+			"entity_id", 7,
+			"active_buffs", []any{
+				[]any{json.Number("5"), []any{json.Number("970")}, json.Number("60"), []any{json.Number("0.1"), json.Number("0.2")}}, // 30s left
+				[]any{json.Number("6"), []any{json.Number("0")}, json.Number("0"), []any{}},                                          // never started
+				[]any{json.Number("7"), []any{json.Number("500")}, json.Number("-1"), []any{}},                                       // persistent
+				[]any{json.Number("8"), []any{json.Number("900")}, json.Number("10"), []any{}},                                       // expired
+				[]any{json.Number("11"), []any{json.Number("500")}, json.Number("-1"), []any{}},                                      // carrying cargo
+			},
+		)}},
+	}})
+	static := &Static{Buffs: map[int]Buff{
+		5:  {Name: "Haste", Beneficial: true, Icon: 0x35, Stats: []BuffStat{{Type: 15, Value: 0.084, Percent: true}, {Type: 16, Value: 0.084, Percent: true}}},
+		6:  {Name: "Stale", Beneficial: true},
+		7:  {Name: "Cargo", Beneficial: false},
+		8:  {Name: "Old", Beneficial: true},
+		11: {Name: "Carrying Cargo", Beneficial: false, Stats: []BuffStat{{Type: 4, Value: 0, Percent: true}}},
+	}, StatNames: map[int]string{15: "Crafting Speed", 16: "Gathering Speed", 4: "Movement Multiplier"}}
+	v := BuildAccountView(Account{EntityID: 7, Username: "X"}, s, static, "", now)
+	if len(v.Buffs) != 2 {
+		t.Fatalf("buffs = %+v", v.Buffs)
+	}
+	if b := v.Buffs[0]; b.ID != 5 || b.Name != "Haste" || b.Remaining != 30*time.Second || !b.Beneficial {
+		t.Fatalf("first buff = %+v", b)
+	}
+	if b := v.Buffs[0]; len(b.Stats) != 2 || b.Stats[0].Name != "Crafting Speed" || b.Stats[0].Value != 0.1 || !b.Stats[0].Percent {
+		t.Fatalf("first buff stats = %+v", b.Stats)
+	}
+	if b := v.Buffs[1]; b.ID != 7 || !b.Persistent || b.Beneficial {
+		t.Fatalf("second buff = %+v", b)
+	}
+}
+
+func TestActiveBuffShortRow(t *testing.T) {
+	now := time.Unix(1000, 0)
+	s := NewStore()
+	s.Replace(relay.Batch{Tables: []relay.TableUpdate{
+		{Table: "player_state", Inserts: []relay.Row{row("entity_id", 7, "signed_in", true)}},
+		{Table: "active_buff_state", Inserts: []relay.Row{row(
+			"entity_id", 7,
+			// A row without the per-instance values uses the desc defaults.
+			"active_buffs", []any{[]any{json.Number("5"), []any{json.Number("970")}, json.Number("60")}},
+		)}},
+	}})
+	static := &Static{
+		Buffs:     map[int]Buff{5: {Name: "Haste", Beneficial: true, Stats: []BuffStat{{Type: 15, Value: 0.05, Percent: true}}}},
+		StatNames: map[int]string{15: "Crafting Speed"},
+	}
+	v := BuildAccountView(Account{EntityID: 7, Username: "X"}, s, static, "", now)
+	if len(v.Buffs) != 1 || v.Buffs[0].Name != "Haste" {
+		t.Fatalf("buffs = %+v", v.Buffs)
+	}
+	if b := v.Buffs[0]; len(b.Stats) != 1 || b.Stats[0].Value != 0.05 || !b.Stats[0].Percent {
+		t.Fatalf("stats = %+v", b.Stats)
+	}
+}
+
+func TestCurrentAttack(t *testing.T) {
+	s := NewStore()
+	s.Replace(relay.Batch{Tables: []relay.TableUpdate{
+		{Table: "player_state", Inserts: []relay.Row{row("entity_id", 7, "signed_in", true)}},
+		// The game runs an attack on the upper body alongside a move.
+		{Table: "player_action_state", Inserts: []relay.Row{
+			row("auto_id", 1, "entity_id", 7, "action_type", enum(22), "layer", enum(0)),
+			row("auto_id", 2, "entity_id", 7, "action_type", enum(1), "layer", enum(1),
+				"target", []any{json.Number("0"), json.Number("99")}),
+		}},
+		{Table: "enemy_state", Inserts: []relay.Row{row(
+			"entity_id", 99, "enemy_type", enum(3),
+		)}},
+	}})
+	static := &Static{Enemies: map[int]string{3: "Sagi Bird"}}
+	v := BuildAccountView(Account{EntityID: 7, Username: "X"}, s, static, "", time.Now())
+	if v.Current == nil || v.Current.ActionType != 1 || v.Current.Name != "Sagi Bird" || !v.Current.HasTarget {
+		t.Fatalf("attack = %+v", v.Current)
+	}
+}
+
+func TestEnemyIDs(t *testing.T) {
+	s := NewStore()
+	s.Replace(relay.Batch{Tables: []relay.TableUpdate{
+		{Table: "player_action_state", Inserts: []relay.Row{
+			row("auto_id", 1, "entity_id", 7, "action_type", enum(1), "layer", enum(1),
+				"target", []any{json.Number("0"), json.Number("99")}),
+			row("auto_id", 2, "entity_id", 7, "action_type", enum(22), "layer", enum(0)),
+			// Another player's target is not subscribed.
+			row("auto_id", 3, "entity_id", 8, "action_type", enum(1), "layer", enum(1),
+				"target", []any{json.Number("0"), json.Number("98")}),
+		}},
+	}})
+	r := &Region{accounts: []Account{{EntityID: 7}}, store: s}
+	if got := r.enemyIDs(); len(got) != 1 || got[0] != 99 {
+		t.Fatalf("enemy ids = %v", got)
+	}
+}
+
+func TestStaticBaseUnlocalized(t *testing.T) {
+	h := &Hub{}
+	h.static = &Static{
+		Recipes: map[int]Recipe{1: {ID: 1, Name: "Craft {0}", Outputs: []Stack{{ItemID: 10}}}},
+		Items:   map[int]string{10: "Fiber"},
+	}
+	h.text = map[string]string{"Fiber": "繊維", "Craft {0}": "{0}を作る"}
+	h.rebuildStatic()
+	if got := h.Static().RecipeName(1); got != "繊維を作る" {
+		t.Fatalf("view = %q", got)
+	}
+	// A failed refresh keeps this copy, so English comes back on a switch.
+	if got := h.staticBase().RecipeName(1); got != "Craft Fiber" {
+		t.Fatalf("base = %q", got)
+	}
+}

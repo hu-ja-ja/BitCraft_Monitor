@@ -6,6 +6,7 @@ import (
 	"sort"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hu-ja-ja/BitCraft_Monitor/internal/relay"
@@ -37,8 +38,16 @@ type Hub struct {
 
 	staticMu    sync.Mutex
 	static      *Static
+	staticView  *Static
 	staticState StaticState
 	staticErr   error
+
+	staticRebuild sync.Mutex
+
+	textMu     sync.Mutex
+	text       map[string]string
+	textLocale string
+	textSeq    atomic.Int64
 
 	persist func([]Account)
 	notify  func([]Event)
@@ -62,6 +71,79 @@ func (h *Hub) SetPersist(fn func([]Account)) { h.persist = fn }
 
 // SetNotify installs the notification sink.
 func (h *Hub) SetNotify(fn func([]Event)) { h.notify = fn }
+
+// SetGameLocale switches the language of displayed game names. English is
+// the source text; other languages load their CSV in the background.
+func (h *Hub) SetGameLocale(locale string) {
+	if locale == "" {
+		locale = "en"
+	}
+	seq := h.textSeq.Add(1)
+	if locale == "en" || !ValidGameLocale(locale) {
+		h.textMu.Lock()
+		h.text = nil
+		h.textLocale = locale
+		h.textMu.Unlock()
+		h.rebuildStatic()
+		return
+	}
+	h.textMu.Lock()
+	h.textLocale = locale
+	h.textMu.Unlock()
+	ctx := h.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	go func() {
+		m := LoadGameText(ctx, h.api.HTTP, h.cacheDir, locale, h.log)
+		if h.textSeq.Load() != seq {
+			return
+		}
+		h.textMu.Lock()
+		if h.textLocale == locale {
+			h.text = m
+		}
+		h.textMu.Unlock()
+		h.rebuildStatic()
+	}()
+}
+
+func (h *Hub) translate(s string) string {
+	if s == "" {
+		return s
+	}
+	h.textMu.Lock()
+	defer h.textMu.Unlock()
+	if h.text == nil {
+		return s
+	}
+	if t, ok := h.text[s]; ok {
+		return t
+	}
+	return s
+}
+
+// rebuildStatic derives the displayed static data with the current language.
+// The English copy stays untouched so it can be cached and refreshed.
+func (h *Hub) rebuildStatic() {
+	h.staticRebuild.Lock()
+	defer h.staticRebuild.Unlock()
+	h.staticMu.Lock()
+	base := h.static
+	h.staticMu.Unlock()
+	var view *Static
+	if base != nil {
+		h.textMu.Lock()
+		hasText := len(h.text) > 0
+		h.textMu.Unlock()
+		if hasText {
+			view = base.Localized(h.translate)
+		}
+	}
+	h.staticMu.Lock()
+	h.staticView = view
+	h.staticMu.Unlock()
+}
 
 // Start loads region metadata, static data and the initial connections.
 func (h *Hub) Start(parent context.Context, accounts []Account) {
@@ -195,6 +277,9 @@ func (h *Hub) Snapshot() Snapshot {
 
 	h.staticMu.Lock()
 	static := h.static
+	if h.staticView != nil {
+		static = h.staticView
+	}
 	staticState := h.staticState
 	h.staticMu.Unlock()
 
@@ -236,6 +321,17 @@ func (h *Hub) Snapshot() Snapshot {
 func (h *Hub) Static() *Static {
 	h.staticMu.Lock()
 	defer h.staticMu.Unlock()
+	if h.staticView != nil {
+		return h.staticView
+	}
+	return h.static
+}
+
+// staticBase returns the untranslated game data, the source the view is built
+// from.
+func (h *Hub) staticBase() *Static {
+	h.staticMu.Lock()
+	defer h.staticMu.Unlock()
 	return h.static
 }
 
@@ -254,6 +350,7 @@ func (h *Hub) setStatic(s *Static, state StaticState, err error) {
 	h.staticState = state
 	h.staticErr = err
 	h.staticMu.Unlock()
+	h.rebuildStatic()
 }
 
 func (h *Hub) loadStaticCache() {
@@ -269,8 +366,8 @@ func (h *Hub) loadStaticCache() {
 // refreshStaticIfNeeded reports whether the data is usable for now. A failed
 // attempt returns false so the loop can retry sooner than its 6-hour check.
 func (h *Hub) refreshStaticIfNeeded() bool {
-	s := h.Static()
-	if s != nil && len(s.Resources) > 0 && time.Since(s.FetchedAt) < 24*time.Hour {
+	s := h.staticBase()
+	if s != nil && len(s.Resources) > 0 && len(s.Buffs) > 0 && len(s.Enemies) > 0 && len(s.StatNames) > 0 && time.Since(s.FetchedAt) < 24*time.Hour {
 		return true
 	}
 	urls := h.staticWSURLs()
@@ -294,6 +391,7 @@ func (h *Hub) refreshStaticIfNeeded() bool {
 	if s == nil {
 		h.setStatic(nil, StaticFailed, lastErr)
 	} else {
+		// Keep the untranslated copy: the view is rebuilt from it.
 		h.setStatic(s, StaticReady, nil)
 	}
 	return false

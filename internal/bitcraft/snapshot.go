@@ -48,6 +48,24 @@ type CurrentAction struct {
 	Max        float64
 }
 
+// ActiveBuff is one buff currently on an account.
+type ActiveBuff struct {
+	ID         int
+	Name       string
+	Icon       rune
+	Beneficial bool
+	Remaining  time.Duration
+	Persistent bool
+	Stats      []ActiveBuffStat
+}
+
+// ActiveBuffStat is one effect of an active buff, with its displayed name.
+type ActiveBuffStat struct {
+	Name    string
+	Value   float64
+	Percent bool
+}
+
 // AccountView is one account's display state.
 type AccountView struct {
 	EntityID   uint64
@@ -63,6 +81,7 @@ type AccountView struct {
 	MaxHealth  float64
 	Current    *CurrentAction
 	Passive    []PassiveCraft
+	Buffs      []ActiveBuff
 	Travel     *Travel
 }
 
@@ -121,6 +140,7 @@ func BuildAccountView(acc Account, st *Store, static *Static, regionName string,
 	v.Travel = travelState(st, acc.EntityID, now)
 
 	v.Current = currentAction(st, static, acc.EntityID)
+	v.Buffs = activeBuffs(st, static, acc.EntityID, now)
 
 	for _, row := range st.RowsWhere("passive_craft_state", "owner_entity_id", acc.EntityID) {
 		recipeID, _ := relay.ToInt(row["recipe_id"])
@@ -234,6 +254,114 @@ func isDeployableDriver(st *Store, id uint64) bool {
 	return ok && slot == 0
 }
 
+// cargoBuffID is Carrying Cargo, BitCraft's badge while a heavy load slows
+// the player: its only effect reads as Movement Multiplier 0%.
+const cargoBuffID = 11
+
+// activeBuffs reads the account's active buffs and drops expired rows. The
+// server keeps every buff ever seen, with a zero start timestamp once it ends.
+func activeBuffs(st *Store, static *Static, id uint64, now time.Time) []ActiveBuff {
+	row, ok := st.Row("active_buff_state", id)
+	if !ok {
+		return nil
+	}
+	list, ok := row["active_buffs"].([]any)
+	if !ok {
+		return nil
+	}
+	buffs := make([]ActiveBuff, 0, len(list))
+	for _, raw := range list {
+		fields, ok := raw.([]any)
+		if !ok || len(fields) < 3 {
+			continue
+		}
+		buffID, ok := relay.ToInt(fields[0])
+		if !ok {
+			continue
+		}
+		// Carrying Cargo only says Movement Multiplier 0%: a badge with
+		// nothing under it, so it stays out of the list.
+		if buffID == cargoBuffID {
+			continue
+		}
+		start, ok := buffTimestamp(fields[1])
+		if !ok || start <= 0 {
+			continue
+		}
+		duration, ok := relay.ToInt(fields[2])
+		if !ok {
+			continue
+		}
+		desc, ok := static.Buff(buffID)
+		if !ok || desc.Name == "" {
+			continue
+		}
+		var values []float64
+		if len(fields) > 3 {
+			if arr, ok := fields[3].([]any); ok {
+				values = make([]float64, 0, len(arr))
+				for _, raw := range arr {
+					if v, ok := relay.ToFloat64(raw); ok {
+						values = append(values, v)
+					}
+				}
+			}
+		}
+		b := ActiveBuff{ID: buffID, Name: desc.Name, Icon: desc.Icon, Beneficial: desc.Beneficial}
+		for i, stat := range desc.Stats {
+			value := stat.Value
+			if i < len(values) {
+				value = values[i]
+			}
+			name := static.StatName(stat.Type)
+			if name == "" {
+				continue
+			}
+			b.Stats = append(b.Stats, ActiveBuffStat{Name: name, Value: value, Percent: stat.Percent})
+		}
+		if duration < 0 {
+			b.Persistent = true
+		} else {
+			end := time.Unix(start, 0).Add(time.Duration(duration) * time.Second)
+			if !now.Before(end) {
+				continue
+			}
+			b.Remaining = end.Sub(now)
+		}
+		buffs = append(buffs, b)
+	}
+	sort.SliceStable(buffs, func(i, j int) bool {
+		a, b := buffs[i], buffs[j]
+		if a.Beneficial != b.Beneficial {
+			return a.Beneficial
+		}
+		if a.Persistent != b.Persistent {
+			return !a.Persistent
+		}
+		if a.Remaining != b.Remaining {
+			return a.Remaining < b.Remaining
+		}
+		return a.Name < b.Name
+	})
+	return buffs
+}
+
+// buffTimestamp reads OnlineTimestamp's integer seconds.
+func buffTimestamp(v any) (int64, bool) {
+	switch x := v.(type) {
+	case []any:
+		if len(x) > 0 {
+			n, ok := relay.ToInt(x[0])
+			return int64(n), ok
+		}
+	case map[string]any:
+		n, ok := relay.ToInt(x["value"])
+		return int64(n), ok
+	}
+	n, ok := relay.ToInt(v)
+	return int64(n), ok
+}
+
 func buildingName(st *Store, static *Static, row relay.Row) string {
 	buildingID, ok := relay.ToUint64(row["building_entity_id"])
 	if !ok {
@@ -251,8 +379,9 @@ func buildingName(st *Store, static *Static, row relay.Row) string {
 }
 
 // currentAction picks the base layer's action, or the upper body's when the
-// base is idle. Only crafting projects and gathering are shown: attacks and
-// the other player actions are ignored.
+// base is idle. An attack on the upper body wins over a move, since the game
+// runs the two together. Only crafting projects, gathering and attacks are
+// shown.
 func currentAction(st *Store, static *Static, id uint64) *CurrentAction {
 	rows := st.RowsWhere("player_action_state", "entity_id", id)
 	if len(rows) == 0 {
@@ -268,6 +397,9 @@ func currentAction(st *Store, static *Static, id uint64) *CurrentAction {
 		}
 	}
 	row := base
+	if action, _ := relay.EnumIndex(upper["action_type"]); action == 1 {
+		row = upper
+	}
 	if row == nil {
 		row = upper
 	}
@@ -276,6 +408,8 @@ func currentAction(st *Store, static *Static, id uint64) *CurrentAction {
 	}
 	actionType, _ := relay.EnumIndex(row["action_type"])
 	switch actionType {
+	case 1: // attack
+		return attackAction(st, static, row)
 	case 20: // craft
 		return craftAction(st, static, id, row)
 	case 4: // extract
@@ -283,6 +417,26 @@ func currentAction(st *Store, static *Static, id uint64) *CurrentAction {
 	default:
 		return nil
 	}
+}
+
+func attackAction(st *Store, static *Static, row relay.Row) *CurrentAction {
+	target, ok := optionValue(row["target"])
+	if !ok {
+		return &CurrentAction{ActionType: 1, RecipeID: -1}
+	}
+	id, ok := relay.ToUint64(target)
+	if !ok {
+		return nil
+	}
+	action := &CurrentAction{ActionType: 1, RecipeID: -1, Target: id, HasTarget: true}
+	if state, ok := st.Row("enemy_state", id); ok {
+		typ, ok := relay.EnumIndex(state["enemy_type"])
+		if !ok {
+			typ, _ = relay.ToInt(state["enemy_type"])
+		}
+		action.Name = static.EnemyName(typ)
+	}
+	return action
 }
 
 func craftAction(st *Store, static *Static, owner uint64, row relay.Row) *CurrentAction {

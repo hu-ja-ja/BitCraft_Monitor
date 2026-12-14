@@ -29,6 +29,7 @@ type Region struct {
 	synced    bool
 	buildings []uint64
 	resources []uint64
+	enemies   []uint64
 
 	reloadMu  sync.Mutex
 	reloading bool
@@ -153,6 +154,7 @@ func (r *Region) queries() []string {
 		"SELECT * FROM passive_craft_state WHERE " + idCondition("owner_entity_id", ids),
 		"SELECT * FROM player_action_state WHERE " + idCondition("entity_id", ids),
 		"SELECT * FROM mounting_state WHERE " + idCondition("entity_id", ids),
+		"SELECT * FROM active_buff_state WHERE " + idCondition("entity_id", ids),
 	}
 	if b := r.buildingIDs(); len(b) > 0 {
 		q = append(q,
@@ -165,6 +167,9 @@ func (r *Region) queries() []string {
 			"SELECT * FROM resource_health_state WHERE "+idCondition("entity_id", res),
 			"SELECT * FROM resource_state WHERE "+idCondition("entity_id", res),
 		)
+	}
+	if e := r.enemyIDs(); len(e) > 0 {
+		q = append(q, "SELECT * FROM enemy_state WHERE "+idCondition("entity_id", e))
 	}
 	return q
 }
@@ -225,6 +230,13 @@ func (r *Region) resourceIDs() []uint64 {
 	return r.resourceIDsLocked()
 }
 
+// enemyIDs is the creature a tracked player is attacking, if any.
+func (r *Region) enemyIDs() []uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.enemyIDsLocked()
+}
+
 func (r *Region) resourceIDsLocked() []uint64 {
 	tracked := make(map[uint64]bool, len(r.accounts))
 	for _, a := range r.accounts {
@@ -254,6 +266,35 @@ func (r *Region) resourceIDsLocked() []uint64 {
 	return ids
 }
 
+func (r *Region) enemyIDsLocked() []uint64 {
+	tracked := make(map[uint64]bool, len(r.accounts))
+	for _, a := range r.accounts {
+		tracked[a.EntityID] = true
+	}
+	seen := map[uint64]bool{}
+	for _, row := range r.store.Rows("player_action_state") {
+		owner, ok := relay.ToUint64(row["entity_id"])
+		if !ok || !tracked[owner] {
+			continue
+		}
+		action, _ := relay.EnumIndex(row["action_type"])
+		if action != 1 { // attack
+			continue
+		}
+		if target, ok := optionValue(row["target"]); ok {
+			if id, ok := relay.ToUint64(target); ok {
+				seen[id] = true
+			}
+		}
+	}
+	ids := make([]uint64, 0, len(seen))
+	for id := range seen {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	return ids
+}
+
 func (r *Region) onSnapshot(b relay.Batch) {
 	r.mu.Lock()
 	r.store.Replace(b)
@@ -261,9 +302,11 @@ func (r *Region) onSnapshot(b relay.Batch) {
 	r.live = true
 	nextB := r.buildingIDsLocked()
 	nextR := r.resourceIDsLocked()
-	changed := !slices.Equal(nextB, r.buildings) || !slices.Equal(nextR, r.resources)
+	nextE := r.enemyIDsLocked()
+	changed := !slices.Equal(nextB, r.buildings) || !slices.Equal(nextR, r.resources) || !slices.Equal(nextE, r.enemies)
 	r.buildings = nextB
 	r.resources = nextR
+	r.enemies = nextE
 	r.mu.Unlock()
 	counts := map[string]int{}
 	for _, t := range b.Tables {
@@ -319,9 +362,11 @@ func (r *Region) checkDynamic() {
 	r.mu.Lock()
 	nextB := r.buildingIDsLocked()
 	nextR := r.resourceIDsLocked()
-	changed := !slices.Equal(nextB, r.buildings) || !slices.Equal(nextR, r.resources)
+	nextE := r.enemyIDsLocked()
+	changed := !slices.Equal(nextB, r.buildings) || !slices.Equal(nextR, r.resources) || !slices.Equal(nextE, r.enemies)
 	r.buildings = nextB
 	r.resources = nextR
+	r.enemies = nextE
 	r.mu.Unlock()
 	if changed {
 		r.scheduleReload()

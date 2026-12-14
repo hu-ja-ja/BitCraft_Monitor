@@ -56,3 +56,21 @@ func TestSettingsInvalidLocale(t *testing.T) {
 		t.Fatalf("locale = %q", got)
 	}
 }
+
+func TestSettingsGameLocale(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	s := loadSettings(path, testLogger())
+	if got := s.Get().GameLocale; got != "en" {
+		t.Fatalf("default game locale = %q", got)
+	}
+	s.Update(func(c *Config) { c.GameLocale = "jp" })
+	if got := loadSettings(path, testLogger()).Get().GameLocale; got != "jp" {
+		t.Fatalf("game locale = %q", got)
+	}
+	if err := os.WriteFile(path, []byte(`{"game_locale":"xx"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if got := loadSettings(path, testLogger()).Get().GameLocale; got != "en" {
+		t.Fatalf("invalid game locale = %q", got)
+	}
+}

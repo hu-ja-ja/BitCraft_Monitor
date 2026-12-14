@@ -18,7 +18,9 @@ type prefs struct {
 	alwaysOnTop bool
 	locked      bool
 	showHealth  bool
+	hideOffline bool
 	locale      string
+	gameLocale  string
 	stamina     bool
 	passive     bool
 	active      bool
@@ -35,7 +37,9 @@ func (a *App) settingsView() {
 			alwaysOnTop: a.alwaysOnTop.Get(),
 			locked:      a.locked.Get(),
 			showHealth:  a.showHealth.Get(),
+			hideOffline: a.hideOffline.Get(),
 			locale:      a.locale.Get(),
+			gameLocale:  a.gameLocale.Get(),
 			stamina:     a.notifyStamina.Get(),
 			passive:     a.notifyPassive.Get(),
 			active:      a.notifyActive.Get(),
@@ -196,6 +200,7 @@ func (a *App) appearanceSection() {
 		switchRow(locales.AlwaysOnTop, a.alwaysOnTop)
 		switchRow(locales.ClickThrough, a.locked)
 		switchRow(locales.ShowHealth, a.showHealth)
+		switchRow(locales.HideOffline, a.hideOffline)
 
 		ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
 			ui.Text(locales.LanguageLabel).Style(s.Grow(1))
@@ -206,6 +211,14 @@ func (a *App) appearanceSection() {
 				return i18n.Autonym(v)
 			}).Label(locales.LanguageLabel()).Style(s.Width(190), s.Radius(0))
 		})
+
+		ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+			ui.Text(locales.GameDataLanguageLabel).Style(s.Grow(1))
+			ui.SelectNamed(a.gameLocale, bitcraft.GameLocales, gameLocaleName).
+				Label(locales.GameDataLanguageLabel()).
+				Style(s.Width(190), s.Radius(0))
+		})
+		ui.Text(locales.GameDataLanguageHint).Style(faintStyle)
 
 		ui.Row().Style(s.Gap(8)).Children(func() {
 			ui.Button(locales.ResetPositionAction).Style(textButtonStyle).OnClick(func() {
@@ -326,4 +339,11 @@ func statusRow(label, value func() string) {
 		ui.Text(label).Style(s.TextColor(cMuted), s.Grow(1))
 		ui.Text(value).Style(monoStyle)
 	})
+}
+
+func gameLocaleName(code string) string {
+	if n := i18n.Autonym(bitcraft.GameLocaleTag(code)); n != "" {
+		return n
+	}
+	return code
 }

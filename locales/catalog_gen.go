@@ -106,6 +106,18 @@ func (msgs Messages) NoAccountsHint() string {
 	return Catalog.Format(msgs.locale, "noAccountsHint", nil)
 }
 
+// AllOffline says "All players are offline"
+// in the language the app shows.
+func AllOffline() string {
+	return i18n.Say(func(l string) string { return In(l).AllOffline() })
+}
+
+// AllOffline says "All players are offline"
+// in the language of msgs.
+func (msgs Messages) AllOffline() string {
+	return Catalog.Format(msgs.locale, "allOffline", nil)
+}
+
 // OpenSettings says "Open Settings"
 // in the language the app shows.
 func OpenSettings() string {
@@ -922,6 +934,18 @@ func (msgs Messages) ShowHealth() string {
 	return Catalog.Format(msgs.locale, "showHealth", nil)
 }
 
+// HideOffline says "Hide offline players"
+// in the language the app shows.
+func HideOffline() string {
+	return i18n.Say(func(l string) string { return In(l).HideOffline() })
+}
+
+// HideOffline says "Hide offline players"
+// in the language of msgs.
+func (msgs Messages) HideOffline() string {
+	return Catalog.Format(msgs.locale, "hideOffline", nil)
+}
+
 // ResetPositionAction says "Reset position"
 // in the language the app shows.
 func ResetPositionAction() string {
@@ -944,6 +968,30 @@ func LanguageLabel() string {
 // in the language of msgs.
 func (msgs Messages) LanguageLabel() string {
 	return Catalog.Format(msgs.locale, "languageLabel", nil)
+}
+
+// GameDataLanguageLabel says "Game data language"
+// in the language the app shows.
+func GameDataLanguageLabel() string {
+	return i18n.Say(func(l string) string { return In(l).GameDataLanguageLabel() })
+}
+
+// GameDataLanguageLabel says "Game data language"
+// in the language of msgs.
+func (msgs Messages) GameDataLanguageLabel() string {
+	return Catalog.Format(msgs.locale, "gameDataLanguageLabel", nil)
+}
+
+// GameDataLanguageHint says "Uses the game's own translated names for items, cargo, resources, recipes, buildings, buffs and creatures."
+// in the language the app shows.
+func GameDataLanguageHint() string {
+	return i18n.Say(func(l string) string { return In(l).GameDataLanguageHint() })
+}
+
+// GameDataLanguageHint says "Uses the game's own translated names for items, cargo, resources, recipes, buildings, buffs and creatures."
+// in the language of msgs.
+func (msgs Messages) GameDataLanguageHint() string {
+	return Catalog.Format(msgs.locale, "gameDataLanguageHint", nil)
 }
 
 // SystemLanguage says "System"

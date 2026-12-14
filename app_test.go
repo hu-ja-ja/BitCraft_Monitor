@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/ui"
 	"github.com/hu-ja-ja/BitCraft_Monitor/internal/bitcraft"
 )
 
@@ -69,5 +70,49 @@ func TestTravelEnded(t *testing.T) {
 	}
 	if travelEnded(&bitcraft.Travel{Walking: false, EndsAt: now.Add(-time.Second)}, now) {
 		t.Error("stopped travel ended")
+	}
+}
+
+func TestVisibleAccounts(t *testing.T) {
+	accs := []bitcraft.AccountView{
+		{EntityID: 1, HasData: true, Online: true},
+		{EntityID: 2, HasData: true, Online: false},
+		{EntityID: 3, HasData: false},
+	}
+	if got := len(visibleAccounts(accs, false)); got != 3 {
+		t.Fatalf("all = %d", got)
+	}
+	got := visibleAccounts(accs, true)
+	if len(got) != 2 || got[0].EntityID != 1 || got[1].EntityID != 3 {
+		t.Fatalf("hidden = %+v", got)
+	}
+}
+
+func TestStatValue(t *testing.T) {
+	cases := []struct {
+		stat bitcraft.ActiveBuffStat
+		want string
+	}{
+		{bitcraft.ActiveBuffStat{Value: 0.084, Percent: true}, "+8.4%"},
+		{bitcraft.ActiveBuffStat{Value: -0.1, Percent: true}, "-10%"},
+		{bitcraft.ActiveBuffStat{Value: 10}, "+10"},
+		{bitcraft.ActiveBuffStat{Value: 0}, "0"},
+	}
+	for _, tc := range cases {
+		if got := statValue(tc.stat); got != tc.want {
+			t.Errorf("statValue(%+v) = %q, want %q", tc.stat, got, tc.want)
+		}
+	}
+}
+
+func TestKeepBuffTip(t *testing.T) {
+	a := &App{buffTip: ui.NewSignalFunc(buffTip{Name: "Haste", Owner: 7, Buffs: []int{5}}, nil)}
+	a.keepBuffTip([]bitcraft.AccountView{{EntityID: 7, Buffs: []bitcraft.ActiveBuff{{ID: 5}, {ID: 6}}}})
+	if a.buffTip.Peek().Name != "Haste" {
+		t.Fatal("tip hidden while its buff is active")
+	}
+	a.keepBuffTip([]bitcraft.AccountView{{EntityID: 7, Buffs: []bitcraft.ActiveBuff{{ID: 6}}}})
+	if a.buffTip.Peek().Name != "" {
+		t.Fatal("tip kept after its buff ended")
 	}
 }

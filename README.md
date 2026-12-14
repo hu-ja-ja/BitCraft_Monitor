@@ -11,8 +11,12 @@ a game login: it reads the same public relay data a browser can read.
 
 - Multiple accounts, in one or more relay regions; the panel grows to show
   them all, then scrolls when the screen runs out
-- Online state, health, stamina, the craft project or gathering node you are
-  working on right now (with its progress), passive crafts and travel
+- Online state, health, stamina, active buffs with timers and effect
+  details on hover, the craft project or gathering node you are working on
+  right now (with its progress), passive crafts and travel
+- Offline players can be shown explicitly or hidden completely
+- Item, resource, recipe, building, creature and buff names can follow the
+  game's official translations, independently of the UI language
 - Desktop notifications for stamina recovery, finished passive queues,
   finished craft projects, depleted gathering nodes and finished travel
 - Frameless, semi-transparent, always-on-top panel; every visible card and
@@ -54,8 +58,8 @@ mise run build   # MyGo production build under build/windows-amd64/
 ```
 
 The first start downloads about 11 MB of static game data (recipes, items,
-buildings) from the relay and trims it to a local cache. Later starts load
-the cache and only refresh it when it is old.
+buildings, buffs and creatures) from the relay and trims it to a local cache.
+Later starts load the cache and only refresh it when it is old.
 
 ## Data source and limits
 
@@ -63,22 +67,32 @@ the cache and only refresh it when it is old.
   BitCraftSync HTTPS API.
 - Live rows come from one WebSocket subscription per relay region. The app
   only subscribes to its accounts, their current player action, their own
-  passive crafts and craft projects, the buildings those crafts use, and the
-  gathering node currently being extracted.
+  passive crafts and craft projects, their active buffs, the buildings those
+  crafts use, the gathering node being extracted and the creature being
+  attacked.
 - The relay is a community service. The app caches HTTP results, opens one
   long-lived connection per region, backs off on failure and never logs
   relay credentials.
+- Game name translations are the game's own localization CSVs, mirrored by
+  the community CDN `cdn.brico.app`. They are downloaded on demand and cached
+  under `%LOCALAPPDATA%\BitCraft Monitor`; they are not bundled with the app.
+  A missing or stale mirror falls back to English.
 - Game data changes with patches. Table or column changes can break parts of
   the display until the app is updated.
-- Item, recipe and building names are the game's English names.
+- Buff icons are generic Lucide symbols matched to the game's icon code, not
+  the game's own artwork.
 
 ## Known gaps
 
 - The shared game data is fetched at first start; the overlay shows IDs
   until it arrives.
 - The current craft shows its recipe, project progress and building. A
-  gathering action shows the node's health. Attacks and the other player
-  actions are not shown.
+  gathering action shows the node's health. An attack shows the target
+  creature's name; the other player actions are not shown.
+- Buffs show a generic icon, name, effect details on hover and remaining
+  time. The game's own buff artwork is not used.
+- The translation CSVs are a community mirror. New strings from a game patch
+  fall back to English until the mirror updates.
 - Public craft projects (`craft_set_public`) and claim-wide views are not
   implemented.
 - The native switches and sliders keep the toolkit's rounded controls; the
@@ -93,6 +107,7 @@ BitCraft Monitor is licensed under the Mozilla Public License 2.0 (see
 
 - [MyGo](https://github.com/egoist/mygo) - MIT License
 - [coder/websocket](https://github.com/coder/websocket) - ISC License
+- [Lucide](https://lucide.dev/) - ISC License
 - Go standard library - BSD 3-Clause License
 
 BitCraft is a game by Clockwork Labs. This project is not affiliated with or
