@@ -3,8 +3,10 @@ package bitcraft
 import (
 	"context"
 	"log/slog"
+	"os"
 	"sort"
 	"strconv"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -43,6 +45,7 @@ type Hub struct {
 	staticErr   error
 
 	staticRebuild sync.Mutex
+	staticFetches atomic.Int64
 
 	textMu     sync.Mutex
 	text       map[string]string
@@ -163,6 +166,19 @@ func (h *Hub) bootstrap() {
 	h.refreshProfiles()
 	go h.metaLoop(metaOK)
 	go h.profileLoop()
+	go h.usageLoop()
+}
+
+// Guard runs fn and reports a panic instead of letting it end the process: a
+// bad relay row then costs one frame, not the overlay. It is not for views or
+// other main-thread code, where a half-drawn frame is worse than a restart.
+func Guard(log *slog.Logger, what string, fn func()) {
+	defer func() {
+		if r := recover(); r != nil {
+			log.Error("panic recovered", "in", what, "panic", r)
+		}
+	}()
+	fn()
 }
 
 // fetchMeta asks the relay for ports and region names without delaying the
@@ -363,13 +379,50 @@ func (h *Hub) loadStaticCache() {
 	h.setStatic(s, StaticReady, nil)
 }
 
-// refreshStaticIfNeeded reports whether the data is usable for now. A failed
-// attempt returns false so the loop can retry sooner than its 6-hour check.
-func (h *Hub) refreshStaticIfNeeded() bool {
+// staticAttemptGap keeps a broken cache from refetching the whole game data,
+// about 11 MB, on every launch or crash loop.
+const staticAttemptGap = 10 * time.Minute
+
+// staticAttempt returns when the static data was last fetched, or the zero
+// time when nothing trustworthy says: missing, corrupt, or dated in the
+// future (the clock moved back after the note was written).
+func staticAttempt(cacheDir string) time.Time {
+	b, err := os.ReadFile(cacheDir + "/static-attempt")
+	if err != nil {
+		return time.Time{}
+	}
+	sec, err := strconv.ParseInt(strings.TrimSpace(string(b)), 10, 64)
+	if err != nil {
+		return time.Time{}
+	}
+	at := time.Unix(sec, 0)
+	if at.After(time.Now()) {
+		return time.Time{}
+	}
+	return at
+}
+
+func markStaticAttempt(cacheDir string, at time.Time) {
+	_ = os.MkdirAll(cacheDir, 0o755)
+	_ = os.WriteFile(cacheDir+"/static-attempt", []byte(strconv.FormatInt(at.Unix(), 10)), 0o644)
+}
+
+// refreshStaticIfNeeded reports whether the data is usable for now. When a
+// fetch is held off by the attempt gap it returns the remaining wait
+// instead, so the loop sleeps until the gap expires without counting the
+// hold-off as a failure; a failed attempt returns no wait, so the loop
+// retries sooner than its 6-hour check.
+func (h *Hub) refreshStaticIfNeeded() (usable bool, wait time.Duration) {
 	s := h.staticBase()
 	if s != nil && len(s.Resources) > 0 && len(s.Buffs) > 0 && len(s.Enemies) > 0 && len(s.StatNames) > 0 && time.Since(s.FetchedAt) < 24*time.Hour {
-		return true
+		return true, 0
 	}
+	if since := time.Since(staticAttempt(h.cacheDir)); since < staticAttemptGap {
+		h.log.Info("static fetch held off", "since", since.Round(time.Second))
+		return false, staticAttemptGap - since
+	}
+	h.staticFetches.Add(1)
+	markStaticAttempt(h.cacheDir, time.Now())
 	urls := h.staticWSURLs()
 	h.setStatic(nil, StaticLoading, nil)
 	ctx, cancel := context.WithTimeout(h.ctx, 8*time.Minute)
@@ -386,7 +439,7 @@ func (h *Hub) refreshStaticIfNeeded() bool {
 			h.log.Warn("static cache save failed", "err", err)
 		}
 		h.setStatic(next, StaticReady, nil)
-		return true
+		return true, 0
 	}
 	if s == nil {
 		h.setStatic(nil, StaticFailed, lastErr)
@@ -394,7 +447,7 @@ func (h *Hub) refreshStaticIfNeeded() bool {
 		// Keep the untranslated copy: the view is rebuilt from it.
 		h.setStatic(s, StaticReady, nil)
 	}
-	return false
+	return false, 0
 }
 
 // staticWSURLs lists the fetch targets: the tracked accounts' regions first,
@@ -464,16 +517,25 @@ func retryDelay(d time.Duration) time.Duration {
 }
 
 func (h *Hub) staticLoop() {
-	delay := time.Duration(0)
+	failDelay := time.Duration(0)
+	wake := time.Duration(0)
 	for {
 		select {
 		case <-h.ctx.Done():
 			return
-		case <-time.After(delay):
-			if h.refreshStaticIfNeeded() {
-				delay = 6 * time.Hour
-			} else {
-				delay = retryDelay(delay)
+		case <-time.After(wake):
+			usable, wait := h.refreshStaticIfNeeded()
+			switch {
+			case usable:
+				failDelay = 0
+				wake = 6 * time.Hour
+			case wait > 0:
+				// Held off by the attempt gap: sleep out the rest of
+				// the gap without advancing the failure backoff.
+				wake = wait
+			default:
+				failDelay = retryDelay(failDelay)
+				wake = failDelay
 			}
 		}
 	}
@@ -530,8 +592,10 @@ func (h *Hub) refreshProfiles() {
 	}
 }
 
+// profileLoop refreshes names and regions rarely: they change now and then,
+// and every check is an HTTP request to the community relay.
 func (h *Hub) profileLoop() {
-	t := time.NewTicker(time.Minute)
+	t := time.NewTicker(30 * time.Minute)
 	defer t.Stop()
 	for {
 		select {
@@ -592,6 +656,44 @@ func (h *Hub) notifyEvents(events []Event) {
 	if h.notify != nil && len(events) > 0 {
 		h.notify(events)
 	}
+}
+
+// usageLoop writes what the app asked of the relay once a minute, so a change
+// that makes it chattier shows up in the log and not at the relay.
+func (h *Hub) usageLoop() {
+	t := time.NewTicker(time.Minute)
+	defer t.Stop()
+	for {
+		select {
+		case <-h.ctx.Done():
+			return
+		case <-t.C:
+			h.logUsage()
+		}
+	}
+}
+
+// logUsage sums the counters of the regions connected now. A recreated
+// region (new port) starts from zero, so the totals can drop at a restart;
+// staticFetches below is a hub-lifetime count and does not.
+func (h *Hub) logUsage() {
+	h.mu.Lock()
+	regions := make([]*Region, 0, len(h.regions))
+	for _, reg := range h.regions {
+		regions = append(regions, reg)
+	}
+	h.mu.Unlock()
+	var dials, subscribes, bytesRead int64
+	for _, reg := range regions {
+		if s := reg.relayStats(); s != nil {
+			d, sub, b := s.Counts()
+			dials += d
+			subscribes += sub
+			bytesRead += b
+		}
+	}
+	h.log.Info("relay usage", "dials", dials, "subscribes", subscribes,
+		"kib", bytesRead/1024, "staticFetches", h.staticFetches.Load())
 }
 
 func websocketURL(region, port int, compression bool) string {

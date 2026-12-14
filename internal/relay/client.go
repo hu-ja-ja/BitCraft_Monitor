@@ -33,6 +33,19 @@ type Status struct {
 // instead of sitting on a socket with no subscription.
 var errSubscriptionRejected = errors.New("subscription rejected")
 
+// Stats counts what a client asked of the relay, for the app's usage log.
+// Values are cumulative for the client's life.
+type Stats struct {
+	dials      atomic.Int64
+	subscribes atomic.Int64
+	bytes      atomic.Int64
+}
+
+// Counts returns the cumulative dials, subscription requests and bytes read.
+func (s *Stats) Counts() (dials, subscribes, bytes int64) {
+	return s.dials.Load(), s.subscribes.Load(), s.bytes.Load()
+}
+
 // Client keeps one read-only subscription alive and reconnects on failure.
 type Client struct {
 	Region  int
@@ -44,6 +57,8 @@ type Client struct {
 	OnSnapshot func(Batch)
 	OnUpdate   func(Batch)
 	OnStatus   func(Status)
+
+	Stats Stats
 
 	reload chan struct{}
 	reqID  atomic.Uint64
@@ -106,6 +121,7 @@ func (c *Client) Run(ctx context.Context) {
 // once runs one connection. It reports whether a subscription snapshot was
 // received before the connection ended.
 func (c *Client) once(ctx context.Context) (bool, error) {
+	c.Stats.dials.Add(1)
 	c.status(Status{State: StateConnecting})
 	dialCtx, cancelDial := context.WithTimeout(ctx, 20*time.Second)
 	defer cancelDial()
@@ -136,6 +152,7 @@ func (c *Client) once(ctx context.Context) (bool, error) {
 		if err != nil {
 			return live, err
 		}
+		c.Stats.bytes.Add(int64(len(data)))
 		if typ != websocket.MessageText {
 			c.Log.Warn("unexpected binary relay frame", "region", c.Region, "bytes", len(data))
 			continue
@@ -175,7 +192,11 @@ func (c *Client) sendSubscribe(ctx context.Context, conn *websocket.Conn) error 
 	}
 	c.write.Lock()
 	defer c.write.Unlock()
-	return conn.Write(ctx, websocket.MessageText, payload)
+	if err := conn.Write(ctx, websocket.MessageText, payload); err != nil {
+		return err
+	}
+	c.Stats.subscribes.Add(1)
+	return nil
 }
 
 func (c *Client) pingLoop(ctx context.Context, conn *websocket.Conn) {

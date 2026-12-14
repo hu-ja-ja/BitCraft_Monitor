@@ -244,7 +244,19 @@ func (a *App) loop() {
 		case <-a.ctx.Done():
 			return
 		case <-t.C:
-			snap := a.hub.Snapshot()
+			// Guard only the snapshot, taken on this goroutine. The UI
+			// update below runs on the main thread, where Guard cannot
+			// recover a panic; a panic there still ends the process, as
+			// Guard's comment prescribes for main-thread code.
+			var snap bitcraft.Snapshot
+			ok := false
+			bitcraft.Guard(a.log, "overlay snapshot", func() {
+				snap = a.hub.Snapshot()
+				ok = true
+			})
+			if !ok {
+				continue
+			}
 			mygo.RunOnMain(func() {
 				a.notifyTravelDone(a.snap.Peek().Accounts, snap.Accounts, snap.Now)
 				visible := visibleAccounts(snap.Accounts, a.hideOffline.Peek())

@@ -25,14 +25,16 @@ type Region struct {
 	accounts  []Account
 	store     *Store
 	client    *relay.Client
+	stats     *relay.Stats
 	live      bool
 	synced    bool
 	buildings []uint64
 	resources []uint64
 	enemies   []uint64
 
-	reloadMu  sync.Mutex
-	reloading bool
+	reloadMu   sync.Mutex
+	reloading  bool
+	lastReload time.Time
 }
 
 func newRegion(h *Hub, region, port int, accounts []Account) *Region {
@@ -59,13 +61,21 @@ func (r *Region) Run() {
 	r.hub.log.Debug("region subscribe", "region", r.region, "port", r.port, "accounts", r.accountIDs(), "queries", queries)
 	client := relay.NewClient(r.region, websocketURL(r.region, r.port, false), schema, r.queries,
 		r.hub.log.With("region", r.region))
-	client.OnSnapshot = r.onSnapshot
-	client.OnUpdate = r.onUpdate
-	client.OnStatus = r.onStatus
+	client.OnSnapshot = func(b relay.Batch) { Guard(r.hub.log, "relay snapshot", func() { r.onSnapshot(b) }) }
+	client.OnUpdate = func(b relay.Batch) { Guard(r.hub.log, "relay update", func() { r.onUpdate(b) }) }
+	client.OnStatus = func(s relay.Status) { Guard(r.hub.log, "relay status", func() { r.onStatus(s) }) }
 	r.mu.Lock()
 	r.client = client
+	r.stats = &client.Stats
 	r.mu.Unlock()
 	client.Run(r.ctx)
+}
+
+// relayStats returns the connection counters, or nil before Run.
+func (r *Region) relayStats() *relay.Stats {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.stats
 }
 
 func (r *Region) Stop() {
@@ -94,6 +104,11 @@ func (r *Region) SetAccounts(accounts []Account) {
 	client := r.client
 	r.mu.Unlock()
 	if changed && client != nil {
+		// Count this subscription in the pacing gap, so the snapshot it
+		// brings does not trigger a second one a second later.
+		r.reloadMu.Lock()
+		r.lastReload = time.Now()
+		r.reloadMu.Unlock()
 		client.Reload()
 	}
 }
@@ -296,18 +311,21 @@ func (r *Region) enemyIDsLocked() []uint64 {
 }
 
 func (r *Region) onSnapshot(b relay.Batch) {
-	r.mu.Lock()
-	r.store.Replace(b)
-	r.synced = true
-	r.live = true
-	nextB := r.buildingIDsLocked()
-	nextR := r.resourceIDsLocked()
-	nextE := r.enemyIDsLocked()
-	changed := !slices.Equal(nextB, r.buildings) || !slices.Equal(nextR, r.resources) || !slices.Equal(nextE, r.enemies)
-	r.buildings = nextB
-	r.resources = nextR
-	r.enemies = nextE
-	r.mu.Unlock()
+	changed := func() bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		r.store.Replace(b)
+		r.synced = true
+		r.live = true
+		nextB := r.buildingIDsLocked()
+		nextR := r.resourceIDsLocked()
+		nextE := r.enemyIDsLocked()
+		changed := !slices.Equal(nextB, r.buildings) || !slices.Equal(nextR, r.resources) || !slices.Equal(nextE, r.enemies)
+		r.buildings = nextB
+		r.resources = nextR
+		r.enemies = nextE
+		return changed
+	}()
 	counts := map[string]int{}
 	for _, t := range b.Tables {
 		counts[t.Table] = len(t.Inserts)
@@ -322,11 +340,8 @@ func (r *Region) onUpdate(b relay.Batch) {
 	changes := r.store.Apply(b)
 	r.mu.Lock()
 	synced := r.synced
-	tracked := make(map[uint64]bool, len(r.accounts))
-	for _, a := range r.accounts {
-		tracked[a.EntityID] = true
-	}
 	r.mu.Unlock()
+	tracked := r.accountSet()
 
 	for _, ch := range changes {
 		switch ch.Table {
@@ -359,15 +374,18 @@ func hasDynamicTable(b relay.Batch) bool {
 // checkDynamic resubscribes when the buildings or gathering targets the app
 // needs to name or measure change.
 func (r *Region) checkDynamic() {
-	r.mu.Lock()
-	nextB := r.buildingIDsLocked()
-	nextR := r.resourceIDsLocked()
-	nextE := r.enemyIDsLocked()
-	changed := !slices.Equal(nextB, r.buildings) || !slices.Equal(nextR, r.resources) || !slices.Equal(nextE, r.enemies)
-	r.buildings = nextB
-	r.resources = nextR
-	r.enemies = nextE
-	r.mu.Unlock()
+	changed := func() bool {
+		r.mu.Lock()
+		defer r.mu.Unlock()
+		nextB := r.buildingIDsLocked()
+		nextR := r.resourceIDsLocked()
+		nextE := r.enemyIDsLocked()
+		changed := !slices.Equal(nextB, r.buildings) || !slices.Equal(nextR, r.resources) || !slices.Equal(nextE, r.enemies)
+		r.buildings = nextB
+		r.resources = nextR
+		r.enemies = nextE
+		return changed
+	}()
 	if changed {
 		r.scheduleReload()
 	}
@@ -413,6 +431,30 @@ func (r *Region) buildingIDsLocked() []uint64 {
 	return ids
 }
 
+const (
+	// reloadDebounce lets a burst of row changes settle before subscribing:
+	// one transaction can touch the rows a reload is waiting for.
+	reloadDebounce = time.Second
+	// reloadGap is the shortest time between two subscriptions to one region.
+	// The relay is a community service, and every resubscribe sends every row
+	// again, so a player who crafts or gathers constantly must not turn into a
+	// stream of subscriptions.
+	reloadGap = 30 * time.Second
+)
+
+// reloadWait reports how long a resubscribe waits: the debounce, or the rest
+// of the gap since the last one, whichever is longer. A zero last reload
+// waits only the debounce.
+func reloadWait(last, now time.Time) time.Duration {
+	if last.IsZero() || last.After(now) {
+		return reloadDebounce
+	}
+	if rest := last.Add(reloadGap).Sub(now); rest > reloadDebounce {
+		return rest
+	}
+	return reloadDebounce
+}
+
 func (r *Region) scheduleReload() {
 	r.reloadMu.Lock()
 	if r.reloading {
@@ -420,19 +462,26 @@ func (r *Region) scheduleReload() {
 		return
 	}
 	r.reloading = true
+	wait := reloadWait(r.lastReload, time.Now())
 	r.reloadMu.Unlock()
 
-	time.AfterFunc(time.Second, func() {
-		r.reloadMu.Lock()
-		r.reloading = false
-		r.reloadMu.Unlock()
+	time.AfterFunc(wait, func() {
 		if r.ctx.Err() != nil {
+			r.reloadMu.Lock()
+			r.reloading = false
+			r.reloadMu.Unlock()
 			return
 		}
 		r.mu.Lock()
 		client := r.client
 		r.synced = false
 		r.mu.Unlock()
+		r.reloadMu.Lock()
+		r.reloading = false
+		if client != nil {
+			r.lastReload = time.Now()
+		}
+		r.reloadMu.Unlock()
 		if client != nil {
 			client.Reload()
 		}
@@ -441,8 +490,8 @@ func (r *Region) scheduleReload() {
 
 func (r *Region) onStatus(s relay.Status) {
 	r.mu.Lock()
+	defer r.mu.Unlock()
 	r.live = s.State == relay.StateLive
-	r.mu.Unlock()
 	if s.Err != nil {
 		r.hub.log.Debug("relay status", "region", r.region, "state", s.State, "err", s.Err)
 	}
