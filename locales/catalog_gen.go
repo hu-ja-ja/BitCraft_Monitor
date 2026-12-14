@@ -874,6 +874,66 @@ func (msgs Messages) NotifyTravel() string {
 	return Catalog.Format(msgs.locale, "notifyTravel", nil)
 }
 
+// NotifyFocusGame says "Click notification to focus game window"
+// in the language the app shows.
+func NotifyFocusGame() string {
+	return i18n.Say(func(l string) string { return In(l).NotifyFocusGame() })
+}
+
+// NotifyFocusGame says "Click notification to focus game window"
+// in the language of msgs.
+func (msgs Messages) NotifyFocusGame() string {
+	return Catalog.Format(msgs.locale, "notifyFocusGame", nil)
+}
+
+// NotifyFocusHint says "When off, clicking a notification only shows the overlay. The game window is matched by its Windows user or Sandboxie…"
+// in the language the app shows.
+func NotifyFocusHint() string {
+	return i18n.Say(func(l string) string { return In(l).NotifyFocusHint() })
+}
+
+// NotifyFocusHint says "When off, clicking a notification only shows the overlay. The game window is matched by its Windows user or Sandboxie…"
+// in the language of msgs.
+func (msgs Messages) NotifyFocusHint() string {
+	return Catalog.Format(msgs.locale, "notifyFocusHint", nil)
+}
+
+// WindowKeyLabel says "Window key"
+// in the language the app shows.
+func WindowKeyLabel() string {
+	return i18n.Say(func(l string) string { return In(l).WindowKeyLabel() })
+}
+
+// WindowKeyLabel says "Window key"
+// in the language of msgs.
+func (msgs Messages) WindowKeyLabel() string {
+	return Catalog.Format(msgs.locale, "windowKeyLabel", nil)
+}
+
+// WindowKeyPlaceholder says "auto (empty)"
+// in the language the app shows.
+func WindowKeyPlaceholder() string {
+	return i18n.Say(func(l string) string { return In(l).WindowKeyPlaceholder() })
+}
+
+// WindowKeyPlaceholder says "auto (empty)"
+// in the language of msgs.
+func (msgs Messages) WindowKeyPlaceholder() string {
+	return Catalog.Format(msgs.locale, "windowKeyPlaceholder", nil)
+}
+
+// WindowKeyHint says "The Windows user running this account's game, or its Sandboxie sandbox name.\nLaunched directly: Owner\nbitcraft-previe…"
+// in the language the app shows.
+func WindowKeyHint() string {
+	return i18n.Say(func(l string) string { return In(l).WindowKeyHint() })
+}
+
+// WindowKeyHint says "The Windows user running this account's game, or its Sandboxie sandbox name.\nLaunched directly: Owner\nbitcraft-previe…"
+// in the language of msgs.
+func (msgs Messages) WindowKeyHint() string {
+	return Catalog.Format(msgs.locale, "windowKeyHint", nil)
+}
+
 // AppearanceSection says "APPEARANCE"
 // in the language the app shows.
 func AppearanceSection() string {

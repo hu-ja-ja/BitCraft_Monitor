@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"slices"
 	"strconv"
 
 	"github.com/egoist/mygo"
@@ -25,11 +26,47 @@ type prefs struct {
 	passive     bool
 	active      bool
 	travel      bool
+	focusGame   bool
+}
+
+// settingsAccount is the subset of an account a Settings row displays.
+// AccountView is rebuilt every second with fresh timers; binding rows to
+// it would recreate them (and drop text focus) on every tick. This
+// projection only changes when something the row shows actually changes.
+type settingsAccount struct {
+	EntityID   uint64
+	Username   string
+	Region     int
+	RegionName string
+	Online     bool
+	WindowKey  string
+}
+
+func settingsRows(views []bitcraft.AccountView) []settingsAccount {
+	rows := make([]settingsAccount, 0, len(views))
+	for _, v := range views {
+		rows = append(rows, settingsAccount{
+			EntityID:   v.EntityID,
+			Username:   v.Username,
+			Region:     v.Region,
+			RegionName: v.RegionName,
+			Online:     v.Online,
+			WindowKey:  v.WindowKey,
+		})
+	}
+	return rows
+}
+
+func (a *App) syncSettingsAccounts(views []bitcraft.AccountView) {
+	rows := settingsRows(views)
+	if !slices.Equal(a.settingsAccounts.Peek(), rows) {
+		a.settingsAccounts.Set(rows)
+	}
 }
 
 func (a *App) settingsView() {
 	ui.Current().Root().Style(s.Background(cDark))
-	accounts := a.accounts
+	accounts := a.settingsAccounts
 
 	ui.Watch(func() prefs {
 		return prefs{
@@ -44,6 +81,7 @@ func (a *App) settingsView() {
 			passive:     a.notifyPassive.Get(),
 			active:      a.notifyActive.Get(),
 			travel:      a.notifyTravel.Get(),
+			focusGame:   a.notifyFocus.Get(),
 		}
 	}, func(p, prev prefs) {
 		if prev == (prefs{}) {
@@ -89,7 +127,7 @@ func (a *App) settingsView() {
 	})
 }
 
-func (a *App) accountsSection(accounts *ui.Signal[[]bitcraft.AccountView]) {
+func (a *App) accountsSection(accounts *ui.Signal[[]settingsAccount]) {
 	ui.Column().Style(sectionStyle).Children(func() {
 		ui.Row().Style(s.Align(s.Center)).Children(func() {
 			ui.Text(locales.AccountsSection).Style(labelStyle)
@@ -102,20 +140,37 @@ func (a *App) accountsSection(accounts *ui.Signal[[]bitcraft.AccountView]) {
 			ui.Text(locales.NoAccountsSettings).Style(faintStyle)
 		})
 
-		ui.For(accounts, func(v bitcraft.AccountView) uint64 { return v.EntityID }, func(v bitcraft.AccountView) {
-			ui.Row().Style(
-				s.Gap(8), s.Align(s.Center), s.Padding(6),
+		ui.For(accounts, func(v settingsAccount) uint64 { return v.EntityID }, func(v settingsAccount) {
+			sig := a.windowKeySignal(v.EntityID, v.WindowKey)
+			ui.Column().Style(
 				s.BorderWidth(1), s.BorderColor(cBorder),
 			).Children(func() {
-				ui.Box().Style(s.Width(7), s.Height(7), s.Background(func() s.Color {
-					if v.Online {
-						return cSuccess
-					}
-					return cFaint
-				}()))
-				ui.Text(v.Username).Style(s.FontWeight(s.Bold), s.SingleLine(true), s.Grow(1))
-				ui.Text(regionText(v)).Style(mutedStyle, s.NoWrap(true))
-				iconButton(iconTrash, locales.RemoveAction(), func() { a.removePlayer(v.EntityID) })
+				ui.Row().Style(
+					s.Gap(8), s.Align(s.Center), s.Padding(6),
+				).Children(func() {
+					ui.Box().Style(s.Width(7), s.Height(7), s.Background(func() s.Color {
+						if v.Online {
+							return cSuccess
+						}
+						return cFaint
+					}()))
+					ui.Text(v.Username).Style(s.FontWeight(s.Bold), s.SingleLine(true), s.Grow(1))
+					ui.Text(regionText(v.Region, v.RegionName)).Style(mutedStyle, s.NoWrap(true))
+					iconButton(iconTrash, locales.RemoveAction(), func() { a.removePlayer(v.EntityID) })
+				})
+				ui.Row().Style(
+					s.Gap(8), s.Align(s.Center), s.Padding(6),
+				).Children(func() {
+					ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Tooltip(locales.WindowKeyHint()).Children(func() {
+						ui.Text(locales.WindowKeyLabel).Style(mutedStyle, s.NoWrap(true))
+						ui.Icon(iconInfo).Style(s.Width(11), s.Height(11), s.TextColor(cFaint))
+					})
+					ui.TextInput(sig).
+						OnSubmit(func() { a.setWindowKey(v.EntityID, sig.Peek()) }).
+						Placeholder(locales.WindowKeyPlaceholder()).
+						Label(locales.WindowKeyLabel()).
+						Style(s.Grow(1), s.Radius(0))
+				})
 			})
 		})
 
@@ -181,6 +236,8 @@ func (a *App) notificationsSection() {
 		switchRow(locales.NotifyPassive, a.notifyPassive)
 		switchRow(locales.NotifyActive, a.notifyActive)
 		switchRow(locales.NotifyTravel, a.notifyTravel)
+		switchRow(locales.NotifyFocusGame, a.notifyFocus)
+		ui.Text(locales.NotifyFocusHint).Style(faintStyle)
 	})
 }
 

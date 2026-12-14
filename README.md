@@ -18,7 +18,17 @@ a game login: it reads the same public relay data a browser can read.
 - Item, resource, recipe, building, creature and buff names can follow the
   game's official translations, independently of the UI language
 - Desktop notifications for stamina recovery, finished passive queues,
-  finished craft projects, depleted gathering nodes and finished travel
+  finished craft projects, depleted gathering nodes and finished travel.
+  Clicking a notification brings that account's BitCraft window to the
+  front (toggleable in Settings); if no window can be matched, the overlay
+  is shown instead. Windows are told apart by the local Windows user that
+  owns the process (bitcraft-preview native instances, matched via its
+  config entity ID or nickname) or by Sandboxie sandbox name. An account's
+  optional Window key in Settings overrides the automatic match (the
+  Windows user name the game runs under, e.g. Owner for a directly
+  launched client). A window no other tracked account claims, and the
+  only open window when this account is the sole one online, are used
+  as fallbacks.
 - Frameless, semi-transparent, always-on-top panel; every visible card and
   the header drag the window
 - Click-through lock leaves only the unlock button interactive; when
@@ -108,6 +118,7 @@ BitCraft Monitor is licensed under the Mozilla Public License 2.0 (see
 - [MyGo](https://github.com/egoist/mygo) - MIT License
 - [coder/websocket](https://github.com/coder/websocket) - ISC License
 - [Lucide](https://lucide.dev/) - ISC License
+- golang.org/x/sys - BSD 3-Clause License
 - Go standard library - BSD 3-Clause License
 
 BitCraft is a game by Clockwork Labs. This project is not affiliated with or

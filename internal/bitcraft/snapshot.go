@@ -12,6 +12,10 @@ type Account struct {
 	EntityID uint64 `json:"entity_id"`
 	Username string `json:"username"`
 	Region   int    `json:"region"`
+	// WindowKey optionally names the game window for this account: a local
+	// Windows username (native multibox) or a Sandboxie sandbox name.
+	// Empty means resolve it from bitcraft-preview's config.
+	WindowKey string `json:"window_key,omitempty"`
 }
 
 // PassiveCraft is one passive craft owned by an account.
@@ -71,6 +75,7 @@ type AccountView struct {
 	EntityID   uint64
 	Username   string
 	Region     int
+	WindowKey  string
 	RegionName string
 	HasData    bool
 	Connected  bool
@@ -105,6 +110,7 @@ func BuildAccountView(acc Account, st *Store, static *Static, regionName string,
 		EntityID:   acc.EntityID,
 		Username:   acc.Username,
 		Region:     acc.Region,
+		WindowKey:  acc.WindowKey,
 		RegionName: regionName,
 	}
 	if st == nil {

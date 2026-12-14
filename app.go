@@ -53,6 +53,9 @@ type App struct {
 	snap     *ui.Signal[bitcraft.Snapshot]
 	accounts *ui.Signal[[]bitcraft.AccountView]
 	visible  *ui.Signal[[]bitcraft.AccountView]
+	// settingsAccounts is the stable projection Settings rows bind to, so
+	// the per-second snapshot does not rebuild them while typing.
+	settingsAccounts *ui.Signal[[]settingsAccount]
 
 	locked       *ui.Signal[bool]
 	opacity      *ui.Signal[float64]
@@ -75,6 +78,9 @@ type App struct {
 	notifyPassive *ui.Signal[bool]
 	notifyActive  *ui.Signal[bool]
 	notifyTravel  *ui.Signal[bool]
+	notifyFocus   *ui.Signal[bool]
+
+	windowKeys map[uint64]*ui.Signal[string]
 
 	searchQuery   *ui.Signal[string]
 	searchResults *ui.Signal[[]bitcraft.Player]
@@ -118,33 +124,37 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 	initial := bitcraft.Snapshot{Now: time.Now()}
 	for _, acc := range c.Accounts {
 		initial.Accounts = append(initial.Accounts, bitcraft.AccountView{
-			EntityID: acc.EntityID,
-			Username: acc.Username,
-			Region:   acc.Region,
+			EntityID:  acc.EntityID,
+			Username:  acc.Username,
+			Region:    acc.Region,
+			WindowKey: acc.WindowKey,
 		})
 	}
 
 	a := &App{
-		log:         log,
-		cfg:         cfg,
-		ctx:         ctx,
-		cancel:      cancel,
-		snap:        ui.NewSignalFunc(initial, nil),
-		accounts:    ui.NewSignalFunc(initial.Accounts, nil),
-		visible:     ui.NewSignalFunc(initial.Accounts, nil),
-		locked:      ui.NewSignal(c.Panel.Locked),
-		opacity:     ui.NewSignal(c.Panel.Opacity),
-		alwaysOnTop: ui.NewSignal(c.Panel.AlwaysOnTop),
-		showHealth:  ui.NewSignal(c.Panel.Health),
-		hideOffline: ui.NewSignal(c.Panel.HideOffline),
-		locale:      ui.NewSignal(c.Locale),
-		gameLocale:  ui.NewSignal(c.GameLocale),
-		buffTip:     ui.NewSignalFunc(buffTip{}, nil),
+		log:              log,
+		cfg:              cfg,
+		ctx:              ctx,
+		cancel:           cancel,
+		snap:             ui.NewSignalFunc(initial, nil),
+		accounts:         ui.NewSignalFunc(initial.Accounts, nil),
+		visible:          ui.NewSignalFunc(initial.Accounts, nil),
+		settingsAccounts: ui.NewSignalFunc(settingsRows(initial.Accounts), nil),
+		locked:           ui.NewSignal(c.Panel.Locked),
+		opacity:          ui.NewSignal(c.Panel.Opacity),
+		alwaysOnTop:      ui.NewSignal(c.Panel.AlwaysOnTop),
+		showHealth:       ui.NewSignal(c.Panel.Health),
+		hideOffline:      ui.NewSignal(c.Panel.HideOffline),
+		locale:           ui.NewSignal(c.Locale),
+		gameLocale:       ui.NewSignal(c.GameLocale),
+		buffTip:          ui.NewSignalFunc(buffTip{}, nil),
 
 		notifyStamina: ui.NewSignal(c.Notifications.Stamina),
 		notifyPassive: ui.NewSignal(c.Notifications.Passive),
 		notifyActive:  ui.NewSignal(c.Notifications.Active),
 		notifyTravel:  ui.NewSignal(c.Notifications.Travel),
+		notifyFocus:   ui.NewSignal(c.Notifications.FocusGame),
+		windowKeys:    map[uint64]*ui.Signal[string]{},
 
 		searchQuery:   ui.NewSignal(""),
 		searchResults: ui.NewSignalFunc([]bitcraft.Player(nil), nil),
@@ -262,6 +272,7 @@ func (a *App) loop() {
 				visible := visibleAccounts(snap.Accounts, a.hideOffline.Peek())
 				a.snap.Set(snap)
 				a.accounts.Set(snap.Accounts)
+				a.syncSettingsAccounts(snap.Accounts)
 				a.visible.Set(visible)
 				a.keepBuffTip(visible)
 				a.applyHeight(visible, a.showHealth.Peek())
@@ -750,10 +761,11 @@ func (a *App) persistPrefs() {
 		c.Panel.Health = a.showHealth.Peek()
 		c.Panel.HideOffline = a.hideOffline.Peek()
 		c.Notifications = NotificationPrefs{
-			Stamina: a.notifyStamina.Peek(),
-			Passive: a.notifyPassive.Peek(),
-			Active:  a.notifyActive.Peek(),
-			Travel:  a.notifyTravel.Peek(),
+			Stamina:   a.notifyStamina.Peek(),
+			Passive:   a.notifyPassive.Peek(),
+			Active:    a.notifyActive.Peek(),
+			Travel:    a.notifyTravel.Peek(),
+			FocusGame: a.notifyFocus.Peek(),
 		}
 		c.Locale = a.locale.Peek()
 		c.GameLocale = a.gameLocale.Peek()
@@ -829,7 +841,7 @@ func (a *App) onEvents(events []bitcraft.Event) {
 			}
 			a.notify("bc/stamina/"+strconv.FormatUint(e.AccountID, 10),
 				locales.NotifyStaminaTitle(),
-				locales.NotifyStaminaBody(name, fmtNum(e.Value), fmtNum(e.Max)))
+				locales.NotifyStaminaBody(name, fmtNum(e.Value), fmtNum(e.Max)), e.AccountID)
 		case bitcraft.EventPassiveDone:
 			if !cfg.Notifications.Passive {
 				continue
@@ -843,11 +855,11 @@ func (a *App) onEvents(events []bitcraft.Event) {
 			if e.Count > 1 {
 				a.notify(id,
 					locales.NotifyPassiveTitle(),
-					locales.NotifyPassiveBodyMany(name, building, recipe, e.Count))
+					locales.NotifyPassiveBodyMany(name, building, recipe, e.Count), e.AccountID)
 			} else {
 				a.notify(id,
 					locales.NotifyPassiveTitle(),
-					locales.NotifyPassiveBodyOne(name, building, recipe))
+					locales.NotifyPassiveBodyOne(name, building, recipe), e.AccountID)
 			}
 		case bitcraft.EventCraftDone:
 			if !cfg.Notifications.Active {
@@ -862,7 +874,7 @@ func (a *App) onEvents(events []bitcraft.Event) {
 			}
 			a.notify("bc/craft/"+strconv.FormatUint(e.AccountID, 10)+"/"+strconv.Itoa(e.RecipeID),
 				locales.NotifyActiveTitle(),
-				locales.NotifyActiveBody(name, action))
+				locales.NotifyActiveBody(name, action), e.AccountID)
 		case bitcraft.EventGatherDone:
 			if !cfg.Notifications.Active {
 				continue
@@ -873,21 +885,24 @@ func (a *App) onEvents(events []bitcraft.Event) {
 			}
 			a.notify("bc/gather/"+strconv.FormatUint(e.AccountID, 10)+"/"+strconv.FormatUint(e.Building, 10),
 				locales.NotifyActiveTitle(),
-				locales.NotifyActiveBody(name, action))
+				locales.NotifyActiveBody(name, action), e.AccountID)
 		case bitcraft.EventTravelDone:
 			if !cfg.Notifications.Travel {
 				continue
 			}
 			a.notify("bc/travel/"+strconv.FormatUint(e.AccountID, 10),
 				locales.NotifyTravelTitle(),
-				locales.NotifyTravelBody(name))
+				locales.NotifyTravelBody(name), e.AccountID)
 		}
 	}
 }
 
-func (a *App) notify(id, title, body string) {
+func (a *App) notify(id, title, body string, accountID uint64) {
 	n := mygo.NewNotification(mygo.NotificationOptions{ID: id, Title: title, Body: body})
 	n.OnClick(func() {
+		if a.notifyFocus.Peek() && accountID != 0 && a.focusGameWindow(accountID) {
+			return
+		}
 		if a.overlay != nil {
 			a.overlay.Show()
 		}
@@ -952,7 +967,62 @@ func travelEnded(t *bitcraft.Travel, now time.Time) bool {
 }
 
 func (a *App) testNotification() {
-	a.notify("bc/test", locales.AppTitle(), locales.TestNotificationBody())
+	a.notify("bc/test", locales.AppTitle(), locales.TestNotificationBody(), 0)
+}
+
+// focusGameWindow brings the game window belonging to accountID to the
+// front, resolving it at click time so a restarted client is never
+// confused with a stale handle. False means no window matched.
+func (a *App) focusGameWindow(accountID uint64) bool {
+	accounts := a.hub.Accounts()
+	var acc *bitcraft.Account
+	for i := range accounts {
+		if accounts[i].EntityID == accountID {
+			acc = &accounts[i]
+			break
+		}
+	}
+	if acc == nil {
+		return false
+	}
+	// The only-window fallback applies only when this account is the sole
+	// tracked account currently online.
+	online, accOnline := 0, false
+	for _, v := range a.snap.Peek().Accounts {
+		if v.Online {
+			online++
+			if v.EntityID == accountID {
+				accOnline = true
+			}
+		}
+	}
+	candidates := enumerateGameWindows()
+	target, ok := pickGameWindow(*acc, accounts, loadPreviewInstances(), candidates, accOnline && online == 1)
+	if !ok {
+		a.log.Info("no matching game window for notification click", "account", acc.Username, "candidates", candidates)
+		return false
+	}
+	if activateGameWindow(target) {
+		a.log.Info("focused game window", "account", acc.Username, "pid", target.PID, "owner", target.Owner, "sandbox", target.Sandbox)
+		return true
+	}
+	a.log.Warn("game window focus failed", "account", acc.Username, "pid", target.PID, "owner", target.Owner, "sandbox", target.Sandbox)
+	return false
+}
+
+// windowKeySignal returns the stable edit signal for one account's manual
+// window key, seeded from its saved value on first use.
+func (a *App) windowKeySignal(id uint64, current string) *ui.Signal[string] {
+	if sig, ok := a.windowKeys[id]; ok {
+		return sig
+	}
+	sig := ui.NewSignal(current)
+	a.windowKeys[id] = sig
+	return sig
+}
+
+func (a *App) setWindowKey(id uint64, key string) {
+	a.hub.SetAccountWindowKey(id, strings.TrimSpace(key))
 }
 
 // onSearchChange drops results that no longer match the field. The sequence
@@ -1034,6 +1104,7 @@ func (a *App) addPlayer(p bitcraft.Player) {
 }
 
 func (a *App) removePlayer(id uint64) {
+	delete(a.windowKeys, id)
 	a.hub.RemoveAccount(id)
 }
 
@@ -1046,12 +1117,12 @@ func (a *App) isTracked(id uint64) bool {
 	return false
 }
 
-func regionText(v bitcraft.AccountView) string {
-	if v.RegionName != "" {
-		return locales.RegionNameLabel(v.RegionName, strconv.Itoa(v.Region))
+func regionText(region int, name string) string {
+	if name != "" {
+		return locales.RegionNameLabel(name, strconv.Itoa(region))
 	}
-	if v.Region > 0 {
-		return locales.RegionLabel(strconv.Itoa(v.Region))
+	if region > 0 {
+		return locales.RegionLabel(strconv.Itoa(region))
 	}
 	return locales.RegionUnknown()
 }

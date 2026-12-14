@@ -236,7 +236,7 @@ func (a *App) accountCard(v bitcraft.AccountView) {
 					s.FontSize(12), s.FontWeight(s.Bold), s.Grow(1), s.SingleLine(true),
 				)
 				a.buffBadges(v.EntityID, v.Buffs)
-				ui.Text(regionText(v)).Style(mutedStyle, s.NoWrap(true))
+				ui.Text(regionText(v.Region, v.RegionName)).Style(mutedStyle, s.NoWrap(true))
 			})
 
 			if !v.HasData {

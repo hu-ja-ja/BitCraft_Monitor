@@ -24,10 +24,11 @@ type Config struct {
 
 // NotificationPrefs lets each notification kind be turned off.
 type NotificationPrefs struct {
-	Stamina bool `json:"stamina"`
-	Passive bool `json:"passive"`
-	Active  bool `json:"active"`
-	Travel  bool `json:"travel"`
+	Stamina   bool `json:"stamina"`
+	Passive   bool `json:"passive"`
+	Active    bool `json:"active"`
+	Travel    bool `json:"travel"`
+	FocusGame bool `json:"focus_game"`
 }
 
 // PanelPrefs is the overlay's appearance and behavior.
@@ -42,7 +43,7 @@ type PanelPrefs struct {
 
 func defaultConfig() Config {
 	return Config{
-		Notifications: NotificationPrefs{Stamina: true, Passive: true, Active: true, Travel: true},
+		Notifications: NotificationPrefs{Stamina: true, Passive: true, Active: true, Travel: true, FocusGame: true},
 		Panel:         PanelPrefs{Opacity: 0.82, AlwaysOnTop: true, Health: true},
 		GameLocale:    "en",
 	}

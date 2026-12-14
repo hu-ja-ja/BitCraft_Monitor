@@ -74,3 +74,30 @@ func TestSettingsGameLocale(t *testing.T) {
 		t.Fatalf("invalid game locale = %q", got)
 	}
 }
+
+// Configs saved before notification-click focusing existed have no
+// focus_game or window_key fields: focus stays on, window key empty. An
+// explicit false must survive a round trip.
+func TestSettingsFocusGameDefaultsAndRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	old := `{"accounts":[{"entity_id":42,"username":"A","region":12}],"notifications":{"stamina":true,"passive":true,"active":true,"travel":true}}`
+	if err := os.WriteFile(path, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := loadSettings(path, testLogger()).Get()
+	if !c.Notifications.FocusGame {
+		t.Fatalf("focus_game missing from old config = false, want default true")
+	}
+	if len(c.Accounts) != 1 || c.Accounts[0].WindowKey != "" {
+		t.Fatalf("accounts = %+v", c.Accounts)
+	}
+	s := loadSettings(path, testLogger())
+	s.Update(func(c *Config) { c.Notifications.FocusGame = false })
+	if got := loadSettings(path, testLogger()).Get().Notifications.FocusGame; got {
+		t.Fatalf("focus_game explicit false = true")
+	}
+	s.SetAccounts([]bitcraft.Account{{EntityID: 42, Username: "A", Region: 12, WindowKey: "bitcraft1"}})
+	if got := loadSettings(path, testLogger()).Get().Accounts[0].WindowKey; got != "bitcraft1" {
+		t.Fatalf("window_key round trip = %q", got)
+	}
+}

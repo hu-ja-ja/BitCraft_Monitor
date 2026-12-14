@@ -271,6 +271,23 @@ func (h *Hub) RemoveAccount(id uint64) {
 	h.persistAccounts(accounts)
 }
 
+// SetAccountWindowKey sets the manual game-window match for one account.
+func (h *Hub) SetAccountWindowKey(id uint64, key string) {
+	h.mu.Lock()
+	changed := false
+	for i := range h.accounts {
+		if h.accounts[i].EntityID == id && h.accounts[i].WindowKey != key {
+			h.accounts[i].WindowKey = key
+			changed = true
+		}
+	}
+	accounts := append([]Account(nil), h.accounts...)
+	h.mu.Unlock()
+	if changed {
+		h.persistAccounts(accounts)
+	}
+}
+
 func (h *Hub) persistAccounts(accounts []Account) {
 	if h.persist != nil {
 		h.persist(append([]Account(nil), accounts...))

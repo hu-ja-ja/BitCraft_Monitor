@@ -26,4 +26,5 @@ var (
 
 	iconChevronDown = mustIcon("chevron-down")
 	iconChevronUp   = mustIcon("chevron-up")
+	iconInfo        = mustIcon("info")
 )

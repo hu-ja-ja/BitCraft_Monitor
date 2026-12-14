@@ -167,6 +167,47 @@ func TestCraftDoneHelper(t *testing.T) {
 	}
 }
 
+func TestCraftDoneOnlyHelpedProject(t *testing.T) {
+	s := NewStore()
+	s.Replace(relay.Batch{Tables: []relay.TableUpdate{
+		{Table: "building_state", Inserts: []relay.Row{
+			row("entity_id", 900, "building_description_id", 123),
+		}},
+		{Table: "progressive_action_state", Inserts: []relay.Row{
+			row("entity_id", 200, "owner_entity_id", 8, "building_entity_id", 900, "recipe_id", 5, "craft_count", 1, "progress", 49),
+			row("entity_id", 201, "owner_entity_id", 9, "building_entity_id", 900, "recipe_id", 5, "craft_count", 1, "progress", 49),
+		}},
+	}})
+	// Account 7 helps project 200; project 201 is another job of the same
+	// recipe at the same building.
+	changes := s.Apply(relay.Batch{Tables: []relay.TableUpdate{
+		{Table: "player_action_state", Inserts: []relay.Row{row(
+			"auto_id", 3, "entity_id", 7, "target", []any{json.Number("0"), json.Number("900")},
+			"recipe_id", []any{json.Number("0"), json.Number("5")}, "action_type", enum(20), "layer", enum(0),
+		)}},
+		{Table: "progressive_action_state", Inserts: []relay.Row{
+			row("entity_id", 200, "owner_entity_id", 8, "building_entity_id", 900, "recipe_id", 5, "craft_count", 1, "progress", 50),
+		}},
+	}})
+	tracked := map[uint64]bool{7: true, 8: true}
+	ev := DetectEvents(changes, s, testStatic(), tracked, time.Now())
+	if len(ev) != 2 || ev[0].Kind != EventCraftDone || ev[1].Kind != EventCraftDone ||
+		!((ev[0].AccountID == 7 && ev[1].AccountID == 8) || (ev[0].AccountID == 8 && ev[1].AccountID == 7)) {
+		t.Fatalf("helped project events = %+v", ev)
+	}
+
+	// The other project finishing must not notify the helper of project 200.
+	changes = s.Apply(relay.Batch{Tables: []relay.TableUpdate{{
+		Table: "progressive_action_state",
+		Inserts: []relay.Row{
+			row("entity_id", 201, "owner_entity_id", 9, "building_entity_id", 900, "recipe_id", 5, "craft_count", 1, "progress", 50),
+		},
+	}}})
+	if ev = DetectEvents(changes, s, testStatic(), tracked, time.Now()); len(ev) != 0 {
+		t.Fatalf("other project events = %+v", ev)
+	}
+}
+
 func TestGatherDone(t *testing.T) {
 	s := seed(t)
 	tracked := map[uint64]bool{7: true}

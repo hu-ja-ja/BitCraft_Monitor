@@ -42,6 +42,7 @@ func (a *App) licensesView() {
 			licenseEntry("coder/websocket", "ISC", licenseText("websocket"))
 			licenseEntry("Lucide", "ISC", licenseText("lucide"))
 			licenseEntry("purego", "Apache-2.0", licenseText("purego"))
+			licenseEntry("golang.org/x/sys", "BSD-3-Clause", licenseText("xsys"))
 			licenseEntry("go-text/typesetting", "BSD-3-Clause", licenseText("gotext"))
 			licenseEntry("golang.org/x/net", "BSD-3-Clause", licenseText("xnet"))
 			licenseEntry("golang.org/x/text", "BSD-3-Clause", licenseText("xtext"))
