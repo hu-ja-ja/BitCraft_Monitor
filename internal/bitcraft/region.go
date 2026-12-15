@@ -401,6 +401,7 @@ func (r *Region) onSnapshot(b relay.Batch) {
 }
 
 func (r *Region) onUpdate(b relay.Batch) {
+	r.hub.noteServerTime(b.At)
 	changes := r.store.Apply(b)
 	r.mu.Lock()
 	synced := r.synced

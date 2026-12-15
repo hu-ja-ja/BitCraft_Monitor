@@ -48,6 +48,9 @@ type Hub struct {
 	staticFetches atomic.Int64
 
 	pingEvery atomic.Int64
+	// serverOffset is the server clock minus the local clock, learned from
+	// transaction timestamps so countdowns do not depend on the PC clock.
+	serverOffset atomic.Int64
 
 	textMu     sync.Mutex
 	text       map[string]string
@@ -343,7 +346,7 @@ func (h *Hub) Snapshot() Snapshot {
 	h.staticMu.Unlock()
 
 	snap := Snapshot{
-		Now:         time.Now(),
+		Now:         h.serverNow(),
 		Static:      int(staticState),
 		RelayPingMs: ping,
 		Accounts:    make([]AccountView, 0, len(accounts)),
@@ -375,6 +378,20 @@ func (h *Hub) Snapshot() Snapshot {
 		snap.Relay = relay.StateConnecting
 	}
 	return snap
+}
+
+// noteServerTime records the server clock from a transaction timestamp.
+func (h *Hub) noteServerTime(at time.Time) {
+	if at.IsZero() {
+		return
+	}
+	h.serverOffset.Store(int64(at.Sub(time.Now())))
+}
+
+// serverNow is the current time on the game server, or the local clock until
+// the first transaction timestamp arrives.
+func (h *Hub) serverNow() time.Time {
+	return time.Now().Add(time.Duration(h.serverOffset.Load()))
 }
 
 // Static returns the current game data, which may be nil while loading.

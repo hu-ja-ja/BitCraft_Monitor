@@ -3,6 +3,7 @@ package bitcraft
 import (
 	"encoding/json"
 	"testing"
+	"time"
 
 	"github.com/hu-ja-ja/BitCraft_Monitor/internal/relay"
 )
@@ -16,6 +17,20 @@ func row(kv ...any) relay.Row {
 }
 
 func num(s string) json.Number { return json.Number(s) }
+
+func TestLastCraftUsesTransactionTime(t *testing.T) {
+	s := NewStore()
+	at := time.Unix(1000, 0)
+	s.Apply(relay.Batch{At: at, Tables: []relay.TableUpdate{{
+		Table: "player_action_state",
+		Inserts: []relay.Row{row("auto_id", 3, "entity_id", 7, "target", []any{json.Number("0"), json.Number("900")},
+			"recipe_id", []any{json.Number("0"), json.Number("5")}, "action_type", enum(20), "layer", enum(0))},
+	}}})
+	_, _, got, ok := s.LastCraft(7)
+	if !ok || !got.Equal(at) {
+		t.Fatalf("LastCraft = %v %v, want %v", got, ok, at)
+	}
+}
 
 func TestStoreApply(t *testing.T) {
 	s := NewStore()

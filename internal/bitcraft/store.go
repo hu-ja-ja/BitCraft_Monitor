@@ -90,6 +90,10 @@ func (s *Store) Apply(b relay.Batch) []Change {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
+	at := b.At
+	if at.IsZero() {
+		at = time.Now()
+	}
 	var changes []Change
 	for _, t := range b.Tables {
 		rows := s.tables[t.Table]
@@ -126,7 +130,7 @@ func (s *Store) Apply(b relay.Batch) []Change {
 				rows[id] = st.after
 			}
 			if t.Table == "player_action_state" {
-				s.noteCraft(st.before, st.after)
+				s.noteCraft(st.before, st.after, at)
 			}
 			changes = append(changes, Change{Table: t.Table, Key: id, Before: st.before, After: st.after})
 		}
@@ -219,8 +223,9 @@ func craftRowTarget(row relay.Row) (account, building uint64, recipe int, ok boo
 }
 
 // noteCraft records the craft action a player_action_state row shows, using
-// the Before row when the action ends or switches away.
-func (s *Store) noteCraft(before, after relay.Row) {
+// the Before row when the action ends or switches away. at is the transaction
+// time, the same basis DetectEvents compares against.
+func (s *Store) noteCraft(before, after relay.Row, at time.Time) {
 	row := after
 	if !isCraftAction(row) {
 		row = before
@@ -229,7 +234,7 @@ func (s *Store) noteCraft(before, after relay.Row) {
 	if !ok {
 		return
 	}
-	s.lastCraft[account] = craftRef{building: building, recipe: recipe, at: time.Now()}
+	s.lastCraft[account] = craftRef{building: building, recipe: recipe, at: at}
 }
 
 // LastCraft returns the account's latest craft action.

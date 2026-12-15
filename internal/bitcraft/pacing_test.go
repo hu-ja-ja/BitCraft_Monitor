@@ -10,6 +10,23 @@ import (
 	"github.com/hu-ja-ja/BitCraft_Monitor/internal/relay"
 )
 
+func TestServerClock(t *testing.T) {
+	h := &Hub{}
+	local := time.Now()
+	if got := h.serverNow(); got.Sub(local).Abs() > time.Second {
+		t.Fatalf("uncalibrated serverNow = %v, want near %v", got, local)
+	}
+	server := time.Now().Add(time.Hour)
+	h.noteServerTime(server)
+	if got := h.serverNow(); got.Sub(server).Abs() > time.Second {
+		t.Fatalf("serverNow = %v, want near %v", got, server)
+	}
+	h.noteServerTime(time.Time{})
+	if got := h.serverNow(); got.Sub(server).Abs() > time.Second {
+		t.Fatalf("zero time reset offset: serverNow = %v", got)
+	}
+}
+
 func TestReloadWait(t *testing.T) {
 	now := time.Unix(1_700_000_000, 0)
 	cases := []struct {
