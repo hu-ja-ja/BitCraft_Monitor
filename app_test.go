@@ -124,6 +124,9 @@ func newSettingsTestApp(t *testing.T) *App {
 		notifyPlaceable:     ui.NewSignal(true),
 		notifyActive:        ui.NewSignal(true),
 		notifyTravel:        ui.NewSignal(true),
+		notifyBuffs:         ui.NewSignal(false),
+		buffSilenced:        ui.NewSignalFunc([]string(nil), nil),
+		buffFilterQuery:     ui.NewSignal(""),
 		notifyIdle:          ui.NewSignal(false),
 		notifyIdleSeconds:   ui.NewSignal(defaultIdleSeconds),
 		notifySpawns:        ui.NewSignal(true),
@@ -159,7 +162,7 @@ func TestAccountSettingsPanelPersists(t *testing.T) {
 	}
 	texts := tt.Texts()
 	last := -1
-	for _, label := range []string{"満腹度低下", "スタミナ回復", "HP減少", "作業完了", "パッシブクラフト完了", "設置物の完了・消滅", "移動完了", "放置", "満腹度を表示", "HPを表示", "現在の作業を表示", "パッシブクラフトを表示", "設置物を表示"} {
+	for _, label := range []string{"満腹度低下", "スタミナ回復", "HP減少", "作業完了", "パッシブクラフト完了", "設置物の完了・消滅", "移動完了", "放置", "バフ終了", "満腹度を表示", "HPを表示", "現在の作業を表示", "パッシブクラフトを表示", "設置物を表示"} {
 		i := indexOf(texts, label)
 		if i < 0 || i < last {
 			t.Fatalf("%q is missing or out of card order: %q", label, texts)
@@ -288,6 +291,9 @@ func TestAccountCardNotifyBadge(t *testing.T) {
 		notifyPlaceable:     ui.NewSignal(true),
 		notifyActive:        ui.NewSignal(true),
 		notifyTravel:        ui.NewSignal(true),
+		notifyBuffs:         ui.NewSignal(false),
+		buffSilenced:        ui.NewSignalFunc([]string(nil), nil),
+		buffFilterQuery:     ui.NewSignal(""),
 		notifyIdle:          ui.NewSignal(false),
 		notifyIdleSeconds:   ui.NewSignal(defaultIdleSeconds),
 		notifySpawns:        ui.NewSignal(true),
@@ -902,6 +908,59 @@ func TestSatiationAlertDue(t *testing.T) {
 	}
 }
 
+func TestBuffsEnded(t *testing.T) {
+	online := func(buffs ...bitcraft.ActiveBuff) bitcraft.AccountView {
+		return bitcraft.AccountView{EntityID: 7, Username: "A", Connected: true, HasData: true, Online: true, Buffs: buffs}
+	}
+	food := bitcraft.ActiveBuff{ID: 1, Name: "Pie", Category: bitcraft.BuffCategoryFood}
+	elixir := bitcraft.ActiveBuff{ID: 2, Name: "Elixir", Category: bitcraft.BuffCategoryElixir}
+
+	got := buffsEnded([]bitcraft.AccountView{online(food, elixir)}, []bitcraft.AccountView{online(elixir)})
+	if len(got) != 1 || got[0].AccountID != 7 || len(got[0].Buffs) != 1 || got[0].Buffs[0].ID != 1 {
+		t.Fatalf("ended = %+v", got)
+	}
+	if got := buffsEnded(nil, []bitcraft.AccountView{online(food)}); len(got) != 0 {
+		t.Fatalf("first snapshot notified: %+v", got)
+	}
+	offline := online()
+	offline.Online = false
+	if got := buffsEnded([]bitcraft.AccountView{online(food)}, []bitcraft.AccountView{offline}); len(got) != 0 {
+		t.Fatalf("offline notified: %+v", got)
+	}
+	disconnected := online()
+	disconnected.Connected = false
+	if got := buffsEnded([]bitcraft.AccountView{online(food)}, []bitcraft.AccountView{disconnected}); len(got) != 0 {
+		t.Fatalf("disconnect notified: %+v", got)
+	}
+}
+
+func TestBuffEndNoticesWiring(t *testing.T) {
+	online := func(buffs ...bitcraft.ActiveBuff) bitcraft.AccountView {
+		return bitcraft.AccountView{EntityID: 7, Username: "A", Connected: true, HasData: true, Online: true, Buffs: buffs}
+	}
+	pie := bitcraft.ActiveBuff{ID: 1, Name: "Pie", Family: "buff:food:pie", Category: bitcraft.BuffCategoryFood}
+	work := bitcraft.ActiveBuff{ID: 2, Name: "Mining", Family: "buff:work:mining", Category: bitcraft.BuffCategoryWork}
+	ready := func(buffs ...bitcraft.ActiveBuff) bitcraft.Snapshot {
+		return bitcraft.Snapshot{Static: int(bitcraft.StaticReady), Accounts: []bitcraft.AccountView{online(buffs...)}}
+	}
+	prev, next := ready(pie, work), ready()
+	cfg := Config{Notifications: NotificationPrefs{Buffs: true, SilencedBuffs: []string{"category:work"}}}
+	got := buffEndNotices(cfg, prev, next)
+	if len(got) != 1 || got[0].AccountID != 7 || !slices.Equal(got[0].IDs, []int{1}) ||
+		!slices.Equal(got[0].Names, []string{"Pie"}) {
+		t.Fatalf("notices = %+v", got)
+	}
+	cfg.Notifications.Buffs = false
+	if got := buffEndNotices(cfg, prev, next); len(got) != 0 {
+		t.Fatalf("master off notices = %+v", got)
+	}
+	cfg.Notifications.Buffs = true
+	prev.Static = 0
+	if got := buffEndNotices(cfg, prev, next); len(got) != 0 {
+		t.Fatalf("static not ready notices = %+v", got)
+	}
+}
+
 func TestTravelEnded(t *testing.T) {
 	now := time.Now()
 	if travelEnded(nil, now) {
@@ -1113,6 +1172,24 @@ func TestKeepBuffTip(t *testing.T) {
 	a.keepBuffTip([]bitcraft.AccountView{{EntityID: 7, Buffs: []bitcraft.ActiveBuff{{ID: 6}}}})
 	if a.buffTip.Peek().Name != "" {
 		t.Fatal("tip kept after its buff ended")
+	}
+}
+
+func TestBuffTipStatsFollowSignal(t *testing.T) {
+	a := &App{buffTip: ui.NewSignalFunc(buffTip{
+		Name: "A", Stats: []bitcraft.ActiveBuffStat{{Name: "Speed", Value: 0.1, Percent: true}},
+	}, nil)}
+	tt := ui.NewTester(func() { a.buffTipView() }, 200, 100)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+	if texts := tt.Texts(); !slices.Contains(texts, "Speed") {
+		t.Fatalf("first tip texts = %q", texts)
+	}
+	a.buffTip.Set(buffTip{Name: "B", Stats: []bitcraft.ActiveBuffStat{{Name: "Stamina", Value: 1}}})
+	tt.Frame()
+	texts := tt.Texts()
+	if !slices.Contains(texts, "Stamina") || slices.Contains(texts, "Speed") {
+		t.Fatalf("updated tip texts = %q", texts)
 	}
 }
 

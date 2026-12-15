@@ -46,12 +46,121 @@ type BuffStat struct {
 	Percent bool    `json:"percent"`
 }
 
+// Buff categories for notification settings. The game names its buff types
+// ("Food Buffs", "Elixir", ...); these groups fold those types into a short,
+// stable list.
+type BuffCategory string
+
+const (
+	BuffCategoryFood   BuffCategory = "food"
+	BuffCategoryPotion BuffCategory = "potion"
+	BuffCategoryElixir BuffCategory = "elixir"
+	BuffCategoryWork   BuffCategory = "work"
+	BuffCategoryCombat BuffCategory = "combat"
+	BuffCategoryDebuff BuffCategory = "debuff"
+	BuffCategoryOther  BuffCategory = "other"
+
+	BuffCategoryCount = 7
+)
+
+// BuffCategories is the display and settings order.
+var BuffCategories = [BuffCategoryCount]BuffCategory{
+	BuffCategoryFood, BuffCategoryElixir, BuffCategoryPotion,
+	BuffCategoryWork, BuffCategoryCombat, BuffCategoryDebuff, BuffCategoryOther,
+}
+
+// ClassifyBuff assigns a buff to one notification category from its game
+// buff type name, falling back to the buff's own name when type data is absent.
+func ClassifyBuff(name, typeName string, beneficial bool) BuffCategory {
+	if !beneficial {
+		return BuffCategoryDebuff
+	}
+	hay := strings.ToLower(typeName + " " + name)
+	has := func(words ...string) bool {
+		for _, w := range words {
+			if strings.Contains(hay, w) {
+				return true
+			}
+		}
+		return false
+	}
+	switch {
+	case has("food", "tea", "stash", "pie", "fruit", "soup"):
+		return BuffCategoryFood
+	case has("potion", "antidote"):
+		return BuffCategoryPotion
+	case has("elixir", "flask"):
+		return BuffCategoryElixir
+	case has("combat", "armor", "arrow", "bleed", "crossbow", "dagger", "sword", "shield",
+		"accuracy", "blind", "damage", "strike", "slam", "sentinel", "stump", "poison mushroom",
+		"umbura", "smash", "debilitating", "grievous", "boss", "crab", "berserk", "enrage",
+		"wound", "weakness"):
+		return BuffCategoryCombat
+	case has("action speed", "mining", "digging", "fishing", "reel in", "charm", "instrument",
+		"forestry", "smithing", "leatherworking", "tailoring", "carpentry", "masonry", "scholar",
+		"farming", "foraging", "hunting", "let it run", "hewing", "heavy swing", "tree of wisdom", "wonder buffs",
+		"quarry", "chopping"):
+		return BuffCategoryWork
+	}
+	return BuffCategoryOther
+}
+
+// hasBuffFamilies reports whether a cached static snapshot carries the
+// source names needed to fold buff variants in the filter.
+func hasBuffFamilies(s *Static) bool {
+	if s == nil || len(s.Buffs) == 0 {
+		return false
+	}
+	for _, b := range s.Buffs {
+		if b.Name != "" && b.RawName == "" {
+			return false
+		}
+	}
+	return true
+}
+
+// hasBuffCategories reports whether a cached static snapshot carries the
+// buff categories; caches written before categories existed do not.
+func hasBuffCategories(s *Static) bool {
+	for _, b := range s.Buffs {
+		if b.Category != "" {
+			return true
+		}
+	}
+	return false
+}
+
+// BuffOriginKind is the kind of concrete thing that grants a buff.
+type BuffOriginKind string
+
+const (
+	BuffOriginFood        BuffOriginKind = "food"
+	BuffOriginEquipment   BuffOriginKind = "equipment"
+	BuffOriginBuilding    BuffOriginKind = "building"
+	BuffOriginAction      BuffOriginKind = "action"
+	BuffOriginAbility     BuffOriginKind = "ability"
+	BuffOriginEnvironment BuffOriginKind = "environment"
+	BuffOriginItem        BuffOriginKind = "teleport"
+)
+
+// BuffOrigin is one concrete item, building, action or effect that grants a
+// buff. ID names an item or building; Name is the source's own label.
+type BuffOrigin struct {
+	Kind   BuffOriginKind `json:"kind"`
+	ID     int            `json:"id,omitempty"`
+	Name   string         `json:"name,omitempty"`
+	Chance float64        `json:"chance,omitempty"`
+}
+
 // Buff is a trimmed buff description.
 type Buff struct {
-	Name       string     `json:"name"`
-	Beneficial bool       `json:"beneficial"`
-	Icon       rune       `json:"icon,omitempty"`
-	Stats      []BuffStat `json:"stats,omitempty"`
+	Name       string       `json:"name"`
+	RawName    string       `json:"raw_name,omitempty"`
+	BuffType   string       `json:"buff_type,omitempty"`
+	Category   BuffCategory `json:"category,omitempty"`
+	Beneficial bool         `json:"beneficial"`
+	Icon       rune         `json:"icon,omitempty"`
+	Stats      []BuffStat   `json:"stats,omitempty"`
 }
 
 // Static is the game data downloaded from the relay's desc tables.
@@ -74,12 +183,17 @@ type Static struct {
 	SpawnGroupLabels map[string]string `json:"-"`
 	// PlaceableGrowth maps a placeable id to whether its growth ends in
 	// another placeable. False means it only disappears when the timer ends.
-	PlaceableGrowth map[int]bool         `json:"placeable_growth"`
-	Resources       map[int]Resource     `json:"resources"`
-	Buffs           map[int]Buff         `json:"buffs"`
-	StatNames       map[int]string       `json:"stat_names"`
-	Constructions   map[int]Construction `json:"constructions"`
-	Terraforms      map[int]int          `json:"terraforms"`
+	PlaceableGrowth map[int]bool     `json:"placeable_growth"`
+	Resources       map[int]Resource `json:"resources"`
+	Buffs           map[int]Buff     `json:"buffs"`
+	// BuffOrigins maps a buff id to the items, buildings, actions and effects
+	// that can grant it.
+	BuffOrigins map[int][]BuffOrigin `json:"buff_origins,omitempty"`
+	// BuffGroupNames holds the buff filter's localized family labels.
+	BuffGroupNames map[string]string    `json:"-"`
+	StatNames      map[int]string       `json:"stat_names"`
+	Constructions  map[int]Construction `json:"constructions"`
+	Terraforms     map[int]int          `json:"terraforms"`
 	// Parts records when each independently fetched group was refreshed.
 	Parts map[string]time.Time `json:"parts,omitempty"`
 }
@@ -131,10 +245,12 @@ var staticParts = []staticPart{
 		Queries: []string{
 			"SELECT * FROM resource_desc",
 			"SELECT * FROM buff_desc",
+			"SELECT * FROM buff_type_desc",
 			"SELECT * FROM character_stat_desc",
 		},
 		Has: func(s *Static) bool {
-			return s != nil && len(s.Resources) > 0 && len(s.Buffs) > 0 && len(s.StatNames) > 0
+			return s != nil && len(s.Resources) > 0 && len(s.Buffs) > 0 && len(s.StatNames) > 0 &&
+				hasBuffCategories(s) && hasBuffFamilies(s)
 		},
 		Merge: func(dst, src *Static) {
 			dst.Resources = src.Resources
@@ -170,6 +286,23 @@ var staticParts = []staticPart{
 			dst.SpawnPlaceables = src.SpawnPlaceables
 		},
 	},
+	{
+		// buff_origins fetches the tables used to show what grants a buff.
+		Name: "buff_origins",
+		Queries: []string{
+			"SELECT * FROM food_desc",
+			"SELECT * FROM equipment_desc",
+			"SELECT * FROM building_buff_desc",
+			"SELECT * FROM environment_debuff_desc",
+			"SELECT * FROM teleport_item_desc",
+			"SELECT * FROM combat_action_desc",
+			"SELECT * FROM ability_custom_desc",
+		},
+		Has: func(s *Static) bool { return s != nil && len(s.BuffOrigins) > 0 },
+		Merge: func(dst, src *Static) {
+			dst.BuffOrigins = src.BuffOrigins
+		},
+	},
 }
 
 const staticPartMaxAge = 24 * time.Hour
@@ -188,6 +321,7 @@ func newStatic() *Static {
 		PlaceableGrowth: map[int]bool{},
 		Resources:       map[int]Resource{},
 		Buffs:           map[int]Buff{},
+		BuffOrigins:     map[int][]BuffOrigin{},
 		StatNames:       map[int]string{},
 		Constructions:   map[int]Construction{},
 		Terraforms:      map[int]int{},

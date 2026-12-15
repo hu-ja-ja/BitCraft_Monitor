@@ -22,7 +22,8 @@ func fillStaticParts(s *Static, at time.Time) *Static {
 	s.SpawnPlaceables = map[int]bool{1: true}
 	s.PlaceableGrowth = map[int]bool{1: true}
 	s.Resources = map[int]Resource{1: {Name: "Resource"}}
-	s.Buffs = map[int]Buff{1: {Name: "Buff"}}
+	s.Buffs = map[int]Buff{1: {Name: "Buff", RawName: "Buff", Category: BuffCategoryOther}}
+	s.BuffOrigins = map[int][]BuffOrigin{1: {{Kind: BuffOriginFood, ID: 1}}}
 	s.StatNames = map[int]string{1: "Stat"}
 	for _, part := range staticParts {
 		if part.Has(s) {
@@ -77,6 +78,39 @@ func TestOldCacheWithoutGrowthRefreshesPlaces(t *testing.T) {
 	s.Terraforms = map[int]int{1: 1}
 	s.PlaceableGrowth = nil
 	if got := staleStaticParts(s, now); len(got) != 1 || got[0].Name != "places" {
+		t.Fatalf("stale parts = %+v", got)
+	}
+}
+
+func TestOldCacheWithoutBuffCategoriesRefreshesWorld(t *testing.T) {
+	now := time.Unix(1000, 0)
+	s := fillStaticParts(newStatic(), now)
+	s.Constructions = map[int]Construction{1: {Name: "Building", Actions: 1}}
+	s.Terraforms = map[int]int{1: 1}
+	s.Buffs = map[int]Buff{1: {Name: "Buff", RawName: "Buff"}}
+	if got := staleStaticParts(s, now); len(got) != 1 || got[0].Name != "world" {
+		t.Fatalf("stale parts = %+v", got)
+	}
+}
+
+func TestOldCacheWithoutBuffRawNamesRefreshesWorld(t *testing.T) {
+	now := time.Unix(1000, 0)
+	s := fillStaticParts(newStatic(), now)
+	s.Constructions = map[int]Construction{1: {Name: "Building", Actions: 1}}
+	s.Terraforms = map[int]int{1: 1}
+	s.Buffs = map[int]Buff{1: {Name: "Buff", Category: BuffCategoryOther}}
+	if got := staleStaticParts(s, now); len(got) != 1 || got[0].Name != "world" {
+		t.Fatalf("stale parts = %+v", got)
+	}
+}
+
+func TestOldCacheWithoutBuffOriginsRefreshesOrigins(t *testing.T) {
+	now := time.Unix(1000, 0)
+	s := fillStaticParts(newStatic(), now)
+	s.Constructions = map[int]Construction{1: {Name: "Building", Actions: 1}}
+	s.Terraforms = map[int]int{1: 1}
+	s.BuffOrigins = nil
+	if got := staleStaticParts(s, now); len(got) != 1 || got[0].Name != "buff_origins" {
 		t.Fatalf("stale parts = %+v", got)
 	}
 }

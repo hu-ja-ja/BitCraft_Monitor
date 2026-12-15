@@ -70,6 +70,9 @@ type App struct {
 	notifyPlaceable     *ui.Signal[bool]
 	notifyActive        *ui.Signal[bool]
 	notifyTravel        *ui.Signal[bool]
+	notifyBuffs         *ui.Signal[bool]
+	buffSilenced        *ui.Signal[[]string]
+	buffFilterQuery     *ui.Signal[string]
 	notifyIdle          *ui.Signal[bool]
 	notifyIdleSeconds   *ui.Signal[int]
 	notifySpawns        *ui.Signal[bool]
@@ -95,6 +98,7 @@ type App struct {
 	licensesWin      *mygo.Window
 	notifyHistoryWin *mygo.Window
 	spawnFilterWin   *mygo.Window
+	buffFilterWin    *mygo.Window
 	tray             *mygo.Tray
 
 	overlayCtx       *ui.Context
@@ -191,6 +195,9 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 		notifyPlaceable:     ui.NewSignal(c.Notifications.Placeable),
 		notifyActive:        ui.NewSignal(c.Notifications.Active),
 		notifyTravel:        ui.NewSignal(c.Notifications.Travel),
+		notifyBuffs:         ui.NewSignal(c.Notifications.Buffs),
+		buffSilenced:        ui.NewSignalFunc(append([]string(nil), c.Notifications.SilencedBuffs...), nil),
+		buffFilterQuery:     ui.NewSignal(""),
 		notifyIdle:          ui.NewSignal(c.Notifications.Idle),
 		notifyIdleSeconds:   ui.NewSignal(c.Notifications.IdleSeconds),
 		notifySpawns:        ui.NewSignal(c.Notifications.Spawns),
@@ -341,7 +348,9 @@ func (a *App) loop() {
 				a.syncHistoryDay()
 				a.syncHistoryStatic()
 				a.flushDeferredSpawns()
-				a.notifyTravelDone(a.snap.Peek().Accounts, snap.Accounts, snap.Now)
+				prev := a.snap.Peek()
+				a.notifyTravelDone(prev.Accounts, snap.Accounts, snap.Now)
+				a.notifyBuffsEnded(prev, snap)
 				a.notifyIdleAccounts(snap.Accounts, snap.Now)
 				a.notifyTick.Set(a.notifyTick.Peek() + 1)
 				visible := visibleAccounts(snap.Accounts, a.hideOffline.Peek())
@@ -412,6 +421,9 @@ func (a *App) updateTitles() {
 	}
 	if a.spawnFilterWin != nil {
 		a.spawnFilterWin.SetTitle(locales.SpawnFilterWindowTitle())
+	}
+	if a.buffFilterWin != nil {
+		a.buffFilterWin.SetTitle(locales.BuffFilterWindowTitle())
 	}
 	if a.tray != nil {
 		a.tray.SetToolTip(locales.AppTitle())

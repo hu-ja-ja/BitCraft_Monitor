@@ -68,6 +68,8 @@ type CurrentAction struct {
 type ActiveBuff struct {
 	ID         int
 	Name       string
+	Category   BuffCategory
+	Family     string
 	Icon       rune
 	Beneficial bool
 	Remaining  time.Duration

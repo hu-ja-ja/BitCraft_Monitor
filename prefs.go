@@ -52,10 +52,12 @@ func (a *App) persistPrefs() {
 			Placeable:          a.notifyPlaceable.Peek(),
 			Active:             a.notifyActive.Peek(),
 			Travel:             a.notifyTravel.Peek(),
+			Buffs:              a.notifyBuffs.Peek(),
 			Idle:               a.notifyIdle.Peek(),
 			IdleSeconds:        clampIdleSeconds(a.notifyIdleSeconds.Peek()),
 			Spawns:             a.notifySpawns.Peek(),
 			SilencedSpawns:     append([]string(nil), a.spawnSilenced.Peek()...),
+			SilencedBuffs:      append([]string(nil), a.buffSilenced.Peek()...),
 			FocusGame:          a.notifyFocus.Peek(),
 		}
 		c.Locale = a.locale.Peek()

@@ -202,19 +202,25 @@ func (a *App) buffTipView() {
 		ui.Text(func() string { return a.buffTip.Get().Name }).Style(
 			s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(cText),
 		)
-		ui.For(func() []bitcraft.ActiveBuffStat { return a.buffTip.Get().Stats },
-			func(stat bitcraft.ActiveBuffStat) string { return stat.Name },
-			func(stat bitcraft.ActiveBuffStat) {
-				ui.Row().Style(s.Gap(tipRowGap), s.Align(s.Center), s.Padding(0, 0, 0, tipIndent)).Children(func() {
-					ui.Text(stat.Name).Style(
-						s.Grow(1), s.FontSize(10), s.TextColor(cMuted), s.SingleLine(true),
-					)
-					ui.Text(statValue(stat)).Style(
-						s.NoWrap(true), s.FontSize(10), s.TextColor(cMuted),
-					)
-				})
-			})
+		buffTipStatRows(func() []bitcraft.ActiveBuffStat { return a.buffTip.Get().Stats })
 	})
+}
+
+// buffTipStatRows draws the effect lines shared by the overlay buff tooltip
+// and the buff filter tooltip.
+func buffTipStatRows(stats func() []bitcraft.ActiveBuffStat) {
+	ui.For(stats,
+		func(stat bitcraft.ActiveBuffStat) string { return stat.Name },
+		func(stat bitcraft.ActiveBuffStat) {
+			ui.Row().Style(s.Gap(tipRowGap), s.Align(s.Center), s.Padding(0, 0, 0, tipIndent)).Children(func() {
+				ui.Text(stat.Name).Style(
+					s.Grow(1), s.FontSize(10), s.TextColor(cMuted), s.SingleLine(true),
+				)
+				ui.Text(statValue(stat)).Style(
+					s.NoWrap(true), s.FontSize(10), s.TextColor(cMuted),
+				)
+			})
+		})
 }
 
 func buffTime(d time.Duration) string {

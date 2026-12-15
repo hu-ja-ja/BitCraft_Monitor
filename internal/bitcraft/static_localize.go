@@ -55,6 +55,20 @@ func (s *Static) Localized(tr func(string) string) *Static {
 			b.Name = tr(b.Name)
 			out.Buffs[id] = b
 		}
+		out.BuffGroupNames = s.buffGroupNames(tr)
+	}
+	if s.BuffOrigins != nil {
+		out.BuffOrigins = make(map[int][]BuffOrigin, len(s.BuffOrigins))
+		for id, list := range s.BuffOrigins {
+			cp := make([]BuffOrigin, len(list))
+			for i, o := range list {
+				if o.Name != "" {
+					o.Name = tr(o.Name)
+				}
+				cp[i] = o
+			}
+			out.BuffOrigins[id] = cp
+		}
 	}
 	if s.StatNames != nil {
 		out.StatNames = make(map[int]string, len(s.StatNames))

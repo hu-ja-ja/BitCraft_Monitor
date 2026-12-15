@@ -57,6 +57,7 @@ type AccountNotificationPrefs struct {
 	Placeable          bool    `json:"placeable"`
 	Active             bool    `json:"active"`
 	Travel             bool    `json:"travel"`
+	Buffs              bool    `json:"buffs"`
 	Idle               bool    `json:"idle"`
 	IdleSeconds        int     `json:"idle_seconds"`
 	Spawns             bool    `json:"spawns"`
@@ -82,13 +83,17 @@ type NotificationPrefs struct {
 	Placeable          bool    `json:"placeable"`
 	Active             bool    `json:"active"`
 	Travel             bool    `json:"travel"`
+	Buffs              bool    `json:"buffs"`
 	Idle               bool    `json:"idle"`
 	IdleSeconds        int     `json:"idle_seconds"`
 	Spawns             bool    `json:"spawns"`
 	// SilencedSpawns holds the global spawn filter as item and group keys
 	// (placeable:<id>, resource:<id>, building:<id>, group:<group>).
 	SilencedSpawns []string `json:"silenced_spawns,omitempty"`
-	FocusGame      bool     `json:"focus_game"`
+	// SilencedBuffs holds the global buff filter as family and category keys
+	// (buff:<category>:<slug>, category:<category>).
+	SilencedBuffs []string `json:"silenced_buffs"`
+	FocusGame     bool     `json:"focus_game"`
 }
 
 // PanelPrefs is the overlay's and the notification history's appearance and
@@ -129,6 +134,7 @@ func (c Config) accountNotificationPrefs(id uint64) AccountNotificationPrefs {
 		Placeable:          g.Placeable,
 		Active:             g.Active,
 		Travel:             g.Travel,
+		Buffs:              g.Buffs,
 		Idle:               g.Idle,
 		IdleSeconds:        g.IdleSeconds,
 		Spawns:             g.Spawns,
@@ -170,13 +176,20 @@ func clampAccountSettings(v AccountSettings) AccountSettings {
 	return v
 }
 
+// defaultSilencedBuffs starts the buff filter with only consumable buffs
+// enabled; the rest stay off until the user enables them.
+func defaultSilencedBuffs() []string {
+	return []string{"category:work", "category:combat", "category:debuff", "category:other"}
+}
+
 func defaultConfig() Config {
 	return Config{
 		Version: configVersion,
 		Notifications: NotificationPrefs{
 			Stamina: true, Health: true, Satiation: true, SatiationThreshold: defaultSatiationThreshold,
 			Passive: true, Placeable: true, Active: true, Travel: true,
-			IdleSeconds: defaultIdleSeconds, FocusGame: true,
+			SilencedBuffs: defaultSilencedBuffs(),
+			IdleSeconds:   defaultIdleSeconds, FocusGame: true,
 			Spawns: false,
 		},
 		Panel: PanelPrefs{

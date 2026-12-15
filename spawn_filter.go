@@ -15,12 +15,7 @@ import (
 // spawnFilterSilenced reports whether ref is silenced by an item key or its
 // group key.
 func spawnFilterSilenced(list []string, ref bitcraft.SpawnRef) bool {
-	for _, key := range list {
-		if key == ref.Key() || key == ref.GroupKey() {
-			return true
-		}
-	}
-	return false
+	return filterSilenced(list, bitcraft.SpawnItem{Ref: ref})
 }
 
 // spawnAlertEnabled reports whether an account with np and the shared filter
@@ -31,86 +26,21 @@ func spawnAlertEnabled(np AccountNotificationPrefs, silenced []string, ref bitcr
 
 // spawnFilterCounts returns how many items are alerting and the total.
 func spawnFilterCounts(list []string, items []bitcraft.SpawnItem) (alerting, total int) {
-	total = len(items)
-	for _, item := range items {
-		if !spawnFilterSilenced(list, item.Ref) {
-			alerting++
-		}
-	}
-	return alerting, total
-}
-
-// updateSpawnGroup rewrites the filter entries for one group from the desired
-// silenced state of each item. A fully silenced group becomes one group key.
-func updateSpawnGroup(list []string, items []bitcraft.SpawnItem, group string, silencedFor func(bitcraft.SpawnItem) bool) []string {
-	groupKey := "group:" + group
-	itemKeys := map[string]bool{}
-	var groupItems []bitcraft.SpawnItem
-	for _, item := range items {
-		if item.Ref.Group == group {
-			groupItems = append(groupItems, item)
-			itemKeys[item.Key()] = true
-		}
-	}
-	out := make([]string, 0, len(list))
-	for _, key := range list {
-		if key == groupKey || itemKeys[key] {
-			continue
-		}
-		if !slices.Contains(out, key) {
-			out = append(out, key)
-		}
-	}
-	if len(groupItems) == 0 {
-		slices.Sort(out)
-		return out
-	}
-	allSilenced := true
-	var silenced []string
-	for _, item := range groupItems {
-		if silencedFor(item) {
-			silenced = append(silenced, item.Key())
-		} else {
-			allSilenced = false
-		}
-	}
-	switch {
-	case allSilenced:
-		out = append(out, groupKey)
-	case len(silenced) > 0:
-		out = append(out, silenced...)
-	}
-	slices.Sort(out)
-	return out
+	return filterCounts(list, items)
 }
 
 func setSpawnItemSilenced(list []string, items []bitcraft.SpawnItem, target bitcraft.SpawnItem, silenced bool) []string {
-	group := target.Ref.Group
-	return updateSpawnGroup(list, items, group, func(item bitcraft.SpawnItem) bool {
-		if item.Key() == target.Key() {
-			return silenced
-		}
-		return spawnFilterSilenced(list, item.Ref)
-	})
+	return setFilterItemSilenced(list, items, target, silenced)
 }
 
 func setSpawnGroupSilenced(list []string, items []bitcraft.SpawnItem, group string, silenced bool) []string {
-	return updateSpawnGroup(list, items, group, func(bitcraft.SpawnItem) bool { return silenced })
+	return setFilterGroupSilenced(list, items, group, silenced)
 }
 
 // setAllSpawnsSilenced changes only the groups present in items, so filter
 // keys for groups not loaded yet stay intact.
 func setAllSpawnsSilenced(list []string, items []bitcraft.SpawnItem, silenced bool) []string {
-	var groups []string
-	for _, item := range items {
-		if !slices.Contains(groups, item.Ref.Group) {
-			groups = append(groups, item.Ref.Group)
-		}
-	}
-	for _, group := range groups {
-		list = setSpawnGroupSilenced(list, items, group, silenced)
-	}
-	return list
+	return setAllFilterSilenced(list, items, silenced)
 }
 
 // spawnFilterItems returns the current filter items in the game language.
@@ -332,7 +262,7 @@ func (a *App) spawnFilterRow(r spawnFilterRow) {
 			}
 			return locales.SpawnFilterAlerting()
 		}).Style(mutedStyle, s.NoWrap(true))
-		spawnFilterSwitch(!silenced)
+		filterSwitch(!silenced)
 	})
 }
 
@@ -377,9 +307,9 @@ func spawnTierBadge(tier int) ui.Element {
 	)
 }
 
-// spawnFilterSwitch draws a compact switch reflecting the row's state; the
+// filterSwitch draws a compact switch reflecting the row's state; the
 // enclosing row handles clicks.
-func spawnFilterSwitch(on bool) ui.Element {
+func filterSwitch(on bool) ui.Element {
 	el := ui.Box().Style(s.Width(36), s.Height(20), s.NoShrink(true), s.Radius(0))
 	el.Draw(func(p *ui.Painter, r ui.Rect) {
 		p.Fill(r, cBorder, 0)

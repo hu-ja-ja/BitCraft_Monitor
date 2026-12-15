@@ -1,6 +1,7 @@
 package main
 
 import (
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -39,7 +40,7 @@ func TestAppendHistoryRecord(t *testing.T) {
 	if records[0].id != 2 || records[0].kind != notifyStamina || records[0].accountID != 8 || !records[0].at.Equal(at.Add(time.Second)) {
 		t.Fatalf("newest record = %+v", records[0])
 	}
-	if records[1].id != 1 || records[1].kind != notifyHealth || records[1].accountID != 7 || !records[1].at.Equal(at) || records[1].notice != n {
+	if records[1].id != 1 || records[1].kind != notifyHealth || records[1].accountID != 7 || !records[1].at.Equal(at) || !reflect.DeepEqual(records[1].notice, n) {
 		t.Fatalf("first record = %+v", records[1])
 	}
 }
@@ -93,6 +94,7 @@ func TestNoticeBodiesFollowLocale(t *testing.T) {
 	st := &bitcraft.Static{
 		Placeables:      map[int]string{10: "基本のルアー"},
 		PlaceableGrowth: map[int]bool{10: false},
+		Buffs:           map[int]bitcraft.Buff{1: {Name: "パイ"}},
 	}
 	cases := []struct {
 		name   string
@@ -162,6 +164,13 @@ func TestNoticeBodiesFollowLocale(t *testing.T) {
 			notice: notice{account: "Alice", seconds: 45},
 			ja:     "Alice: 45秒間、操作や動作がありません",
 			en:     "Alice: no activity for 45 seconds",
+		},
+		{
+			name:   "buff",
+			kind:   notifyBuff,
+			notice: notice{account: "Alice", buffIDs: []int{1, 99}, buffNames: []string{"Old Pie", "Mystery"}},
+			ja:     "Alice: パイ, Mystery の効果が終了しました",
+			en:     "Alice: パイ, Mystery ended",
 		},
 	}
 	tt := ui.NewTester(func() {}, 1, 1)

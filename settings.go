@@ -44,6 +44,7 @@ type prefs struct {
 	placeable          bool
 	active             bool
 	travel             bool
+	buffs              bool
 	idle               bool
 	idleSeconds        int
 	spawns             bool
@@ -138,6 +139,7 @@ func (a *App) settingsView() {
 			placeable:          a.notifyPlaceable.Get(),
 			active:             a.notifyActive.Get(),
 			travel:             a.notifyTravel.Get(),
+			buffs:              a.notifyBuffs.Get(),
 			idle:               a.notifyIdle.Get(),
 			idleSeconds:        a.notifyIdleSeconds.Get(),
 			spawns:             a.notifySpawns.Get(),
@@ -615,6 +617,10 @@ func (a *App) accountSettingsPanel(st *accountSignals) {
 			switchRow(locales.NotifyTravel, st.notifyTravel)
 			secondsNotifyRow(locales.NotifyIdle(), locales.NotifyIdleSeconds(), st.notifyIdle, st.notifyIdleSeconds)
 			ui.Box().Style(separatorStyle)
+			ui.Text(locales.NotifyBuffsSection()).Style(groupTitleStyle)
+			switchRow(locales.NotifyBuffs, st.notifyBuffs)
+			ui.Text(locales.BuffFilterSharedHint).Style(mutedStyle)
+			ui.Box().Style(separatorStyle)
 			ui.Text(locales.NotifySpawnsSection()).Style(groupTitleStyle)
 			switchRow(locales.NotifySpawns, st.notifySpawns)
 			ui.Text(locales.SpawnFilterSharedHint).Style(mutedStyle)
@@ -681,6 +687,10 @@ func (a *App) notificationsTab() {
 			switchRow(locales.NotifyTravel, a.notifyTravel)
 			secondsNotifyRow(locales.NotifyIdle(), locales.NotifyIdleSeconds(), a.notifyIdle, a.notifyIdleSeconds)
 			ui.Text(locales.NotifyIdleSecondsHint()).Style(mutedStyle)
+			ui.Box().Style(separatorStyle)
+			ui.Text(locales.NotifyBuffsSection()).Style(groupTitleStyle)
+			switchRow(locales.NotifyBuffs, a.notifyBuffs)
+			a.buffFilterSettingRow()
 			ui.Box().Style(separatorStyle)
 			ui.Text(locales.NotifySpawnsSection()).Style(groupTitleStyle)
 			switchRow(locales.NotifySpawns, a.notifySpawns)
@@ -880,6 +890,25 @@ func (a *App) infoTab() {
 
 		ui.Text(locales.Disclaimer).Style(faintStyle)
 	})
+}
+
+func buffCategoryLabel(cat bitcraft.BuffCategory) func() string {
+	switch cat {
+	case bitcraft.BuffCategoryFood:
+		return locales.NotifyBuffFood
+	case bitcraft.BuffCategoryPotion:
+		return locales.NotifyBuffPotion
+	case bitcraft.BuffCategoryElixir:
+		return locales.NotifyBuffElixir
+	case bitcraft.BuffCategoryWork:
+		return locales.NotifyBuffWork
+	case bitcraft.BuffCategoryCombat:
+		return locales.NotifyBuffCombat
+	case bitcraft.BuffCategoryDebuff:
+		return locales.NotifyBuffDebuff
+	default:
+		return locales.NotifyBuffOther
+	}
 }
 
 func switchRow(label func() string, signal *ui.Signal[bool]) {

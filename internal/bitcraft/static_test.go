@@ -400,10 +400,14 @@ func TestParseStaticBuffs(t *testing.T) {
 	b := relay.Batch{Tables: []relay.TableUpdate{
 		{Table: "buff_desc", Inserts: []relay.Row{
 			row("id", 7, "description", "Inner Light", "beneficial", true, "icon_asset_name", `\u0016`,
+				"buff_type_id", 99,
 				"stats", []any{
 					[]any{enum(15), json.Number("0.084"), true},
 					[]any{enum(16), json.Number("0.084"), true},
 				}),
+		}},
+		{Table: "buff_type_desc", Inserts: []relay.Row{
+			row("id", 99, "name", "Food Buffs", "category", 1),
 		}},
 		{Table: "character_stat_desc", Inserts: []relay.Row{
 			row("stat_type", 15, "name", "Crafting Speed"),
@@ -412,14 +416,405 @@ func TestParseStaticBuffs(t *testing.T) {
 	}}
 	s := ParseStatic(b)
 	got, ok := s.Buff(7)
-	if !ok || got.Name != "Inner Light" || !got.Beneficial || got.Icon != 0x16 {
+	if !ok || got.Name != "Inner Light" || got.RawName != "Inner Light" || !got.Beneficial || got.Icon != 0x16 {
 		t.Fatalf("buff = %+v, %v", got, ok)
 	}
 	if len(got.Stats) != 2 || got.Stats[0].Type != 15 || got.Stats[0].Value != 0.084 || !got.Stats[0].Percent {
 		t.Fatalf("buff stats = %+v", got.Stats)
 	}
+	if got.Category != BuffCategoryFood || got.BuffType != "Food Buffs" {
+		t.Fatalf("buff category = %q, type = %q", got.Category, got.BuffType)
+	}
 	if got := s.StatName(15); got != "Crafting Speed" {
 		t.Fatalf("stat = %q", got)
+	}
+}
+
+func TestClassifyBuff(t *testing.T) {
+	cases := []struct {
+		name, typ string
+		benef     bool
+		want      BuffCategory
+	}{
+		{"High Quality Scholar Pie", "Food Buffs", true, BuffCategoryFood},
+		{"Hot Tea", "Teas", true, BuffCategoryFood},
+		{"Basic Healing Potion", "Healing Potion", true, BuffCategoryPotion},
+		{"Basic Fishing Elixir", "Elixir", true, BuffCategoryElixir},
+		{"Level 1 Action Speed", "Action Speed", true, BuffCategoryWork},
+		{"Sword Flurry", "Combat Attack Speed", true, BuffCategoryCombat},
+		{"Poisoned", "Debuff", false, BuffCategoryDebuff},
+		{"Anchor Fruit", "Food Buffs", true, BuffCategoryFood},
+		{"Ancient Hunting Inspiration", "Ancient Knowledge", true, BuffCategoryWork},
+		{"Unknown Thing", "", true, BuffCategoryOther},
+	}
+	for _, tc := range cases {
+		if got := ClassifyBuff(tc.name, tc.typ, tc.benef); got != tc.want {
+			t.Errorf("ClassifyBuff(%q, %q, %v) = %q, want %q", tc.name, tc.typ, tc.benef, got, tc.want)
+		}
+	}
+}
+
+func TestBuffItems(t *testing.T) {
+	st := &Static{Buffs: map[int]Buff{
+		3: {Name: "Sword Flurry", Category: BuffCategoryCombat, Icon: 0x6D, Beneficial: true},
+		1: {Name: "Hot Tea", Category: BuffCategoryFood, Icon: 0x16, Beneficial: true},
+		2: {Name: "Mystery", Beneficial: true},
+		4: {Name: ""},
+	}}
+	items := st.BuffItems()
+	if len(items) != 3 {
+		t.Fatalf("items = %+v", items)
+	}
+	if items[0].Key() != "buff:food:hot-tea" || items[1].Key() != "buff:combat:sword-flurry" || items[2].Key() != "buff:other:mystery" {
+		t.Fatalf("order = %+v", items)
+	}
+	if items[0].Group() != "food" || items[0].GroupKey() != "category:food" || items[0].Icon != 0x16 {
+		t.Fatalf("food item = %+v", items[0])
+	}
+	if items[2].Group() != "other" || items[2].GroupKey() != "category:other" {
+		t.Fatalf("unclassified item = %+v", items[2])
+	}
+	if got := (*Static)(nil).BuffItems(); got != nil {
+		t.Fatalf("nil static items = %+v", got)
+	}
+}
+
+func TestBuffItemsFoldsVariantsAndOrders(t *testing.T) {
+	st := &Static{Buffs: map[int]Buff{
+		1:  {Name: "レベル1 行動速度", RawName: "Level 1 Action Speed", Category: BuffCategoryFood, Beneficial: true, Icon: 0x16},
+		2:  {Name: "レベル10 行動速度", RawName: "Level 10 Action Speed", Category: BuffCategoryFood, Beneficial: true},
+		15: {Name: "レベル1 デラックス行動速度", RawName: "Level 1 Deluxe Action Speed", Category: BuffCategoryFood, Beneficial: true},
+		3:  {Name: "初級の治癒ポーション", RawName: "Basic Healing Potion", Category: BuffCategoryPotion, Beneficial: true, Icon: 0x8C},
+		4:  {Name: "逸品の治癒ポーション", RawName: "Exquisite Healing Potion", Category: BuffCategoryPotion, Beneficial: true},
+		5:  {Name: "初級の釣りエリクサー II", RawName: "Basic Fishing Elixir II", Category: BuffCategoryElixir, Beneficial: true},
+		6:  {Name: "初級の釣りエリクサー X", RawName: "Basic Fishing Elixir X", Category: BuffCategoryElixir, Beneficial: true},
+		7:  {Name: "粗製の採石場の岩の採掘", RawName: "Rough Quarrystone Mining", Category: BuffCategoryWork, Beneficial: true},
+		8:  {Name: "逸品の採石場の岩の採掘", RawName: "Exquisite Quarrystone Mining", Category: BuffCategoryWork, Beneficial: true},
+		9:  {Name: "冬の灯り (I)", RawName: "Winter's Light (I)", Category: BuffCategoryOther, Beneficial: true},
+		10: {Name: "冬の灯り (V)", RawName: "Winter's Light (V)", Category: BuffCategoryOther, Beneficial: true},
+		11: {Name: "絡みつく根 T1", RawName: "Grasping Roots T1", Category: BuffCategoryDebuff, Beneficial: false},
+		12: {Name: "絡みつく根 T10", RawName: "Grasping Roots T10", Category: BuffCategoryDebuff, Beneficial: false},
+		13: {Name: "高品質学者パイ", RawName: "High Quality Scholar Pie", Category: BuffCategoryFood, Beneficial: true},
+		14: {Name: "学者パイ", RawName: "Scholar Pie", Category: BuffCategoryFood, Beneficial: true},
+	}}
+	items := st.BuffItems()
+	want := []struct{ key, name string }{
+		{"buff:food:pie", "Pie"},
+		{"buff:food:action-speed", "行動速度"},
+		{"buff:elixir:fishing-elixir", "釣りエリクサー"},
+		{"buff:potion:healing-potion", "治癒ポーション"},
+		{"buff:work:quarrystone-mining", "採石場の岩の採掘"},
+		{"buff:debuff:grasping-roots", "絡みつく根"},
+		{"buff:other:winter-s-light", "冬の灯り"},
+	}
+	if len(items) != len(want) {
+		t.Fatalf("items = %+v", items)
+	}
+	for i, w := range want {
+		if items[i].Key() != w.key || items[i].Name != w.name {
+			t.Fatalf("item %d = %q %q, want %q %q", i, items[i].Key(), items[i].Name, w.key, w.name)
+		}
+	}
+}
+
+func TestBuffItemsGroupsByFamilies(t *testing.T) {
+	st := &Static{Buffs: map[int]Buff{
+		1:  {Name: "Hot Tea", RawName: "Hot Tea", BuffType: "Teas", Category: BuffCategoryFood, Beneficial: true},
+		2:  {Name: "Soda Strength", RawName: "Soda Strength", BuffType: "Teas", Category: BuffCategoryFood, Beneficial: true},
+		3:  {Name: "Ancient Carpentry Inspiration", RawName: "Ancient Carpentry Inspiration", BuffType: "Ancient Knowledge", Category: BuffCategoryWork, Beneficial: true},
+		4:  {Name: "Ancient Hunting Inspiration", RawName: "Ancient Hunting Inspiration", BuffType: "Ancient Knowledge", Category: BuffCategoryWork, Beneficial: true},
+		5:  {Name: "Deep Roots", RawName: "Deep Roots", BuffType: "Foraging Charm Buff", Category: BuffCategoryWork, Beneficial: true},
+		6:  {Name: "Everburning", RawName: "Everburning", BuffType: "Smithing Charm Buff", Category: BuffCategoryWork, Beneficial: true},
+		7:  {Name: "Commonly Uggo", RawName: "Commonly Uggo", BuffType: "Settlement Buff", Category: BuffCategoryOther, Beneficial: true},
+		8:  {Name: "Mythicly Uggo", RawName: "Mythicly Uggo", BuffType: "Settlement Buff", Category: BuffCategoryOther, Beneficial: true},
+		9:  {Name: "Rumbagh's Autumn Forest Contract", RawName: "Rumbagh's Autumn Forest Contract", Category: BuffCategoryOther, Beneficial: true},
+		10: {Name: "Rumbagh's Swamp Contract", RawName: "Rumbagh's Swamp Contract", Category: BuffCategoryOther, Beneficial: true},
+	}}
+	items := st.BuffItems()
+	want := []struct{ key, name string }{
+		{"buff:food:teas", "Teas"},
+		{"buff:work:ancient-knowledge", "Ancient Knowledge"},
+		{"buff:work:charms", "Charms"},
+		{"buff:other:uggo", "Uggo"},
+		{"buff:other:rumbagh-s-contracts", "Rumbagh's Contracts"},
+	}
+	if len(items) != len(want) {
+		t.Fatalf("items = %+v", items)
+	}
+	for i, w := range want {
+		if items[i].Key() != w.key || items[i].Name != w.name {
+			t.Fatalf("item %d = %q %q, want %q %q", i, items[i].Key(), items[i].Name, w.key, w.name)
+		}
+	}
+	if len(items[0].Aliases) != 2 {
+		t.Fatalf("tea aliases = %v", items[0].Aliases)
+	}
+}
+
+func TestBuffItemsRepresentativeLowestTier(t *testing.T) {
+	st := &Static{Buffs: map[int]Buff{
+		1:  {Name: "レベル10 行動速度", RawName: "Level 10 Action Speed", Category: BuffCategoryFood},
+		2:  {Name: "レベル1 デラックス行動速度", RawName: "Level 1 Deluxe Action Speed", Category: BuffCategoryFood},
+		3:  {Name: "レベル1 行動速度", RawName: "Level 1 Action Speed", Category: BuffCategoryFood},
+		4:  {Name: "逸品の治癒ポーション", RawName: "Exquisite Healing Potion", Category: BuffCategoryPotion},
+		5:  {Name: "初級の治癒ポーション", RawName: "Basic Healing Potion", Category: BuffCategoryPotion},
+		6:  {Name: "冬の灯り (V)", RawName: "Winter's Light (V)", Category: BuffCategoryOther},
+		7:  {Name: "冬の灯り (I)", RawName: "Winter's Light (I)", Category: BuffCategoryOther},
+		8:  {Name: "絡みつく根 T5", RawName: "Grasping Roots T5", Category: BuffCategoryDebuff},
+		9:  {Name: "絡みつく根 T1", RawName: "Grasping Roots T1", Category: BuffCategoryDebuff},
+		10: {Name: "Mythicly Uggo", RawName: "Mythicly Uggo", Category: BuffCategoryOther},
+		11: {Name: "Commonly Uggo", RawName: "Commonly Uggo", Category: BuffCategoryOther},
+		12: {Name: "Gem Tipped Arrows", RawName: "Gem Tipped Arrows", BuffType: "Arrows", Category: BuffCategoryCombat, Beneficial: true},
+		13: {Name: "Bone Tipped Arrows", RawName: "Bone Tipped Arrows", BuffType: "Arrows", Category: BuffCategoryCombat, Beneficial: true},
+	}}
+	reps := map[string]string{}
+	for _, item := range st.BuffItems() {
+		reps[item.Key()] = item.RepName
+	}
+	want := map[string]string{
+		"buff:food:action-speed":     "レベル1 行動速度",
+		"buff:potion:healing-potion": "初級の治癒ポーション",
+		"buff:other:winter-s-light":  "冬の灯り (I)",
+		"buff:debuff:grasping-roots": "絡みつく根 T1",
+		"buff:other:uggo":            "Commonly Uggo",
+		"buff:combat:arrows":         "Bone Tipped Arrows",
+	}
+	for key, name := range want {
+		if reps[key] != name {
+			t.Fatalf("representative for %s = %q, want %q", key, reps[key], name)
+		}
+	}
+}
+
+func TestBuffItemsHoverDataAndSources(t *testing.T) {
+	st := &Static{
+		StatNames: map[int]string{15: "Crafting Speed"},
+		Buffs: map[int]Buff{
+			1: {
+				Name: "Hot Tea", RawName: "Hot Tea", BuffType: "Teas",
+				Category: BuffCategoryFood, Beneficial: true,
+				Stats: []BuffStat{{Type: 15, Value: 0.1, Percent: true}},
+			},
+			2: {Name: "Deep Roots", RawName: "Deep Roots", BuffType: "Foraging Charm Buff", Category: BuffCategoryWork, Beneficial: true},
+			3: {Name: "Starving", RawName: "Starving", BuffType: "Starving", Category: BuffCategoryDebuff},
+			4: {Name: "Commonly Uggo", RawName: "Commonly Uggo", BuffType: "Settlement Buff", Category: BuffCategoryOther, Beneficial: true},
+		},
+	}
+	items := st.BuffItems()
+	if len(items) != 4 {
+		t.Fatalf("items = %+v", items)
+	}
+	wantSources := map[string]BuffSource{
+		"buff:food:teas":       BuffSourceFood,
+		"buff:work:charms":     BuffSourceCharm,
+		"buff:debuff:starving": BuffSourceEnvironment,
+		"buff:other:uggo":      BuffSourceSettlement,
+	}
+	for _, item := range items {
+		if item.Source != wantSources[item.Key()] {
+			t.Fatalf("%s source = %q, want %q", item.Key(), item.Source, wantSources[item.Key()])
+		}
+		if item.Key() == "buff:food:teas" {
+			if item.RepName != "Hot Tea" || len(item.Stats) != 1 ||
+				item.Stats[0].Name != "Crafting Speed" || item.Stats[0].Value != 0.1 || !item.Stats[0].Percent {
+				t.Fatalf("hover data = %+v", item)
+			}
+		}
+	}
+}
+
+func TestParseStaticBuffOrigins(t *testing.T) {
+	pair := func(id string, payload any) []any { return []any{json.Number(id), payload} }
+	batch := relay.Batch{Tables: []relay.TableUpdate{
+		{Table: "food_desc", Inserts: []relay.Row{
+			row("item_id", 100, "buffs", []any{pair("1", []any{}), pair("2", []any{})}),
+		}},
+		{Table: "equipment_desc", Inserts: []relay.Row{
+			row("item_id", 200, "equipment_buff_id", 3, "equipment_buff_chance_per_hit", json.Number("0.05")),
+			row("item_id", 201, "equipment_buff_id", 0, "equipment_buff_chance_per_hit", json.Number("0")),
+		}},
+		{Table: "building_buff_desc", Inserts: []relay.Row{
+			row("building_id", 300, "buffs", []any{pair("4", []any{})}),
+		}},
+		{Table: "environment_debuff_desc", Inserts: []relay.Row{
+			row("buff_id", 5, "resistance_unmet_text", "Overheating"),
+		}},
+		{Table: "teleport_item_desc", Inserts: []relay.Row{
+			row("buff_id", 6, "name", "Teleport Crystal"),
+		}},
+		{Table: "combat_action_desc", Inserts: []relay.Row{
+			row("name", "Sword Flurry", "self_buffs", pair("7", []any{}), "target_buffs", []any{}),
+			row("name", "Web Throw", "self_buffs", []any{}, "target_buffs", pair("8", []any{})),
+		}},
+		{Table: "ability_custom_desc", Inserts: []relay.Row{
+			row("ability_name", "Sprint", "buffs", []any{pair("9", []any{})}),
+		}},
+	}}
+	s := ParseStatic(batch)
+	check := func(buffID int, want BuffOrigin) {
+		t.Helper()
+		got := s.BuffOrigins[buffID]
+		if len(got) != 1 || got[0] != want {
+			t.Fatalf("buff %d origins = %+v, want %+v", buffID, got, want)
+		}
+	}
+	check(1, BuffOrigin{Kind: BuffOriginFood, ID: 100})
+	check(2, BuffOrigin{Kind: BuffOriginFood, ID: 100})
+	check(3, BuffOrigin{Kind: BuffOriginEquipment, ID: 200, Chance: 0.05})
+	check(4, BuffOrigin{Kind: BuffOriginBuilding, ID: 300})
+	check(5, BuffOrigin{Kind: BuffOriginEnvironment, Name: "Overheating"})
+	check(6, BuffOrigin{Kind: BuffOriginItem, Name: "Teleport Crystal"})
+	check(7, BuffOrigin{Kind: BuffOriginAction, Name: "Sword Flurry"})
+	check(8, BuffOrigin{Kind: BuffOriginAction, Name: "Web Throw"})
+	check(9, BuffOrigin{Kind: BuffOriginAbility, Name: "Sprint"})
+	if _, ok := s.BuffOrigins[201]; ok {
+		t.Fatal("zero equipment buff was recorded")
+	}
+}
+
+func TestBuffItemsOriginsResolvedAndLocalized(t *testing.T) {
+	base := &Static{
+		Items:     map[int]string{100: "Plain Bread", 200: "Ancient Root"},
+		Buildings: map[int]string{300: "Statue of Life"},
+		Buffs: map[int]Buff{
+			1: {Name: "Deep Roots", RawName: "Deep Roots", BuffType: "Foraging Charm Buff", Category: BuffCategoryWork, Beneficial: true},
+		},
+		BuffOrigins: map[int][]BuffOrigin{
+			1: {
+				{Kind: BuffOriginEnvironment, Name: "Overheating"},
+				{Kind: BuffOriginEquipment, ID: 200, Chance: 0.05},
+				{Kind: BuffOriginFood, ID: 100},
+				{Kind: BuffOriginFood, ID: 100},
+				{Kind: BuffOriginBuilding, ID: 300},
+				{Kind: BuffOriginAction, Name: "Sword Flurry"},
+			},
+		},
+	}
+	loc := base.Localized(func(s string) string {
+		switch s {
+		case "Plain Bread":
+			return "プレーンパン"
+		case "Ancient Root":
+			return "古代の根"
+		case "Statue of Life":
+			return "生命の像"
+		case "Sword Flurry":
+			return "剣の乱舞"
+		case "Overheating":
+			return "オーバーヒート"
+		}
+		return s
+	})
+	items := loc.BuffItems()
+	if len(items) != 1 {
+		t.Fatalf("items = %+v", items)
+	}
+	origins := items[0].Origins
+	want := []BuffOrigin{
+		{Kind: BuffOriginFood, ID: 100, Name: "プレーンパン"},
+		{Kind: BuffOriginEquipment, ID: 200, Name: "古代の根", Chance: 0.05},
+		{Kind: BuffOriginBuilding, ID: 300, Name: "生命の像"},
+		{Kind: BuffOriginAction, Name: "剣の乱舞"},
+		{Kind: BuffOriginEnvironment, Name: "オーバーヒート"},
+	}
+	if len(origins) != len(want) {
+		t.Fatalf("origins = %+v", origins)
+	}
+	for i := range want {
+		if origins[i] != want[i] {
+			t.Fatalf("origin %d = %+v, want %+v", i, origins[i], want[i])
+		}
+	}
+}
+
+func TestBuffItemsHidesRetiredEventRegionSources(t *testing.T) {
+	st := &Static{
+		Items:     map[int]string{100: "Plain Bread"},
+		Buildings: map[int]string{300: "Statue of Life"},
+		Buffs: map[int]Buff{
+			1: {Name: "Level 2 Cart Speed", RawName: "Level 2 Cart Speed", Category: BuffCategoryFood, Beneficial: true},
+			2: {Name: "Hot Tea", RawName: "Hot Tea", BuffType: "Teas", Category: BuffCategoryFood, Beneficial: true},
+			3: {Name: "Pina Colada", RawName: "Pina Colada", BuffType: "Teas", Category: BuffCategoryFood, Beneficial: true},
+			4: {Name: "Mythic Fish Motivation", RawName: "Mythic Fish Motivation", Category: BuffCategoryOther, Beneficial: true},
+			5: {Name: "Terror of the Seas", RawName: "Terror of the Seas", Category: BuffCategoryOther, Beneficial: true},
+			6: {Name: "Futuremaker's Haste", RawName: "Futuremaker's Haste", Category: BuffCategoryOther, Beneficial: true},
+			7: {Name: "Level 1 Food Regen", RawName: "Level 1 Food Regen", Category: BuffCategoryFood, Beneficial: true},
+			8: {Name: "Plain Mystery", RawName: "Plain Mystery", Category: BuffCategoryOther, Beneficial: true},
+		},
+		BuffOrigins: map[int][]BuffOrigin{
+			1: {{Kind: BuffOriginFood, ID: 1111346048}},
+			2: {{Kind: BuffOriginFood, ID: 100}},
+			3: {{Kind: BuffOriginFood, ID: 350279654}},
+			4: {{Kind: BuffOriginBuilding, ID: 1878791333}, {Kind: BuffOriginBuilding, ID: 327695539}},
+			5: {{Kind: BuffOriginBuilding, ID: 1117272179}},
+			6: {{Kind: BuffOriginBuilding, ID: 322382044}},
+			7: {{Kind: BuffOriginFood, ID: 100}, {Kind: BuffOriginFood, ID: 496454053}},
+		},
+	}
+	items := st.BuffItems()
+	byKey := map[string]BuffItem{}
+	for _, item := range items {
+		byKey[item.Key()] = item
+	}
+	for _, key := range []string{
+		"buff:food:cart-speed",
+		"buff:other:mythic-fish-motivation",
+		"buff:other:terror-of-the-seas",
+		"buff:other:futuremaker-s-haste",
+	} {
+		if _, ok := byKey[key]; ok {
+			t.Fatalf("retired event-region row %s is still listed", key)
+		}
+	}
+	if len(items) != 3 {
+		t.Fatalf("items = %+v", items)
+	}
+	teas, ok := byKey["buff:food:teas"]
+	if !ok {
+		t.Fatal("teas row is missing")
+	}
+	if teas.RepName != "Hot Tea" || len(teas.Aliases) != 1 || teas.Aliases[0] != "Hot Tea" {
+		t.Fatalf("teas = %+v", teas)
+	}
+	if len(teas.Origins) != 1 || teas.Origins[0].Name != "Plain Bread" {
+		t.Fatalf("teas origins = %+v", teas.Origins)
+	}
+	regen, ok := byKey["buff:food:food-regen"]
+	if !ok {
+		t.Fatal("food regen row is missing")
+	}
+	if len(regen.Origins) != 1 || regen.Origins[0].Name != "Plain Bread" {
+		t.Fatalf("food regen origins = %+v", regen.Origins)
+	}
+	if _, ok := byKey["buff:other:plain-mystery"]; !ok {
+		t.Fatal("buff without known origins was dropped")
+	}
+
+	loc := st.Localized(func(s string) string { return "訳" + s })
+	if got := len(loc.BuffItems()); got != 3 {
+		t.Fatalf("localized item count = %d", got)
+	}
+}
+
+func TestBuffItemsLocalizedFamilyNames(t *testing.T) {
+	st := &Static{Buffs: map[int]Buff{
+		1: {Name: "Basic Healing Potion", RawName: "Basic Healing Potion", Category: BuffCategoryPotion, Beneficial: true},
+		2: {Name: "Exquisite Healing Potion", RawName: "Exquisite Healing Potion", Category: BuffCategoryPotion, Beneficial: true},
+	}}
+	loc := st.Localized(func(s string) string {
+		switch s {
+		case "Basic Healing Potion":
+			return "初級の治癒ポーション"
+		case "Exquisite Healing Potion":
+			return "逸品の治癒ポーション"
+		case "Healing Potion":
+			return "回復ポーション"
+		}
+		return s
+	})
+	items := loc.BuffItems()
+	if len(items) != 1 || items[0].Key() != "buff:potion:healing-potion" || items[0].Name != "回復ポーション" {
+		t.Fatalf("localized items = %+v", items)
 	}
 }
 
@@ -517,7 +912,7 @@ func TestActiveBuffs(t *testing.T) {
 		)}},
 	}})
 	static := &Static{Buffs: map[int]Buff{
-		5:  {Name: "Haste", Beneficial: true, Icon: 0x35, Stats: []BuffStat{{Type: 15, Value: 0.084, Percent: true}, {Type: 16, Value: 0.084, Percent: true}}},
+		5:  {Name: "Haste", Category: BuffCategoryWork, Beneficial: true, Icon: 0x35, Stats: []BuffStat{{Type: 15, Value: 0.084, Percent: true}, {Type: 16, Value: 0.084, Percent: true}}},
 		6:  {Name: "Stale", Beneficial: true},
 		7:  {Name: "Cargo", Beneficial: false},
 		8:  {Name: "Old", Beneficial: true},
@@ -527,13 +922,13 @@ func TestActiveBuffs(t *testing.T) {
 	if len(v.Buffs) != 2 {
 		t.Fatalf("buffs = %+v", v.Buffs)
 	}
-	if b := v.Buffs[0]; b.ID != 5 || b.Name != "Haste" || b.Remaining != 30*time.Second || !b.Beneficial {
+	if b := v.Buffs[0]; b.ID != 5 || b.Name != "Haste" || b.Category != BuffCategoryWork || b.Family != "buff:work:haste" || b.Remaining != 30*time.Second || !b.Beneficial {
 		t.Fatalf("first buff = %+v", b)
 	}
 	if b := v.Buffs[0]; len(b.Stats) != 2 || b.Stats[0].Name != "Crafting Speed" || b.Stats[0].Value != 0.1 || !b.Stats[0].Percent {
 		t.Fatalf("first buff stats = %+v", b.Stats)
 	}
-	if b := v.Buffs[1]; b.ID != 7 || !b.Persistent || b.Beneficial {
+	if b := v.Buffs[1]; b.ID != 7 || !b.Persistent || b.Beneficial || b.Category != BuffCategoryDebuff {
 		t.Fatalf("second buff = %+v", b)
 	}
 }

@@ -20,6 +20,7 @@ type accountSignals struct {
 	notifyPlaceable    *ui.Signal[bool]
 	notifyActive       *ui.Signal[bool]
 	notifyTravel       *ui.Signal[bool]
+	notifyBuffs        *ui.Signal[bool]
 	notifyIdle         *ui.Signal[bool]
 	notifyIdleSeconds  *ui.Signal[int]
 	notifySpawns       *ui.Signal[bool]
@@ -54,6 +55,7 @@ func newAccountSignals(custom bool, v AccountSettings) *accountSignals {
 		notifyPlaceable:    ui.NewSignal(v.Notifications.Placeable),
 		notifyActive:       ui.NewSignal(v.Notifications.Active),
 		notifyTravel:       ui.NewSignal(v.Notifications.Travel),
+		notifyBuffs:        ui.NewSignal(v.Notifications.Buffs),
 		notifyIdle:         ui.NewSignal(v.Notifications.Idle),
 		notifyIdleSeconds:  ui.NewSignal(v.Notifications.IdleSeconds),
 		notifySpawns:       ui.NewSignal(v.Notifications.Spawns),
@@ -82,6 +84,7 @@ func (s *accountSignals) state() accountSettingsState {
 				Placeable:          s.notifyPlaceable.Get(),
 				Active:             s.notifyActive.Get(),
 				Travel:             s.notifyTravel.Get(),
+				Buffs:              s.notifyBuffs.Get(),
 				Idle:               s.notifyIdle.Get(),
 				IdleSeconds:        s.notifyIdleSeconds.Get(),
 				Spawns:             s.notifySpawns.Get(),
@@ -116,6 +119,7 @@ func (s *accountSignals) load(v AccountSettings) {
 	s.notifyPlaceable.Set(v.Notifications.Placeable)
 	s.notifyActive.Set(v.Notifications.Active)
 	s.notifyTravel.Set(v.Notifications.Travel)
+	s.notifyBuffs.Set(v.Notifications.Buffs)
 	s.notifyIdle.Set(v.Notifications.Idle)
 	s.notifyIdleSeconds.Set(v.Notifications.IdleSeconds)
 	s.notifySpawns.Set(v.Notifications.Spawns)
@@ -158,6 +162,7 @@ func (a *App) globalAccountSettingsPeek() AccountSettings {
 			Placeable:          a.notifyPlaceable.Peek(),
 			Active:             a.notifyActive.Peek(),
 			Travel:             a.notifyTravel.Peek(),
+			Buffs:              a.notifyBuffs.Peek(),
 			Idle:               a.notifyIdle.Peek(),
 			IdleSeconds:        a.notifyIdleSeconds.Peek(),
 			Spawns:             a.notifySpawns.Peek(),

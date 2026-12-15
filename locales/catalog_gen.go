@@ -802,6 +802,30 @@ func (msgs Messages) NotifyTravelBody(name string) string {
 	return Catalog.Format(msgs.locale, "notifyTravelBody", map[string]any{"name": name})
 }
 
+// NotifyBuffTitle says "Buff ended"
+// in the language the app shows.
+func NotifyBuffTitle() string {
+	return Catalog.Say("notifyBuffTitle", nil)
+}
+
+// NotifyBuffTitle says "Buff ended"
+// in the language of msgs.
+func (msgs Messages) NotifyBuffTitle() string {
+	return Catalog.Format(msgs.locale, "notifyBuffTitle", nil)
+}
+
+// NotifyBuffBody says "{name}: {buffs} ended"
+// in the language the app shows.
+func NotifyBuffBody(name string, buffs string) string {
+	return Catalog.Say("notifyBuffBody", map[string]any{"name": name, "buffs": buffs})
+}
+
+// NotifyBuffBody says "{name}: {buffs} ended"
+// in the language of msgs.
+func (msgs Messages) NotifyBuffBody(name string, buffs string) string {
+	return Catalog.Format(msgs.locale, "notifyBuffBody", map[string]any{"name": name, "buffs": buffs})
+}
+
 // NotifyIdleTitle says "Idle detected"
 // in the language the app shows.
 func NotifyIdleTitle() string {
@@ -1448,6 +1472,678 @@ func NotifyTravel() string {
 // in the language of msgs.
 func (msgs Messages) NotifyTravel() string {
 	return Catalog.Format(msgs.locale, "notifyTravel", nil)
+}
+
+// NotifyBuffs says "Buffs ended"
+// in the language the app shows.
+func NotifyBuffs() string {
+	return Catalog.Say("notifyBuffs", nil)
+}
+
+// NotifyBuffs says "Buffs ended"
+// in the language of msgs.
+func (msgs Messages) NotifyBuffs() string {
+	return Catalog.Format(msgs.locale, "notifyBuffs", nil)
+}
+
+// NotifyBuffsSection says "Buffs"
+// in the language the app shows.
+func NotifyBuffsSection() string {
+	return Catalog.Say("notifyBuffsSection", nil)
+}
+
+// NotifyBuffsSection says "Buffs"
+// in the language of msgs.
+func (msgs Messages) NotifyBuffsSection() string {
+	return Catalog.Format(msgs.locale, "notifyBuffsSection", nil)
+}
+
+// NotifyBuffFood says "Food and drinks"
+// in the language the app shows.
+func NotifyBuffFood() string {
+	return Catalog.Say("notifyBuffFood", nil)
+}
+
+// NotifyBuffFood says "Food and drinks"
+// in the language of msgs.
+func (msgs Messages) NotifyBuffFood() string {
+	return Catalog.Format(msgs.locale, "notifyBuffFood", nil)
+}
+
+// NotifyBuffPotion says "Potions"
+// in the language the app shows.
+func NotifyBuffPotion() string {
+	return Catalog.Say("notifyBuffPotion", nil)
+}
+
+// NotifyBuffPotion says "Potions"
+// in the language of msgs.
+func (msgs Messages) NotifyBuffPotion() string {
+	return Catalog.Format(msgs.locale, "notifyBuffPotion", nil)
+}
+
+// NotifyBuffElixir says "Elixirs"
+// in the language the app shows.
+func NotifyBuffElixir() string {
+	return Catalog.Say("notifyBuffElixir", nil)
+}
+
+// NotifyBuffElixir says "Elixirs"
+// in the language of msgs.
+func (msgs Messages) NotifyBuffElixir() string {
+	return Catalog.Format(msgs.locale, "notifyBuffElixir", nil)
+}
+
+// NotifyBuffWork says "Gathering and crafting"
+// in the language the app shows.
+func NotifyBuffWork() string {
+	return Catalog.Say("notifyBuffWork", nil)
+}
+
+// NotifyBuffWork says "Gathering and crafting"
+// in the language of msgs.
+func (msgs Messages) NotifyBuffWork() string {
+	return Catalog.Format(msgs.locale, "notifyBuffWork", nil)
+}
+
+// NotifyBuffCombat says "Combat"
+// in the language the app shows.
+func NotifyBuffCombat() string {
+	return Catalog.Say("notifyBuffCombat", nil)
+}
+
+// NotifyBuffCombat says "Combat"
+// in the language of msgs.
+func (msgs Messages) NotifyBuffCombat() string {
+	return Catalog.Format(msgs.locale, "notifyBuffCombat", nil)
+}
+
+// NotifyBuffDebuff says "Debuffs"
+// in the language the app shows.
+func NotifyBuffDebuff() string {
+	return Catalog.Say("notifyBuffDebuff", nil)
+}
+
+// NotifyBuffDebuff says "Debuffs"
+// in the language of msgs.
+func (msgs Messages) NotifyBuffDebuff() string {
+	return Catalog.Format(msgs.locale, "notifyBuffDebuff", nil)
+}
+
+// NotifyBuffOther says "Other"
+// in the language the app shows.
+func NotifyBuffOther() string {
+	return Catalog.Say("notifyBuffOther", nil)
+}
+
+// NotifyBuffOther says "Other"
+// in the language of msgs.
+func (msgs Messages) NotifyBuffOther() string {
+	return Catalog.Format(msgs.locale, "notifyBuffOther", nil)
+}
+
+// BuffFilter says "Buff filter"
+// in the language the app shows.
+func BuffFilter() string {
+	return Catalog.Say("buffFilter", nil)
+}
+
+// BuffFilter says "Buff filter"
+// in the language of msgs.
+func (msgs Messages) BuffFilter() string {
+	return Catalog.Format(msgs.locale, "buffFilter", nil)
+}
+
+// BuffFilterOpen says "Open"
+// in the language the app shows.
+func BuffFilterOpen() string {
+	return Catalog.Say("buffFilterOpen", nil)
+}
+
+// BuffFilterOpen says "Open"
+// in the language of msgs.
+func (msgs Messages) BuffFilterOpen() string {
+	return Catalog.Format(msgs.locale, "buffFilterOpen", nil)
+}
+
+// BuffFilterSummary says "{alerting} / {total} alerting"
+// in the language the app shows.
+func BuffFilterSummary(alerting string, total string) string {
+	return Catalog.Say("buffFilterSummary", map[string]any{"alerting": alerting, "total": total})
+}
+
+// BuffFilterSummary says "{alerting} / {total} alerting"
+// in the language of msgs.
+func (msgs Messages) BuffFilterSummary(alerting string, total string) string {
+	return Catalog.Format(msgs.locale, "buffFilterSummary", map[string]any{"alerting": alerting, "total": total})
+}
+
+// BuffFilterGroupCount says "{alerting} / {total} alerting"
+// in the language the app shows.
+func BuffFilterGroupCount(alerting string, total string) string {
+	return Catalog.Say("buffFilterGroupCount", map[string]any{"alerting": alerting, "total": total})
+}
+
+// BuffFilterGroupCount says "{alerting} / {total} alerting"
+// in the language of msgs.
+func (msgs Messages) BuffFilterGroupCount(alerting string, total string) string {
+	return Catalog.Format(msgs.locale, "buffFilterGroupCount", map[string]any{"alerting": alerting, "total": total})
+}
+
+// BuffFilterSharedHint says "The buff filter is shared by all accounts."
+// in the language the app shows.
+func BuffFilterSharedHint() string {
+	return Catalog.Say("buffFilterSharedHint", nil)
+}
+
+// BuffFilterSharedHint says "The buff filter is shared by all accounts."
+// in the language of msgs.
+func (msgs Messages) BuffFilterSharedHint() string {
+	return Catalog.Format(msgs.locale, "buffFilterSharedHint", nil)
+}
+
+// BuffFilterWindowTitle says "Buff filter - BitCraft Monitor"
+// in the language the app shows.
+func BuffFilterWindowTitle() string {
+	return Catalog.Say("buffFilterWindowTitle", nil)
+}
+
+// BuffFilterWindowTitle says "Buff filter - BitCraft Monitor"
+// in the language of msgs.
+func (msgs Messages) BuffFilterWindowTitle() string {
+	return Catalog.Format(msgs.locale, "buffFilterWindowTitle", nil)
+}
+
+// BuffFilterSearchPlaceholder says "Search buffs"
+// in the language the app shows.
+func BuffFilterSearchPlaceholder() string {
+	return Catalog.Say("buffFilterSearchPlaceholder", nil)
+}
+
+// BuffFilterSearchPlaceholder says "Search buffs"
+// in the language of msgs.
+func (msgs Messages) BuffFilterSearchPlaceholder() string {
+	return Catalog.Format(msgs.locale, "buffFilterSearchPlaceholder", nil)
+}
+
+// BuffFilterHint says "Click a row to toggle its notification."
+// in the language the app shows.
+func BuffFilterHint() string {
+	return Catalog.Say("buffFilterHint", nil)
+}
+
+// BuffFilterHint says "Click a row to toggle its notification."
+// in the language of msgs.
+func (msgs Messages) BuffFilterHint() string {
+	return Catalog.Format(msgs.locale, "buffFilterHint", nil)
+}
+
+// BuffFilterEmpty says "No buffs match."
+// in the language the app shows.
+func BuffFilterEmpty() string {
+	return Catalog.Say("buffFilterEmpty", nil)
+}
+
+// BuffFilterEmpty says "No buffs match."
+// in the language of msgs.
+func (msgs Messages) BuffFilterEmpty() string {
+	return Catalog.Format(msgs.locale, "buffFilterEmpty", nil)
+}
+
+// BuffFilterAlertAll says "Alert all"
+// in the language the app shows.
+func BuffFilterAlertAll() string {
+	return Catalog.Say("buffFilterAlertAll", nil)
+}
+
+// BuffFilterAlertAll says "Alert all"
+// in the language of msgs.
+func (msgs Messages) BuffFilterAlertAll() string {
+	return Catalog.Format(msgs.locale, "buffFilterAlertAll", nil)
+}
+
+// BuffFilterSilenceAll says "Silence all"
+// in the language the app shows.
+func BuffFilterSilenceAll() string {
+	return Catalog.Say("buffFilterSilenceAll", nil)
+}
+
+// BuffFilterSilenceAll says "Silence all"
+// in the language of msgs.
+func (msgs Messages) BuffFilterSilenceAll() string {
+	return Catalog.Format(msgs.locale, "buffFilterSilenceAll", nil)
+}
+
+// BuffFilterAlerting says "Alerting"
+// in the language the app shows.
+func BuffFilterAlerting() string {
+	return Catalog.Say("buffFilterAlerting", nil)
+}
+
+// BuffFilterAlerting says "Alerting"
+// in the language of msgs.
+func (msgs Messages) BuffFilterAlerting() string {
+	return Catalog.Format(msgs.locale, "buffFilterAlerting", nil)
+}
+
+// BuffFilterSilenced says "Silenced"
+// in the language the app shows.
+func BuffFilterSilenced() string {
+	return Catalog.Say("buffFilterSilenced", nil)
+}
+
+// BuffFilterSilenced says "Silenced"
+// in the language of msgs.
+func (msgs Messages) BuffFilterSilenced() string {
+	return Catalog.Format(msgs.locale, "buffFilterSilenced", nil)
+}
+
+// BuffFamilyEnormous says "Enormous Inspiration"
+// in the language the app shows.
+func BuffFamilyEnormous() string {
+	return Catalog.Say("buffFamilyEnormous", nil)
+}
+
+// BuffFamilyEnormous says "Enormous Inspiration"
+// in the language of msgs.
+func (msgs Messages) BuffFamilyEnormous() string {
+	return Catalog.Format(msgs.locale, "buffFamilyEnormous", nil)
+}
+
+// BuffFamilyRumbagh says "Rumbagh's Contracts"
+// in the language the app shows.
+func BuffFamilyRumbagh() string {
+	return Catalog.Say("buffFamilyRumbagh", nil)
+}
+
+// BuffFamilyRumbagh says "Rumbagh's Contracts"
+// in the language of msgs.
+func (msgs Messages) BuffFamilyRumbagh() string {
+	return Catalog.Format(msgs.locale, "buffFamilyRumbagh", nil)
+}
+
+// BuffFamilyEmperor says "Emperor's Gifts"
+// in the language the app shows.
+func BuffFamilyEmperor() string {
+	return Catalog.Say("buffFamilyEmperor", nil)
+}
+
+// BuffFamilyEmperor says "Emperor's Gifts"
+// in the language of msgs.
+func (msgs Messages) BuffFamilyEmperor() string {
+	return Catalog.Format(msgs.locale, "buffFamilyEmperor", nil)
+}
+
+// BuffFamilyCharms says "Charm / Tool Procs"
+// in the language the app shows.
+func BuffFamilyCharms() string {
+	return Catalog.Say("buffFamilyCharms", nil)
+}
+
+// BuffFamilyCharms says "Charm / Tool Procs"
+// in the language of msgs.
+func (msgs Messages) BuffFamilyCharms() string {
+	return Catalog.Format(msgs.locale, "buffFamilyCharms", nil)
+}
+
+// BuffFamilyInstruments says "Instruments"
+// in the language the app shows.
+func BuffFamilyInstruments() string {
+	return Catalog.Say("buffFamilyInstruments", nil)
+}
+
+// BuffFamilyInstruments says "Instruments"
+// in the language of msgs.
+func (msgs Messages) BuffFamilyInstruments() string {
+	return Catalog.Format(msgs.locale, "buffFamilyInstruments", nil)
+}
+
+// BuffFamilyRezSickness says "Resurrection Sickness"
+// in the language the app shows.
+func BuffFamilyRezSickness() string {
+	return Catalog.Say("buffFamilyRezSickness", nil)
+}
+
+// BuffFamilyRezSickness says "Resurrection Sickness"
+// in the language of msgs.
+func (msgs Messages) BuffFamilyRezSickness() string {
+	return Catalog.Format(msgs.locale, "buffFamilyRezSickness", nil)
+}
+
+// BuffFamilyDefense says "Defense Buffs"
+// in the language the app shows.
+func BuffFamilyDefense() string {
+	return Catalog.Say("buffFamilyDefense", nil)
+}
+
+// BuffFamilyDefense says "Defense Buffs"
+// in the language of msgs.
+func (msgs Messages) BuffFamilyDefense() string {
+	return Catalog.Format(msgs.locale, "buffFamilyDefense", nil)
+}
+
+// BuffFamilySmithingDamage says "Smithing Damage"
+// in the language the app shows.
+func BuffFamilySmithingDamage() string {
+	return Catalog.Say("buffFamilySmithingDamage", nil)
+}
+
+// BuffFamilySmithingDamage says "Smithing Damage"
+// in the language of msgs.
+func (msgs Messages) BuffFamilySmithingDamage() string {
+	return Catalog.Format(msgs.locale, "buffFamilySmithingDamage", nil)
+}
+
+// BuffFamilyArmorReduction says "Armor Reduction"
+// in the language the app shows.
+func BuffFamilyArmorReduction() string {
+	return Catalog.Say("buffFamilyArmorReduction", nil)
+}
+
+// BuffFamilyArmorReduction says "Armor Reduction"
+// in the language of msgs.
+func (msgs Messages) BuffFamilyArmorReduction() string {
+	return Catalog.Format(msgs.locale, "buffFamilyArmorReduction", nil)
+}
+
+// BuffFamilyWounds says "Wounds"
+// in the language the app shows.
+func BuffFamilyWounds() string {
+	return Catalog.Say("buffFamilyWounds", nil)
+}
+
+// BuffFamilyWounds says "Wounds"
+// in the language of msgs.
+func (msgs Messages) BuffFamilyWounds() string {
+	return Catalog.Format(msgs.locale, "buffFamilyWounds", nil)
+}
+
+// BuffFamilyImpairments says "Impairments"
+// in the language the app shows.
+func BuffFamilyImpairments() string {
+	return Catalog.Say("buffFamilyImpairments", nil)
+}
+
+// BuffFamilyImpairments says "Impairments"
+// in the language of msgs.
+func (msgs Messages) BuffFamilyImpairments() string {
+	return Catalog.Format(msgs.locale, "buffFamilyImpairments", nil)
+}
+
+// BuffTipSource says "Source: {source}"
+// in the language the app shows.
+func BuffTipSource(source string) string {
+	return Catalog.Say("buffTipSource", map[string]any{"source": source})
+}
+
+// BuffTipSource says "Source: {source}"
+// in the language of msgs.
+func (msgs Messages) BuffTipSource(source string) string {
+	return Catalog.Format(msgs.locale, "buffTipSource", map[string]any{"source": source})
+}
+
+// BuffTipRepresentative says "Representative: {name}"
+// in the language the app shows.
+func BuffTipRepresentative(name string) string {
+	return Catalog.Say("buffTipRepresentative", map[string]any{"name": name})
+}
+
+// BuffTipRepresentative says "Representative: {name}"
+// in the language of msgs.
+func (msgs Messages) BuffTipRepresentative(name string) string {
+	return Catalog.Format(msgs.locale, "buffTipRepresentative", map[string]any{"name": name})
+}
+
+// BuffTipOrigins says "Obtained from: {sources}"
+// in the language the app shows.
+func BuffTipOrigins(sources string) string {
+	return Catalog.Say("buffTipOrigins", map[string]any{"sources": sources})
+}
+
+// BuffTipOrigins says "Obtained from: {sources}"
+// in the language of msgs.
+func (msgs Messages) BuffTipOrigins(sources string) string {
+	return Catalog.Format(msgs.locale, "buffTipOrigins", map[string]any{"sources": sources})
+}
+
+// BuffTipMoreOrigins says "{count} more"
+// in the language the app shows.
+func BuffTipMoreOrigins(count string) string {
+	return Catalog.Say("buffTipMoreOrigins", map[string]any{"count": count})
+}
+
+// BuffTipMoreOrigins says "{count} more"
+// in the language of msgs.
+func (msgs Messages) BuffTipMoreOrigins(count string) string {
+	return Catalog.Format(msgs.locale, "buffTipMoreOrigins", map[string]any{"count": count})
+}
+
+// BuffTipAntidoteEffect says "Clears the negative effects of Reckless Mushrooms of its tier or lower while keeping the positive effects."
+// in the language the app shows.
+func BuffTipAntidoteEffect() string {
+	return Catalog.Say("buffTipAntidoteEffect", nil)
+}
+
+// BuffTipAntidoteEffect says "Clears the negative effects of Reckless Mushrooms of its tier or lower while keeping the positive effects."
+// in the language of msgs.
+func (msgs Messages) BuffTipAntidoteEffect() string {
+	return Catalog.Format(msgs.locale, "buffTipAntidoteEffect", nil)
+}
+
+// BuffOriginSeparator says ", "
+// in the language the app shows.
+func BuffOriginSeparator() string {
+	return Catalog.Say("buffOriginSeparator", nil)
+}
+
+// BuffOriginSeparator says ", "
+// in the language of msgs.
+func (msgs Messages) BuffOriginSeparator() string {
+	return Catalog.Format(msgs.locale, "buffOriginSeparator", nil)
+}
+
+// BuffSourceFood says "Food & drink"
+// in the language the app shows.
+func BuffSourceFood() string {
+	return Catalog.Say("buffSourceFood", nil)
+}
+
+// BuffSourceFood says "Food & drink"
+// in the language of msgs.
+func (msgs Messages) BuffSourceFood() string {
+	return Catalog.Format(msgs.locale, "buffSourceFood", nil)
+}
+
+// BuffSourcePotion says "Potion"
+// in the language the app shows.
+func BuffSourcePotion() string {
+	return Catalog.Say("buffSourcePotion", nil)
+}
+
+// BuffSourcePotion says "Potion"
+// in the language of msgs.
+func (msgs Messages) BuffSourcePotion() string {
+	return Catalog.Format(msgs.locale, "buffSourcePotion", nil)
+}
+
+// BuffSourceElixir says "Elixir"
+// in the language the app shows.
+func BuffSourceElixir() string {
+	return Catalog.Say("buffSourceElixir", nil)
+}
+
+// BuffSourceElixir says "Elixir"
+// in the language of msgs.
+func (msgs Messages) BuffSourceElixir() string {
+	return Catalog.Format(msgs.locale, "buffSourceElixir", nil)
+}
+
+// BuffSourceCharm says "Charm / tool procs"
+// in the language the app shows.
+func BuffSourceCharm() string {
+	return Catalog.Say("buffSourceCharm", nil)
+}
+
+// BuffSourceCharm says "Charm / tool procs"
+// in the language of msgs.
+func (msgs Messages) BuffSourceCharm() string {
+	return Catalog.Format(msgs.locale, "buffSourceCharm", nil)
+}
+
+// BuffSourceEquipment says "Equipment proc"
+// in the language the app shows.
+func BuffSourceEquipment() string {
+	return Catalog.Say("buffSourceEquipment", nil)
+}
+
+// BuffSourceEquipment says "Equipment proc"
+// in the language of msgs.
+func (msgs Messages) BuffSourceEquipment() string {
+	return Catalog.Format(msgs.locale, "buffSourceEquipment", nil)
+}
+
+// BuffSourceInstrument says "Instrument"
+// in the language the app shows.
+func BuffSourceInstrument() string {
+	return Catalog.Say("buffSourceInstrument", nil)
+}
+
+// BuffSourceInstrument says "Instrument"
+// in the language of msgs.
+func (msgs Messages) BuffSourceInstrument() string {
+	return Catalog.Format(msgs.locale, "buffSourceInstrument", nil)
+}
+
+// BuffSourceWork says "Gathering & crafting"
+// in the language the app shows.
+func BuffSourceWork() string {
+	return Catalog.Say("buffSourceWork", nil)
+}
+
+// BuffSourceWork says "Gathering & crafting"
+// in the language of msgs.
+func (msgs Messages) BuffSourceWork() string {
+	return Catalog.Format(msgs.locale, "buffSourceWork", nil)
+}
+
+// BuffSourceCombat says "Combat"
+// in the language the app shows.
+func BuffSourceCombat() string {
+	return Catalog.Say("buffSourceCombat", nil)
+}
+
+// BuffSourceCombat says "Combat"
+// in the language of msgs.
+func (msgs Messages) BuffSourceCombat() string {
+	return Catalog.Format(msgs.locale, "buffSourceCombat", nil)
+}
+
+// BuffSourceDebuff says "Combat / status ailment"
+// in the language the app shows.
+func BuffSourceDebuff() string {
+	return Catalog.Say("buffSourceDebuff", nil)
+}
+
+// BuffSourceDebuff says "Combat / status ailment"
+// in the language of msgs.
+func (msgs Messages) BuffSourceDebuff() string {
+	return Catalog.Format(msgs.locale, "buffSourceDebuff", nil)
+}
+
+// BuffSourceEnvironment says "Environment"
+// in the language the app shows.
+func BuffSourceEnvironment() string {
+	return Catalog.Say("buffSourceEnvironment", nil)
+}
+
+// BuffSourceEnvironment says "Environment"
+// in the language of msgs.
+func (msgs Messages) BuffSourceEnvironment() string {
+	return Catalog.Format(msgs.locale, "buffSourceEnvironment", nil)
+}
+
+// BuffSourceSettlement says "Settlement"
+// in the language the app shows.
+func BuffSourceSettlement() string {
+	return Catalog.Say("buffSourceSettlement", nil)
+}
+
+// BuffSourceSettlement says "Settlement"
+// in the language of msgs.
+func (msgs Messages) BuffSourceSettlement() string {
+	return Catalog.Format(msgs.locale, "buffSourceSettlement", nil)
+}
+
+// BuffSourceEmpire says "Empire"
+// in the language the app shows.
+func BuffSourceEmpire() string {
+	return Catalog.Say("buffSourceEmpire", nil)
+}
+
+// BuffSourceEmpire says "Empire"
+// in the language of msgs.
+func (msgs Messages) BuffSourceEmpire() string {
+	return Catalog.Format(msgs.locale, "buffSourceEmpire", nil)
+}
+
+// BuffSourceContract says "Contract"
+// in the language the app shows.
+func BuffSourceContract() string {
+	return Catalog.Say("buffSourceContract", nil)
+}
+
+// BuffSourceContract says "Contract"
+// in the language of msgs.
+func (msgs Messages) BuffSourceContract() string {
+	return Catalog.Format(msgs.locale, "buffSourceContract", nil)
+}
+
+// BuffSourceEvent says "Event"
+// in the language the app shows.
+func BuffSourceEvent() string {
+	return Catalog.Say("buffSourceEvent", nil)
+}
+
+// BuffSourceEvent says "Event"
+// in the language of msgs.
+func (msgs Messages) BuffSourceEvent() string {
+	return Catalog.Format(msgs.locale, "buffSourceEvent", nil)
+}
+
+// BuffSourceAction says "Action"
+// in the language the app shows.
+func BuffSourceAction() string {
+	return Catalog.Say("buffSourceAction", nil)
+}
+
+// BuffSourceAction says "Action"
+// in the language of msgs.
+func (msgs Messages) BuffSourceAction() string {
+	return Catalog.Format(msgs.locale, "buffSourceAction", nil)
+}
+
+// BuffSourceItem says "Item"
+// in the language the app shows.
+func BuffSourceItem() string {
+	return Catalog.Say("buffSourceItem", nil)
+}
+
+// BuffSourceItem says "Item"
+// in the language of msgs.
+func (msgs Messages) BuffSourceItem() string {
+	return Catalog.Format(msgs.locale, "buffSourceItem", nil)
+}
+
+// BuffSourceOther says "Other"
+// in the language the app shows.
+func BuffSourceOther() string {
+	return Catalog.Say("buffSourceOther", nil)
+}
+
+// BuffSourceOther says "Other"
+// in the language of msgs.
+func (msgs Messages) BuffSourceOther() string {
+	return Catalog.Format(msgs.locale, "buffSourceOther", nil)
 }
 
 // NotifyIdle says "Idle"

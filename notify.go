@@ -45,6 +45,7 @@ const (
 	notifyTravel
 	notifyIdle
 	notifySpawn
+	notifyBuff
 )
 
 // notifyBadgeDuration is how long a card shows its account's last notification.
@@ -79,6 +80,8 @@ type notice struct {
 	building         string
 	target           string
 	spawn            bitcraft.SpawnRef
+	buffIDs          []int
+	buffNames        []string
 }
 
 // notifyRecord is one entry of the session's notification history.
@@ -116,6 +119,8 @@ func notifyTitle(kind notifyKind) string {
 		return locales.NotifyIdleTitle()
 	case notifySpawn:
 		return locales.NotifySpawnTitle()
+	case notifyBuff:
+		return locales.NotifyBuffTitle()
 	}
 	return locales.AppTitle()
 }
@@ -167,8 +172,29 @@ func (n notice) body(kind notifyKind, st *bitcraft.Static) string {
 		return locales.NotifyIdleBody(n.account, n.seconds)
 	case notifySpawn:
 		return locales.NotifySpawnBody(n.account, spawnName(st, n.spawn))
+	case notifyBuff:
+		return locales.NotifyBuffBody(n.account, n.buffText(st))
 	}
 	return ""
+}
+
+// buffText renders the ended buffs in the current game data language,
+// falling back to the names captured when the notification fired.
+func (n notice) buffText(st *bitcraft.Static) string {
+	names := make([]string, len(n.buffIDs))
+	for i, id := range n.buffIDs {
+		var name string
+		if st != nil {
+			if b, ok := st.Buff(id); ok {
+				name = b.Name
+			}
+		}
+		if name == "" && i < len(n.buffNames) {
+			name = n.buffNames[i]
+		}
+		names[i] = name
+	}
+	return strings.Join(names, ", ")
 }
 
 // spawnName resolves a spawn's display name from the current game data,
@@ -770,6 +796,95 @@ func travelDue(prev, next []bitcraft.AccountView, now time.Time, pending map[uin
 // dismounting or cancelling clears the action early and must not notify.
 func travelEnded(t *bitcraft.Travel, now time.Time) bool {
 	return t != nil && t.Walking && !now.Before(t.EndsAt)
+}
+
+type endedBuffs struct {
+	AccountID uint64
+	Username  string
+	Buffs     []bitcraft.ActiveBuff
+}
+
+// buffsEnded returns the buffs that vanished while an account stayed online
+// and connected. A missing previous observation, an offline or disconnected
+// account, and buffs that only look gone because the game data is reloading
+// must not notify.
+func buffsEnded(prev, next []bitcraft.AccountView) []endedBuffs {
+	before := make(map[uint64]bitcraft.AccountView, len(prev))
+	for _, v := range prev {
+		before[v.EntityID] = v
+	}
+	var out []endedBuffs
+	for _, v := range next {
+		if !v.Connected || !v.HasData || !v.Online {
+			continue
+		}
+		p, ok := before[v.EntityID]
+		if !ok || !p.Connected || !p.HasData || !p.Online {
+			continue
+		}
+		live := make(map[int]bool, len(v.Buffs))
+		for _, b := range v.Buffs {
+			live[b.ID] = true
+		}
+		seen := map[int]bool{}
+		var gone []bitcraft.ActiveBuff
+		for _, b := range p.Buffs {
+			if live[b.ID] || seen[b.ID] {
+				continue
+			}
+			seen[b.ID] = true
+			gone = append(gone, b)
+		}
+		if len(gone) > 0 {
+			out = append(out, endedBuffs{AccountID: v.EntityID, Username: v.Username, Buffs: gone})
+		}
+	}
+	return out
+}
+
+type endedBuffNotice struct {
+	AccountID uint64
+	Username  string
+	IDs       []int
+	Names     []string
+}
+
+// buffEndNotices picks the ended buffs that pass the notification switch and
+// shared filter between two overlay snapshots.
+func buffEndNotices(cfg Config, prev, next bitcraft.Snapshot) []endedBuffNotice {
+	if prev.Static != int(bitcraft.StaticReady) || next.Static != int(bitcraft.StaticReady) {
+		return nil
+	}
+	var out []endedBuffNotice
+	for _, e := range buffsEnded(prev.Accounts, next.Accounts) {
+		np := cfg.accountNotificationPrefs(e.AccountID)
+		var ids []int
+		var names []string
+		for _, b := range e.Buffs {
+			ref := bitcraft.BuffRef{ID: b.ID, Family: b.Family, Category: b.Category}
+			if buffAlertEnabled(np, cfg.Notifications.SilencedBuffs, ref) {
+				ids = append(ids, b.ID)
+				names = append(names, b.Name)
+			}
+		}
+		if len(ids) == 0 {
+			continue
+		}
+		out = append(out, endedBuffNotice{AccountID: e.AccountID, Username: e.Username, IDs: ids, Names: names})
+	}
+	return out
+}
+
+// notifyBuffsEnded reports buffs that ended between two overlay snapshots.
+func (a *App) notifyBuffsEnded(prev, next bitcraft.Snapshot) {
+	for _, e := range buffEndNotices(a.cfg.Get(), prev, next) {
+		name := e.Username
+		if name == "" {
+			name = strconv.FormatUint(e.AccountID, 10)
+		}
+		a.notify("bc/buff/"+strconv.FormatUint(e.AccountID, 10), notifyBuff,
+			notice{account: name, buffIDs: e.IDs, buffNames: e.Names}, e.AccountID)
+	}
 }
 
 func (a *App) testNotification() {

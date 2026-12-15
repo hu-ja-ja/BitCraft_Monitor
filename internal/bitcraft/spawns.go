@@ -49,6 +49,12 @@ type SpawnItem struct {
 // Key is the item's stable filter key.
 func (it SpawnItem) Key() string { return it.Ref.Key() }
 
+// Group is the group the item belongs to in the filter list.
+func (it SpawnItem) Group() string { return it.Ref.Group }
+
+// GroupKey is the group's filter key.
+func (it SpawnItem) GroupKey() string { return it.Ref.GroupKey() }
+
 // The Gypsite Pit ids map each inactive pit (the spawn event) to its active
 // counterpart (the harvestable pit shown in the filter list).
 var gypsitePits = map[int]int{

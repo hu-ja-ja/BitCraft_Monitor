@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 
@@ -168,6 +169,87 @@ func TestSettingsFocusGameDefaultsAndRoundTrip(t *testing.T) {
 	s.SetAccounts([]bitcraft.Account{{EntityID: 42, Username: "A", Region: 12, WindowKey: "bitcraft1"}})
 	if got := loadSettings(path, testLogger()).Get().Accounts[0].WindowKey; got != "bitcraft1" {
 		t.Fatalf("window_key round trip = %q", got)
+	}
+}
+
+func TestSettingsBuffDefaultsAndRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	load := func(raw string) Config {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(raw), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return loadSettings(path, testLogger()).Get()
+	}
+	// Old and fresh configs default the master off and start with consumable
+	// buffs enabled while the other categories are silenced.
+	if slices.Contains(defaultSilencedBuffs(), "category:elixir") {
+		t.Fatal("elixir must be enabled by default")
+	}
+	c := load(`{"version":5,"notifications":{"stamina":true}}`)
+	if c.Notifications.Buffs || !slices.Equal(c.Notifications.SilencedBuffs, defaultSilencedBuffs()) {
+		t.Fatalf("old config buff defaults = %+v, want off with consumables-only filter", c.Notifications)
+	}
+	if fresh := loadSettings(filepath.Join(t.TempDir(), "fresh.json"), testLogger()).Get(); fresh.Notifications.Buffs ||
+		!slices.Equal(fresh.Notifications.SilencedBuffs, defaultSilencedBuffs()) {
+		t.Fatalf("fresh buff defaults = %+v, want off with consumables-only filter", fresh.Notifications)
+	}
+	// Explicitly saving an empty silenced list keeps every buff enabled.
+	c = load(`{"version":5,"notifications":{"buffs":true,"silenced_buffs":[]}}`)
+	if len(c.Notifications.SilencedBuffs) != 0 {
+		t.Fatalf("explicit empty filter = %+v", c.Notifications.SilencedBuffs)
+	}
+	c = load(`{"version":5,"notifications":{"buffs":true,"silenced_buffs":["category:food","buff:42"]}}`)
+	if !c.Notifications.Buffs || !slices.Equal(c.Notifications.SilencedBuffs, []string{"category:food", "buff:42"}) {
+		t.Fatalf("buff settings = %+v", c.Notifications)
+	}
+	s := loadSettings(path, testLogger())
+	s.Update(func(c *Config) {
+		c.Notifications.Buffs = true
+		c.Notifications.SilencedBuffs = []string{"buff:7"}
+	})
+	reloaded := loadSettings(path, testLogger()).Get()
+	if !reloaded.Notifications.Buffs || !slices.Equal(reloaded.Notifications.SilencedBuffs, []string{"buff:7"}) {
+		t.Fatalf("buff round trip = %+v", reloaded.Notifications)
+	}
+	if np := reloaded.accountNotificationPrefs(7); !np.Buffs {
+		t.Fatalf("global fallback buff prefs = %+v", np)
+	}
+	// Clearing the filter must survive a restart instead of restoring defaults.
+	s.Update(func(c *Config) { c.Notifications.SilencedBuffs = nil })
+	if got := loadSettings(path, testLogger()).Get().Notifications.SilencedBuffs; len(got) != 0 {
+		t.Fatalf("empty filter after restart = %v", got)
+	}
+}
+
+func TestSettingsAccountBuffDefaultsAndRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	old := `{"version":1,"account_prefs":{"42":{"notifications":{"satiation":false,"satiation_threshold":0},"display":{"show_current":true}}}}`
+	if err := os.WriteFile(path, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := loadSettings(path, testLogger())
+	v := s.Get().AccountPrefs[42]
+	if v.Notifications.Buffs {
+		t.Fatal("account buffs missing from version 1 account prefs = true, want default off")
+	}
+	if v.Notifications.Satiation || v.Notifications.SatiationThreshold != 0 {
+		t.Fatalf("version 1 satiation settings changed: %+v", v.Notifications)
+	}
+	if s.Get().accountNotificationPrefs(42).Buffs {
+		t.Fatal("custom account buff prefs should default off")
+	}
+	s.Update(func(c *Config) {
+		v := c.AccountPrefs[42]
+		v.Notifications.Buffs = true
+		c.AccountPrefs[42] = v
+	})
+	reloaded := loadSettings(path, testLogger()).Get()
+	if !reloaded.accountNotificationPrefs(42).Buffs {
+		t.Fatalf("custom account buff prefs = %+v", reloaded.accountNotificationPrefs(42))
+	}
+	if reloaded.accountNotificationPrefs(7).Buffs {
+		t.Fatal("global fallback buff prefs changed with account settings")
 	}
 }
 

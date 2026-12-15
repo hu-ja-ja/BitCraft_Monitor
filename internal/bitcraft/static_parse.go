@@ -12,6 +12,17 @@ import (
 func ParseStatic(b relay.Batch) *Static {
 	s := newStatic()
 	s.FetchedAt = time.Now().UTC()
+	buffTypes := map[int]string{}
+	for _, t := range b.Tables {
+		if t.Table != "buff_type_desc" {
+			continue
+		}
+		for _, row := range t.Inserts {
+			if id, name, ok := parseNameRow(row, "id"); ok {
+				buffTypes[id] = name
+			}
+		}
+	}
 	for _, t := range b.Tables {
 		for _, row := range t.Inserts {
 			switch t.Table {
@@ -81,8 +92,13 @@ func ParseStatic(b relay.Batch) *Static {
 				name, _ := row["description"].(string)
 				beneficial, _ := relay.ToBool(row["beneficial"])
 				icon, _ := row["icon_asset_name"].(string)
+				typeID, _ := relay.ToInt(row["buff_type_id"])
+				typeName := buffTypes[typeID]
 				s.Buffs[id] = Buff{
 					Name:       name,
+					RawName:    name,
+					BuffType:   typeName,
+					Category:   ClassifyBuff(name, typeName, beneficial),
 					Beneficial: beneficial,
 					Icon:       parseIcon(icon),
 					Stats:      parseBuffStats(row["stats"]),
@@ -107,10 +123,91 @@ func ParseStatic(b relay.Batch) *Static {
 				if id, name, ok := parseNameRow(row, "stat_type"); ok {
 					s.StatNames[id] = name
 				}
+			case "food_desc":
+				itemID, ok := relay.ToInt(row["item_id"])
+				if !ok {
+					continue
+				}
+				for _, buffID := range parseBuffIDs(row["buffs"]) {
+					s.addBuffOrigin(buffID, BuffOrigin{Kind: BuffOriginFood, ID: itemID})
+				}
+			case "equipment_desc":
+				buffID, ok := relay.ToInt(row["equipment_buff_id"])
+				if !ok || buffID == 0 {
+					continue
+				}
+				itemID, _ := relay.ToInt(row["item_id"])
+				chance, _ := relay.ToFloat64(row["equipment_buff_chance_per_hit"])
+				s.addBuffOrigin(buffID, BuffOrigin{Kind: BuffOriginEquipment, ID: itemID, Chance: chance})
+			case "building_buff_desc":
+				buildingID, ok := relay.ToInt(row["building_id"])
+				if !ok {
+					continue
+				}
+				for _, buffID := range parseBuffIDs(row["buffs"]) {
+					s.addBuffOrigin(buffID, BuffOrigin{Kind: BuffOriginBuilding, ID: buildingID})
+				}
+			case "environment_debuff_desc":
+				buffID, ok := relay.ToInt(row["buff_id"])
+				if !ok {
+					continue
+				}
+				name, _ := row["resistance_unmet_text"].(string)
+				s.addBuffOrigin(buffID, BuffOrigin{Kind: BuffOriginEnvironment, Name: name})
+			case "teleport_item_desc":
+				buffID, ok := relay.ToInt(row["buff_id"])
+				if !ok {
+					continue
+				}
+				name, _ := row["name"].(string)
+				s.addBuffOrigin(buffID, BuffOrigin{Kind: BuffOriginItem, Name: name})
+			case "combat_action_desc":
+				name, _ := row["name"].(string)
+				for _, field := range []string{"self_buffs", "target_buffs"} {
+					for _, buffID := range parseBuffIDs(row[field]) {
+						s.addBuffOrigin(buffID, BuffOrigin{Kind: BuffOriginAction, Name: name})
+					}
+				}
+			case "ability_custom_desc":
+				name, _ := row["ability_name"].(string)
+				for _, buffID := range parseBuffIDs(row["buffs"]) {
+					s.addBuffOrigin(buffID, BuffOrigin{Kind: BuffOriginAbility, Name: name})
+				}
 			}
 		}
 	}
 	return s
+}
+
+func (s *Static) addBuffOrigin(buffID int, origin BuffOrigin) {
+	if buffID == 0 {
+		return
+	}
+	s.BuffOrigins[buffID] = append(s.BuffOrigins[buffID], origin)
+}
+
+// parseBuffIDs reads a CsvBuffIdList or one [buff id, payload] pair. The
+// combat action columns hold a single pair while the food, building and
+// ability columns hold a list of pairs.
+func parseBuffIDs(v any) []int {
+	arr, ok := v.([]any)
+	if !ok || len(arr) == 0 {
+		return nil
+	}
+	if id, ok := relay.ToInt(arr[0]); ok {
+		return []int{id}
+	}
+	var out []int
+	for _, raw := range arr {
+		pair, ok := raw.([]any)
+		if !ok || len(pair) == 0 {
+			continue
+		}
+		if id, ok := relay.ToInt(pair[0]); ok {
+			out = append(out, id)
+		}
+	}
+	return out
 }
 
 // parseNameRow reads an id-and-name description row.
