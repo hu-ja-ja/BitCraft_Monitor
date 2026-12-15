@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"strconv"
+	"time"
 )
 
 // Row is one decoded table row. Numbers are json.Number values so that
@@ -21,9 +22,11 @@ type TableUpdate struct {
 	Deletes []uint64
 }
 
-// Batch is a database update or a subscription snapshot.
+// Batch is a database update or a subscription snapshot. At is the server's
+// transaction time for a live update, and zero for a snapshot.
 type Batch struct {
 	Tables []TableUpdate
+	At     time.Time
 }
 
 // RowID reads a row's entity_id.

@@ -28,6 +28,7 @@ type prefs struct {
 	gameLocale  string
 	stamina     bool
 	passive     bool
+	placeable   bool
 	active      bool
 	travel      bool
 	focusGame   bool
@@ -86,6 +87,7 @@ func (a *App) settingsView() {
 			gameLocale:  a.gameLocale.Get(),
 			stamina:     a.notifyStamina.Get(),
 			passive:     a.notifyPassive.Get(),
+			placeable:   a.notifyPlaceable.Get(),
 			active:      a.notifyActive.Get(),
 			travel:      a.notifyTravel.Get(),
 			focusGame:   a.notifyFocus.Get(),
@@ -321,6 +323,7 @@ func (a *App) notificationsTab() {
 		settingsGroup(locales.NotificationsSection(), func() {
 			switchRow(locales.NotifyStamina, a.notifyStamina)
 			switchRow(locales.NotifyPassive, a.notifyPassive)
+			switchRow(locales.NotifyPlaceable, a.notifyPlaceable)
 			switchRow(locales.NotifyActive, a.notifyActive)
 			switchRow(locales.NotifyTravel, a.notifyTravel)
 		})

@@ -12,6 +12,7 @@ type EventKind int
 const (
 	EventStaminaFull EventKind = iota
 	EventPassiveDone
+	EventPlaceableGrown
 	EventCraftDone
 	EventGatherDone
 	EventTravelDone
@@ -22,6 +23,7 @@ type Event struct {
 	Kind         EventKind
 	AccountID    uint64
 	RecipeID     int
+	PlaceableID  int
 	Building     uint64
 	BuildingName string
 	TargetName   string
@@ -37,10 +39,30 @@ type passiveCandidate struct {
 	recipe       int
 }
 
-// DetectEvents turns one transaction's row changes into notifications.
+type placeableKey struct {
+	account     uint64
+	placeableID int
+}
+
+// DetectEvents turns one transaction's row changes into notifications. now
+// is the transaction time when the relay provides it.
 func DetectEvents(changes []Change, st *Store, static *Static, tracked map[uint64]bool, now time.Time) []Event {
 	var events []Event
 	passive := map[[2]uint64]*passiveCandidate{}
+	placeableRows := map[uint64]relay.Row{}
+	for _, ch := range changes {
+		if ch.Table != "placeable_state" {
+			continue
+		}
+		row := ch.After
+		if row == nil {
+			row = ch.Before
+		}
+		if row != nil {
+			placeableRows[ch.Key] = row
+		}
+	}
+	placeables := map[placeableKey]int{}
 
 	for _, ch := range changes {
 		switch ch.Table {
@@ -82,6 +104,34 @@ func DetectEvents(changes []Change, st *Store, static *Static, tracked map[uint6
 					recipe:       recipe,
 				}
 			}
+
+		case "placeable_growth_timer":
+			if ch.After != nil || ch.Before == nil {
+				continue
+			}
+			entityID, ok := relay.ToUint64(ch.Before["entity_id"])
+			if !ok {
+				continue
+			}
+			micros, ok := scheduleAtMicros(ch.Before["scheduled_at"])
+			if !ok || now.Before(time.UnixMicro(micros)) {
+				continue
+			}
+			row := placeableRows[entityID]
+			if row == nil {
+				if r, ok := st.Row("placeable_state", entityID); ok {
+					row = r
+				}
+			}
+			if row == nil {
+				continue
+			}
+			owner, _ := relay.ToUint64(row["owner_entity_id"])
+			if !tracked[owner] {
+				continue
+			}
+			placeableID, _ := relay.ToInt(row["placeable_id"])
+			placeables[placeableKey{account: owner, placeableID: placeableID}]++
 
 		case "progressive_action_state":
 			row := ch.After
@@ -174,6 +224,14 @@ func DetectEvents(changes []Change, st *Store, static *Static, tracked map[uint6
 			Building:     c.building,
 			BuildingName: c.buildingName,
 			Count:        completedPassives(st, c.account, c.recipe),
+		})
+	}
+	for p, count := range placeables {
+		events = append(events, Event{
+			Kind:        EventPlaceableGrown,
+			AccountID:   p.account,
+			PlaceableID: p.placeableID,
+			Count:       count,
 		})
 	}
 	return events

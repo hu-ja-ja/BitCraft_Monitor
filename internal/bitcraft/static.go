@@ -54,15 +54,16 @@ type Buff struct {
 
 // Static is the game data downloaded from the relay's desc tables.
 type Static struct {
-	FetchedAt time.Time        `json:"fetched_at"`
-	Recipes   map[int]Recipe   `json:"recipes"`
-	Items     map[int]string   `json:"items"`
-	Cargo     map[int]string   `json:"cargo"`
-	Buildings map[int]string   `json:"buildings"`
-	Resources map[int]Resource `json:"resources"`
-	Buffs     map[int]Buff     `json:"buffs"`
-	Enemies   map[int]string   `json:"enemies"`
-	StatNames map[int]string   `json:"stat_names"`
+	FetchedAt  time.Time        `json:"fetched_at"`
+	Recipes    map[int]Recipe   `json:"recipes"`
+	Items      map[int]string   `json:"items"`
+	Cargo      map[int]string   `json:"cargo"`
+	Buildings  map[int]string   `json:"buildings"`
+	Placeables map[int]string   `json:"placeables"`
+	Resources  map[int]Resource `json:"resources"`
+	Buffs      map[int]Buff     `json:"buffs"`
+	Enemies    map[int]string   `json:"enemies"`
+	StatNames  map[int]string   `json:"stat_names"`
 }
 
 // LoadStatic reads a cached static snapshot.
@@ -86,6 +87,9 @@ func LoadStatic(path string) (*Static, error) {
 	}
 	if s.Buildings == nil {
 		s.Buildings = map[int]string{}
+	}
+	if s.Placeables == nil {
+		s.Placeables = map[int]string{}
 	}
 	if s.Resources == nil {
 		s.Resources = map[int]Resource{}
@@ -188,6 +192,14 @@ func (s *Static) BuildingName(descID int) string {
 	return s.Buildings[descID]
 }
 
+// PlaceableName returns a placeable description's name.
+func (s *Static) PlaceableName(id int) string {
+	if s == nil {
+		return ""
+	}
+	return s.Placeables[id]
+}
+
 // Resource returns a resource description.
 func (s *Static) Resource(id int) (Resource, bool) {
 	if s == nil {
@@ -255,6 +267,12 @@ func (s *Static) Localized(tr func(string) string) *Static {
 			out.Buildings[id] = tr(name)
 		}
 	}
+	if s.Placeables != nil {
+		out.Placeables = make(map[int]string, len(s.Placeables))
+		for id, name := range s.Placeables {
+			out.Placeables[id] = tr(name)
+		}
+	}
 	if s.Resources != nil {
 		out.Resources = make(map[int]Resource, len(s.Resources))
 		for id, r := range s.Resources {
@@ -287,15 +305,16 @@ func (s *Static) Localized(tr func(string) string) *Static {
 // ParseStatic trims a static desc snapshot.
 func ParseStatic(b relay.Batch) *Static {
 	s := &Static{
-		FetchedAt: time.Now().UTC(),
-		Recipes:   map[int]Recipe{},
-		Items:     map[int]string{},
-		Cargo:     map[int]string{},
-		Buildings: map[int]string{},
-		Resources: map[int]Resource{},
-		Buffs:     map[int]Buff{},
-		Enemies:   map[int]string{},
-		StatNames: map[int]string{},
+		FetchedAt:  time.Now().UTC(),
+		Recipes:    map[int]Recipe{},
+		Items:      map[int]string{},
+		Cargo:      map[int]string{},
+		Buildings:  map[int]string{},
+		Placeables: map[int]string{},
+		Resources:  map[int]Resource{},
+		Buffs:      map[int]Buff{},
+		Enemies:    map[int]string{},
+		StatNames:  map[int]string{},
 	}
 	for _, t := range b.Tables {
 		for _, row := range t.Inserts {
@@ -339,6 +358,14 @@ func ParseStatic(b relay.Batch) *Static {
 				}
 				if name, ok := row["name"].(string); ok {
 					s.Buildings[id] = name
+				}
+			case "placeable_desc":
+				id, ok := relay.ToInt(row["id"])
+				if !ok {
+					continue
+				}
+				if name, ok := row["name"].(string); ok {
+					s.Placeables[id] = name
 				}
 			case "resource_desc":
 				id, ok := relay.ToInt(row["id"])
@@ -460,6 +487,7 @@ func FetchStatic(ctx context.Context, wsURL string, log *slog.Logger) (*Static, 
 		"SELECT * FROM item_desc",
 		"SELECT * FROM cargo_desc",
 		"SELECT * FROM building_desc",
+		"SELECT * FROM placeable_desc",
 		"SELECT * FROM resource_desc",
 		"SELECT * FROM buff_desc",
 		"SELECT * FROM enemy_desc",
@@ -475,6 +503,6 @@ func FetchStatic(ctx context.Context, wsURL string, log *slog.Logger) (*Static, 
 	if len(s.Recipes) == 0 {
 		return nil, fmt.Errorf("static data: no recipes received")
 	}
-	log.Info("static data fetched", "recipes", len(s.Recipes), "items", len(s.Items), "buildings", len(s.Buildings), "resources", len(s.Resources), "buffs", len(s.Buffs), "enemies", len(s.Enemies), "stats", len(s.StatNames))
+	log.Info("static data fetched", "recipes", len(s.Recipes), "items", len(s.Items), "buildings", len(s.Buildings), "placeables", len(s.Placeables), "resources", len(s.Resources), "buffs", len(s.Buffs), "enemies", len(s.Enemies), "stats", len(s.StatNames))
 	return s, nil
 }

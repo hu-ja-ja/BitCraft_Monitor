@@ -284,9 +284,22 @@ func (a *App) accountCard(v bitcraft.AccountView) {
 				}
 			}
 
+			if len(v.Placeables) > 0 {
+				ui.Text(locales.PlaceablesLabel()).Style(labelStyle)
+				for i, p := range v.Placeables {
+					if i >= 2 {
+						break
+					}
+					placeableRow(p)
+				}
+				if len(v.Placeables) > 2 {
+					ui.Text(locales.MoreItems(len(v.Placeables) - 2)).Style(faintStyle)
+				}
+			}
+
 			if v.Travel != nil && v.Travel.Walking {
 				ui.Text(locales.WalkingLabel).Style(labelStyle)
-			} else if v.Current == nil && len(v.Passive) == 0 {
+			} else if v.Current == nil && len(v.Passive) == 0 && len(v.Placeables) == 0 {
 				ui.Text(locales.Idle).Style(faintStyle)
 			}
 
@@ -596,6 +609,35 @@ func passiveCraft(c bitcraft.PassiveCraft) {
 			ui.Text(c.Building).Style(faintStyle, s.SingleLine(true))
 		}
 	})
+}
+
+func placeableRow(p bitcraft.Placeable) {
+	ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+		ui.Text(placeableNameOr(p.Name, p.PlaceableID)).Style(s.Grow(1), s.SingleLine(true))
+		if p.Count > 1 {
+			ui.Text("×"+strconv.Itoa(p.Count)).Style(faintStyle, s.NoWrap(true))
+		}
+		ui.Text(placeableStatus(p)).Style(s.Dynamic(func() s.Attr {
+			if p.Remaining > 0 {
+				return s.Of(monoStyle, s.TextColor(cAccent))
+			}
+			return s.Of(monoStyle, s.TextColor(cSuccess))
+		}))
+	})
+}
+
+func placeableStatus(p bitcraft.Placeable) string {
+	if p.Remaining > 0 {
+		return shortDuration(p.Remaining)
+	}
+	return locales.Ready()
+}
+
+func placeableNameOr(name string, id int) string {
+	if name != "" {
+		return name
+	}
+	return locales.PlaceableFallback(strconv.Itoa(id))
 }
 
 func (a *App) overlayFooter() {

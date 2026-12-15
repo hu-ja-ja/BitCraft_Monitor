@@ -274,6 +274,18 @@ func (msgs Messages) PassiveLabel() string {
 	return Catalog.Format(msgs.locale, "passiveLabel", nil)
 }
 
+// PlaceablesLabel says "PLACEABLES"
+// in the language the app shows.
+func PlaceablesLabel() string {
+	return i18n.Say(func(l string) string { return In(l).PlaceablesLabel() })
+}
+
+// PlaceablesLabel says "PLACEABLES"
+// in the language of msgs.
+func (msgs Messages) PlaceablesLabel() string {
+	return Catalog.Format(msgs.locale, "placeablesLabel", nil)
+}
+
 // CurrentActionLabel says "CURRENT ACTION"
 // in the language the app shows.
 func CurrentActionLabel() string {
@@ -538,6 +550,18 @@ func (msgs Messages) RecipeFallback(id string) string {
 	return Catalog.Format(msgs.locale, "recipeFallback", map[string]any{"id": id})
 }
 
+// PlaceableFallback says "Placeable {id}"
+// in the language the app shows.
+func PlaceableFallback(id string) string {
+	return i18n.Say(func(l string) string { return In(l).PlaceableFallback(id) })
+}
+
+// PlaceableFallback says "Placeable {id}"
+// in the language of msgs.
+func (msgs Messages) PlaceableFallback(id string) string {
+	return Catalog.Format(msgs.locale, "placeableFallback", map[string]any{"id": id})
+}
+
 // StationFallback says "Unknown station"
 // in the language the app shows.
 func StationFallback() string {
@@ -608,6 +632,42 @@ func NotifyPassiveBodyMany(name string, building string, recipe string, count in
 // in the language of msgs.
 func (msgs Messages) NotifyPassiveBodyMany(name string, building string, recipe string, count int) string {
 	return Catalog.Format(msgs.locale, "notifyPassiveBodyMany", map[string]any{"name": name, "building": building, "recipe": recipe, "count": count})
+}
+
+// NotifyPlaceableTitle says "Growth finished"
+// in the language the app shows.
+func NotifyPlaceableTitle() string {
+	return i18n.Say(func(l string) string { return In(l).NotifyPlaceableTitle() })
+}
+
+// NotifyPlaceableTitle says "Growth finished"
+// in the language of msgs.
+func (msgs Messages) NotifyPlaceableTitle() string {
+	return Catalog.Format(msgs.locale, "notifyPlaceableTitle", nil)
+}
+
+// NotifyPlaceableBodyOne says "{name}: {placeable} finished growing"
+// in the language the app shows.
+func NotifyPlaceableBodyOne(name string, placeable string) string {
+	return i18n.Say(func(l string) string { return In(l).NotifyPlaceableBodyOne(name, placeable) })
+}
+
+// NotifyPlaceableBodyOne says "{name}: {placeable} finished growing"
+// in the language of msgs.
+func (msgs Messages) NotifyPlaceableBodyOne(name string, placeable string) string {
+	return Catalog.Format(msgs.locale, "notifyPlaceableBodyOne", map[string]any{"name": name, "placeable": placeable})
+}
+
+// NotifyPlaceableBodyMany says "{name}: {placeable} finished growing, {count, plural, one {# placeable} other {# placeables}}"
+// in the language the app shows.
+func NotifyPlaceableBodyMany(name string, placeable string, count int) string {
+	return i18n.Say(func(l string) string { return In(l).NotifyPlaceableBodyMany(name, placeable, count) })
+}
+
+// NotifyPlaceableBodyMany says "{name}: {placeable} finished growing, {count, plural, one {# placeable} other {# placeables}}"
+// in the language of msgs.
+func (msgs Messages) NotifyPlaceableBodyMany(name string, placeable string, count int) string {
+	return Catalog.Format(msgs.locale, "notifyPlaceableBodyMany", map[string]any{"name": name, "placeable": placeable, "count": count})
 }
 
 // NotifyActiveTitle says "Action finished"
@@ -922,6 +982,18 @@ func (msgs Messages) NotifyPassive() string {
 	return Catalog.Format(msgs.locale, "notifyPassive", nil)
 }
 
+// NotifyPlaceable says "Placeables finished growing"
+// in the language the app shows.
+func NotifyPlaceable() string {
+	return i18n.Say(func(l string) string { return In(l).NotifyPlaceable() })
+}
+
+// NotifyPlaceable says "Placeables finished growing"
+// in the language of msgs.
+func (msgs Messages) NotifyPlaceable() string {
+	return Catalog.Format(msgs.locale, "notifyPlaceable", nil)
+}
+
 // NotifyActive says "Action finished"
 // in the language the app shows.
 func NotifyActive() string {
@@ -1222,13 +1294,13 @@ func (msgs Messages) GameDataLanguageLabel() string {
 	return Catalog.Format(msgs.locale, "gameDataLanguageLabel", nil)
 }
 
-// GameDataLanguageHint says "Uses the game's official translations for the names of items, cargo, resources, recipes, buildings, buffs and creatures."
+// GameDataLanguageHint says "Uses the game's official translations for the names of items, cargo, resources, recipes, buildings, placeables, buffs…"
 // in the language the app shows.
 func GameDataLanguageHint() string {
 	return i18n.Say(func(l string) string { return In(l).GameDataLanguageHint() })
 }
 
-// GameDataLanguageHint says "Uses the game's official translations for the names of items, cargo, resources, recipes, buildings, buffs and creatures."
+// GameDataLanguageHint says "Uses the game's official translations for the names of items, cargo, resources, recipes, buildings, placeables, buffs…"
 // in the language of msgs.
 func (msgs Messages) GameDataLanguageHint() string {
 	return Catalog.Format(msgs.locale, "gameDataLanguageHint", nil)

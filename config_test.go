@@ -88,13 +88,20 @@ func TestSettingsFocusGameDefaultsAndRoundTrip(t *testing.T) {
 	if !c.Notifications.FocusGame {
 		t.Fatalf("focus_game missing from old config = false, want default true")
 	}
+	if !c.Notifications.Placeable {
+		t.Fatalf("placeable missing from old config = false, want default true")
+	}
 	if len(c.Accounts) != 1 || c.Accounts[0].WindowKey != "" {
 		t.Fatalf("accounts = %+v", c.Accounts)
 	}
 	s := loadSettings(path, testLogger())
-	s.Update(func(c *Config) { c.Notifications.FocusGame = false })
-	if got := loadSettings(path, testLogger()).Get().Notifications.FocusGame; got {
-		t.Fatalf("focus_game explicit false = true")
+	s.Update(func(c *Config) {
+		c.Notifications.FocusGame = false
+		c.Notifications.Placeable = false
+	})
+	c = loadSettings(path, testLogger()).Get()
+	if c.Notifications.FocusGame || c.Notifications.Placeable {
+		t.Fatalf("explicit false = %+v", c.Notifications)
 	}
 	s.SetAccounts([]bitcraft.Account{{EntityID: 42, Username: "A", Region: 12, WindowKey: "bitcraft1"}})
 	if got := loadSettings(path, testLogger()).Get().Accounts[0].WindowKey; got != "bitcraft1" {

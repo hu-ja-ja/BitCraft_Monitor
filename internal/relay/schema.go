@@ -60,6 +60,8 @@ var fallbackColumns = map[string][]string{
 	"resource_health_state":    {"entity_id", "health"},
 	"resource_state":           {"entity_id", "resource_id", "direction_index"},
 	"building_state":           {"entity_id", "claim_entity_id", "direction_index", "building_description_id", "constructed_by_player_entity_id"},
+	"placeable_state":          {"entity_id", "owner_entity_id", "placeable_id", "direction_index"},
+	"placeable_growth_timer":   {"scheduled_id", "scheduled_at", "entity_id", "growth_recipe_id"},
 }
 
 var fallbackPK = map[string]int{
@@ -77,6 +79,8 @@ var fallbackPK = map[string]int{
 	"resource_health_state":    0,
 	"resource_state":           0,
 	"building_state":           0,
+	"placeable_state":          0,
+	"placeable_growth_timer":   0,
 }
 
 func fallbackSchema() *Schema {

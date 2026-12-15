@@ -22,6 +22,22 @@ func TestSubscriptionErrorEndsConnection(t *testing.T) {
 	}
 }
 
+func TestTransactionUpdateTime(t *testing.T) {
+	c := &Client{}
+	var got Batch
+	c.OnUpdate = func(b Batch) { got = b }
+	_, err := c.handle([]byte(`{"TransactionUpdate":{
+		"status":{"Committed":{"tables":[]}},
+		"timestamp":{"__timestamp_micros_since_unix_epoch__":1797348078805195}
+	}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.At.UnixMicro() != 1797348078805195 {
+		t.Fatalf("transaction time = %v", got.At)
+	}
+}
+
 func TestPingLoopMeasuresRoundTrip(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		conn, err := websocket.Accept(w, r, nil)

@@ -3,6 +3,7 @@ package bitcraft
 import (
 	"encoding/json"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -233,6 +234,78 @@ func TestBuildAccountViewPassiveMerge(t *testing.T) {
 	}
 }
 
+func scheduleAt(t time.Time) []any {
+	return []any{json.Number("1"), map[string]any{
+		"__timestamp_micros_since_unix_epoch__": json.Number(strconv.FormatInt(t.UnixMicro(), 10)),
+	}}
+}
+
+func TestBuildAccountViewPlaceables(t *testing.T) {
+	now := time.Unix(1000, 0)
+	placeable := func(entity, owner uint64, id int) relay.Row {
+		return row("entity_id", json.Number(strconv.FormatUint(entity, 10)),
+			"owner_entity_id", json.Number(strconv.FormatUint(owner, 10)),
+			"placeable_id", json.Number(strconv.Itoa(id)))
+	}
+	timer := func(scheduledID, entity uint64, eta time.Time) relay.Row {
+		return row("scheduled_id", json.Number(strconv.FormatUint(scheduledID, 10)),
+			"entity_id", json.Number(strconv.FormatUint(entity, 10)),
+			"scheduled_at", scheduleAt(eta))
+	}
+	s := NewStore()
+	s.Replace(relay.Batch{Tables: []relay.TableUpdate{
+		{Table: "player_state", Inserts: []relay.Row{row("entity_id", 7, "signed_in", true)}},
+		{Table: "placeable_state", Inserts: []relay.Row{
+			placeable(1, 7, 10),
+			placeable(2, 7, 10),
+			placeable(3, 7, 10),
+			placeable(4, 7, 20),
+			placeable(5, 8, 10),
+			placeable(6, 7, 30), // no growth timer
+		}},
+		{Table: "placeable_growth_timer", Inserts: []relay.Row{
+			timer(100, 1, now.Add(30*time.Second)),
+			timer(101, 2, now.Add(10*time.Second)),
+			timer(102, 3, now.Add(50*time.Second)),
+			timer(103, 4, now.Add(20*time.Second)),
+			timer(104, 5, now.Add(5*time.Second)),
+		}},
+	}})
+	static := &Static{Placeables: map[int]string{10: "Tomato", 20: "Pumpkin", 30: "Rock"}}
+	v := BuildAccountView(Account{EntityID: 7, Username: "X"}, s, static, "", now)
+	if len(v.Placeables) != 2 {
+		t.Fatalf("placeables = %+v", v.Placeables)
+	}
+	if p := v.Placeables[0]; p.PlaceableID != 20 || p.Name != "Pumpkin" || p.Count != 1 || p.Remaining != 20*time.Second {
+		t.Fatalf("first placeable = %+v", p)
+	}
+	if p := v.Placeables[1]; p.PlaceableID != 10 || p.Name != "Tomato" || p.Count != 3 || p.Remaining != 50*time.Second {
+		t.Fatalf("merged placeable = %+v", p)
+	}
+}
+
+func TestPlaceableIDs(t *testing.T) {
+	s := NewStore()
+	s.Replace(relay.Batch{Tables: []relay.TableUpdate{
+		{Table: "placeable_state", Inserts: []relay.Row{
+			row("entity_id", 11, "owner_entity_id", 7, "placeable_id", 10),
+			row("entity_id", 12, "owner_entity_id", 7, "placeable_id", 10),
+			row("entity_id", 9, "owner_entity_id", 8, "placeable_id", 10),
+		}},
+	}})
+	r := &Region{accounts: []Account{{EntityID: 7}}, store: s}
+	if got := r.placeableIDs(); len(got) != 2 || got[0] != 11 || got[1] != 12 {
+		t.Fatalf("placeable ids = %v", got)
+	}
+	q := strings.Join(r.queries(), "\n")
+	if !strings.Contains(q, "SELECT * FROM placeable_state WHERE owner_entity_id = 7") {
+		t.Fatalf("queries missing placeable_state: %s", q)
+	}
+	if !strings.Contains(q, "SELECT * FROM placeable_growth_timer WHERE entity_id = 11 OR entity_id = 12") {
+		t.Fatalf("queries missing placeable_growth_timer: %s", q)
+	}
+}
+
 func TestRecipeName(t *testing.T) {
 	s := &Static{
 		Recipes: map[int]Recipe{
@@ -262,13 +335,14 @@ func TestRecipeName(t *testing.T) {
 
 func TestStaticLocalized(t *testing.T) {
 	s := &Static{
-		Recipes:   map[int]Recipe{1: {ID: 1, Name: "Craft {0}", Outputs: []Stack{{ItemID: 10}}}},
-		Items:     map[int]string{10: "Fiber"},
-		Buildings: map[int]string{2: "Loom"},
-		Resources: map[int]Resource{3: {Name: "Oak"}},
-		Buffs:     map[int]Buff{4: {Name: "Haste", Beneficial: true, Icon: 0x35, Stats: []BuffStat{{Type: 15, Value: 0.084, Percent: true}}}},
-		Enemies:   map[int]string{5: "Wolf"},
-		StatNames: map[int]string{15: "Crafting Speed"},
+		Recipes:    map[int]Recipe{1: {ID: 1, Name: "Craft {0}", Outputs: []Stack{{ItemID: 10}}}},
+		Items:      map[int]string{10: "Fiber"},
+		Buildings:  map[int]string{2: "Loom"},
+		Placeables: map[int]string{6: "Tomato"},
+		Resources:  map[int]Resource{3: {Name: "Oak"}},
+		Buffs:      map[int]Buff{4: {Name: "Haste", Beneficial: true, Icon: 0x35, Stats: []BuffStat{{Type: 15, Value: 0.084, Percent: true}}}},
+		Enemies:    map[int]string{5: "Wolf"},
+		StatNames:  map[int]string{15: "Crafting Speed"},
 	}
 	tr := func(v string) string {
 		switch v {
@@ -278,6 +352,8 @@ func TestStaticLocalized(t *testing.T) {
 			return "繊維"
 		case "Loom":
 			return "織機"
+		case "Tomato":
+			return "トマト"
 		case "Oak":
 			return "オーク"
 		case "Haste":
@@ -295,6 +371,12 @@ func TestStaticLocalized(t *testing.T) {
 	}
 	if got := l.BuildingName(2); got != "織機" {
 		t.Fatalf("building = %q", got)
+	}
+	if got := l.PlaceableName(6); got != "トマト" {
+		t.Fatalf("placeable = %q", got)
+	}
+	if got := s.PlaceableName(6); got != "Tomato" {
+		t.Fatalf("source placeable = %q", got)
 	}
 	if got, _ := l.Resource(3); got.Name != "オーク" {
 		t.Fatalf("resource = %+v", got)
@@ -343,6 +425,19 @@ func TestParseStaticBuffsEnemies(t *testing.T) {
 	}
 	if got := s.EnemyName(3); got != "Sagi Bird" {
 		t.Fatalf("enemy = %q", got)
+	}
+}
+
+func TestParseStaticPlaceables(t *testing.T) {
+	b := relay.Batch{Tables: []relay.TableUpdate{{
+		Table: "placeable_desc",
+		Inserts: []relay.Row{
+			row("id", 473470491, "name", "Growing Tropical Coconut Tree"),
+		},
+	}}}
+	s := ParseStatic(b)
+	if got := s.PlaceableName(473470491); got != "Growing Tropical Coconut Tree" {
+		t.Fatalf("placeable = %q", got)
 	}
 }
 

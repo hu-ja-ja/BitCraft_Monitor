@@ -311,7 +311,8 @@ func (c *Client) handle(data []byte) (bool, error) {
 	}
 	if raw, ok := envelope["TransactionUpdate"]; ok {
 		var msg struct {
-			Status map[string]json.RawMessage `json:"status"`
+			Status    map[string]json.RawMessage `json:"status"`
+			Timestamp json.RawMessage            `json:"timestamp"`
 		}
 		if err := json.Unmarshal(raw, &msg); err != nil {
 			return false, err
@@ -331,12 +332,25 @@ func (c *Client) handle(data []byte) (bool, error) {
 			return false, err
 		}
 		if c.OnUpdate != nil {
-			c.OnUpdate(Batch{Tables: batch})
+			c.OnUpdate(Batch{Tables: batch, At: transactionTime(msg.Timestamp)})
 		}
 		return false, nil
 	}
 	c.Log.Debug("relay message", "region", c.Region, "keys", keys(envelope))
 	return false, nil
+}
+
+func transactionTime(raw json.RawMessage) time.Time {
+	if len(raw) == 0 {
+		return time.Time{}
+	}
+	var ts struct {
+		Micros int64 `json:"__timestamp_micros_since_unix_epoch__"`
+	}
+	if err := json.Unmarshal(raw, &ts); err != nil || ts.Micros <= 0 {
+		return time.Time{}
+	}
+	return time.UnixMicro(ts.Micros)
 }
 
 func keys[V any](m map[string]V) []string {

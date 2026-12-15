@@ -76,11 +76,12 @@ type App struct {
 	buffFadeSeq  int
 	buffTipAlpha float64
 
-	notifyStamina *ui.Signal[bool]
-	notifyPassive *ui.Signal[bool]
-	notifyActive  *ui.Signal[bool]
-	notifyTravel  *ui.Signal[bool]
-	notifyFocus   *ui.Signal[bool]
+	notifyStamina   *ui.Signal[bool]
+	notifyPassive   *ui.Signal[bool]
+	notifyPlaceable *ui.Signal[bool]
+	notifyActive    *ui.Signal[bool]
+	notifyTravel    *ui.Signal[bool]
+	notifyFocus     *ui.Signal[bool]
 
 	windowKeys map[uint64]*ui.Signal[string]
 
@@ -153,12 +154,13 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 		gameLocale:       ui.NewSignal(c.GameLocale),
 		buffTip:          ui.NewSignalFunc(buffTip{}, nil),
 
-		notifyStamina: ui.NewSignal(c.Notifications.Stamina),
-		notifyPassive: ui.NewSignal(c.Notifications.Passive),
-		notifyActive:  ui.NewSignal(c.Notifications.Active),
-		notifyTravel:  ui.NewSignal(c.Notifications.Travel),
-		notifyFocus:   ui.NewSignal(c.Notifications.FocusGame),
-		windowKeys:    map[uint64]*ui.Signal[string]{},
+		notifyStamina:   ui.NewSignal(c.Notifications.Stamina),
+		notifyPassive:   ui.NewSignal(c.Notifications.Passive),
+		notifyPlaceable: ui.NewSignal(c.Notifications.Placeable),
+		notifyActive:    ui.NewSignal(c.Notifications.Active),
+		notifyTravel:    ui.NewSignal(c.Notifications.Travel),
+		notifyFocus:     ui.NewSignal(c.Notifications.FocusGame),
+		windowKeys:      map[uint64]*ui.Signal[string]{},
 
 		searchQuery:   ui.NewSignal(""),
 		searchResults: ui.NewSignalFunc([]bitcraft.Player(nil), nil),
@@ -406,6 +408,12 @@ func desiredOverlayHeight(accs []bitcraft.AccountView, health bool) int {
 		}
 		if n := len(v.Passive); n > 0 {
 			h += 20 + 34*min(n, 2)
+			if n > 2 {
+				h += 14
+			}
+		}
+		if n := len(v.Placeables); n > 0 {
+			h += 20 + 22*min(n, 2)
 			if n > 2 {
 				h += 14
 			}
@@ -769,6 +777,7 @@ func (a *App) persistPrefs() {
 		c.Notifications = NotificationPrefs{
 			Stamina:   a.notifyStamina.Peek(),
 			Passive:   a.notifyPassive.Peek(),
+			Placeable: a.notifyPlaceable.Peek(),
 			Active:    a.notifyActive.Peek(),
 			Travel:    a.notifyTravel.Peek(),
 			FocusGame: a.notifyFocus.Peek(),
@@ -880,6 +889,21 @@ func (a *App) onEvents(events []bitcraft.Event) {
 				a.notify(id,
 					locales.NotifyPassiveTitle(),
 					locales.NotifyPassiveBodyOne(name, building, recipe), e.AccountID)
+			}
+		case bitcraft.EventPlaceableGrown:
+			if !cfg.Notifications.Placeable {
+				continue
+			}
+			placeable := placeableName(st, e.PlaceableID)
+			id := "bc/placeable/" + strconv.FormatUint(e.AccountID, 10) + "/" + strconv.Itoa(e.PlaceableID)
+			if e.Count > 1 {
+				a.notify(id,
+					locales.NotifyPlaceableTitle(),
+					locales.NotifyPlaceableBodyMany(name, placeable, e.Count), e.AccountID)
+			} else {
+				a.notify(id,
+					locales.NotifyPlaceableTitle(),
+					locales.NotifyPlaceableBodyOne(name, placeable), e.AccountID)
 			}
 		case bitcraft.EventCraftDone:
 			if !cfg.Notifications.Active {
@@ -1154,6 +1178,13 @@ func recipeName(st *bitcraft.Static, id int) string {
 		}
 	}
 	return locales.RecipeFallback(strconv.Itoa(id))
+}
+
+func placeableName(st *bitcraft.Static, id int) string {
+	if n := st.PlaceableName(id); n != "" {
+		return n
+	}
+	return locales.PlaceableFallback(strconv.Itoa(id))
 }
 
 func fmtNum(v float64) string {

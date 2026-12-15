@@ -26,6 +26,7 @@ type Config struct {
 type NotificationPrefs struct {
 	Stamina   bool `json:"stamina"`
 	Passive   bool `json:"passive"`
+	Placeable bool `json:"placeable"`
 	Active    bool `json:"active"`
 	Travel    bool `json:"travel"`
 	FocusGame bool `json:"focus_game"`
@@ -44,7 +45,7 @@ type PanelPrefs struct {
 
 func defaultConfig() Config {
 	return Config{
-		Notifications: NotificationPrefs{Stamina: true, Passive: true, Active: true, Travel: true, FocusGame: true},
+		Notifications: NotificationPrefs{Stamina: true, Passive: true, Placeable: true, Active: true, Travel: true, FocusGame: true},
 		Panel:         PanelPrefs{Opacity: 0.82, AlwaysOnTop: true, Health: true},
 		GameLocale:    "en",
 	}

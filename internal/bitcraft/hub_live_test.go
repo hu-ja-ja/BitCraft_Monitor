@@ -41,13 +41,16 @@ func TestLiveHub(t *testing.T) {
 		s := h.Snapshot()
 		if len(s.Accounts) == 1 && s.Accounts[0].HasData {
 			a := s.Accounts[0]
-			t.Logf("relay=%v static=%d account=%s region=%d online=%v hp=%.0f/%.0f stamina=%.0f/%.0f passive=%d",
-				s.Relay, s.Static, a.Username, a.Region, a.Online, a.Health, a.MaxHealth, a.Stamina, a.MaxStamina, len(a.Passive))
+			t.Logf("relay=%v static=%d account=%s region=%d online=%v hp=%.0f/%.0f stamina=%.0f/%.0f passive=%d placeables=%d",
+				s.Relay, s.Static, a.Username, a.Region, a.Online, a.Health, a.MaxHealth, a.Stamina, a.MaxStamina, len(a.Passive), len(a.Placeables))
 			if a.Current != nil {
 				t.Logf("current: type=%d name=%s progress=%.0f/%.0f", a.Current.ActionType, a.Current.Name, a.Current.Value, a.Current.Max)
 			}
 			for _, c := range a.Passive {
 				t.Logf("passive: %s at %s status=%d eta=%s", c.Name, c.Building, c.Status, c.ETA.Format(time.RFC3339))
+			}
+			for _, p := range a.Placeables {
+				t.Logf("placeable: %s id=%d count=%d remaining=%s", p.Name, p.PlaceableID, p.Count, p.Remaining)
 			}
 			if st, err := h.StaticStatus(); st == StaticReady || st == StaticFailed {
 				t.Logf("static state=%d err=%v", st, err)

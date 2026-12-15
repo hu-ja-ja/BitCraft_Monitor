@@ -21,16 +21,17 @@ type Region struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	mu        sync.Mutex
-	accounts  []Account
-	store     *Store
-	client    *relay.Client
-	stats     *relay.Stats
-	live      bool
-	synced    bool
-	buildings []uint64
-	resources []uint64
-	enemies   []uint64
+	mu         sync.Mutex
+	accounts   []Account
+	store      *Store
+	client     *relay.Client
+	stats      *relay.Stats
+	live       bool
+	synced     bool
+	buildings  []uint64
+	placeables []uint64
+	resources  []uint64
+	enemies    []uint64
 
 	reloadMu   sync.Mutex
 	reloading  bool
@@ -191,6 +192,7 @@ func (r *Region) queries() []string {
 		"SELECT * FROM mobile_entity_state WHERE " + idCondition("entity_id", ids),
 		"SELECT * FROM character_stats_state WHERE " + idCondition("entity_id", ids),
 		"SELECT * FROM passive_craft_state WHERE " + idCondition("owner_entity_id", ids),
+		"SELECT * FROM placeable_state WHERE " + idCondition("owner_entity_id", ids),
 		"SELECT * FROM player_action_state WHERE " + idCondition("entity_id", ids),
 		"SELECT * FROM mounting_state WHERE " + idCondition("entity_id", ids),
 		"SELECT * FROM active_buff_state WHERE " + idCondition("entity_id", ids),
@@ -200,6 +202,9 @@ func (r *Region) queries() []string {
 			"SELECT * FROM building_state WHERE "+idCondition("entity_id", b),
 			"SELECT * FROM progressive_action_state WHERE "+idCondition("building_entity_id", b),
 		)
+	}
+	if p := r.placeableIDs(); len(p) > 0 {
+		q = append(q, "SELECT * FROM placeable_growth_timer WHERE "+idCondition("entity_id", p))
 	}
 	if res := r.resourceIDs(); len(res) > 0 {
 		q = append(q,
@@ -251,6 +256,39 @@ func (r *Region) buildingIDs() []uint64 {
 			if id, ok := relay.ToUint64(target); ok {
 				seen[id] = true
 			}
+		}
+	}
+	ids := make([]uint64, 0, len(seen))
+	for id := range seen {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	return ids
+}
+
+// placeableIDs is the placed objects owned by the tracked accounts.
+func (r *Region) placeableIDs() []uint64 {
+	return r.placeableIDsFor(r.accountSet())
+}
+
+// placeableIDsLocked must be called with r.mu held.
+func (r *Region) placeableIDsLocked() []uint64 {
+	tracked := make(map[uint64]bool, len(r.accounts))
+	for _, a := range r.accounts {
+		tracked[a.EntityID] = true
+	}
+	return r.placeableIDsFor(tracked)
+}
+
+func (r *Region) placeableIDsFor(tracked map[uint64]bool) []uint64 {
+	seen := map[uint64]bool{}
+	for _, row := range r.store.Rows("placeable_state") {
+		owner, ok := relay.ToUint64(row["owner_entity_id"])
+		if !ok || !tracked[owner] {
+			continue
+		}
+		if id, ok := relay.ToUint64(row["entity_id"]); ok {
+			seen[id] = true
 		}
 	}
 	ids := make([]uint64, 0, len(seen))
@@ -342,10 +380,12 @@ func (r *Region) onSnapshot(b relay.Batch) {
 		r.synced = true
 		r.live = true
 		nextB := r.buildingIDsLocked()
+		nextP := r.placeableIDsLocked()
 		nextR := r.resourceIDsLocked()
 		nextE := r.enemyIDsLocked()
-		changed := !slices.Equal(nextB, r.buildings) || !slices.Equal(nextR, r.resources) || !slices.Equal(nextE, r.enemies)
+		changed := !slices.Equal(nextB, r.buildings) || !slices.Equal(nextP, r.placeables) || !slices.Equal(nextR, r.resources) || !slices.Equal(nextE, r.enemies)
 		r.buildings = nextB
+		r.placeables = nextP
 		r.resources = nextR
 		r.enemies = nextE
 		return changed
@@ -376,7 +416,11 @@ func (r *Region) onUpdate(b relay.Batch) {
 	}
 
 	if synced && len(changes) > 0 {
-		if ev := DetectEvents(changes, r.store, r.hub.Static(), tracked, time.Now()); len(ev) > 0 {
+		at := time.Now()
+		if !b.At.IsZero() {
+			at = b.At
+		}
+		if ev := DetectEvents(changes, r.store, r.hub.Static(), tracked, at); len(ev) > 0 {
 			r.hub.notifyEvents(ev)
 		}
 	}
@@ -388,7 +432,7 @@ func (r *Region) onUpdate(b relay.Batch) {
 func hasDynamicTable(b relay.Batch) bool {
 	for _, t := range b.Tables {
 		switch t.Table {
-		case "passive_craft_state", "player_action_state":
+		case "passive_craft_state", "placeable_state", "player_action_state":
 			return true
 		}
 	}
@@ -402,10 +446,12 @@ func (r *Region) checkDynamic() {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		nextB := r.buildingIDsLocked()
+		nextP := r.placeableIDsLocked()
 		nextR := r.resourceIDsLocked()
 		nextE := r.enemyIDsLocked()
-		changed := !slices.Equal(nextB, r.buildings) || !slices.Equal(nextR, r.resources) || !slices.Equal(nextE, r.enemies)
+		changed := !slices.Equal(nextB, r.buildings) || !slices.Equal(nextP, r.placeables) || !slices.Equal(nextR, r.resources) || !slices.Equal(nextE, r.enemies)
 		r.buildings = nextB
+		r.placeables = nextP
 		r.resources = nextR
 		r.enemies = nextE
 		return changed

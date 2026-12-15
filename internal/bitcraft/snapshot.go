@@ -37,6 +37,14 @@ type Travel struct {
 	EndsAt time.Time
 }
 
+// Placeable is one growing placeable owned by an account.
+type Placeable struct {
+	PlaceableID int
+	Name        string
+	Remaining   time.Duration
+	Count       int // placeables of this kind merged into one entry
+}
+
 // CurrentAction is the crafting project or gathering node the player is
 // working on right now. Value/Max are the project's action count or the
 // resource's health.
@@ -84,6 +92,7 @@ type AccountView struct {
 	MaxHealth  float64
 	Current    *CurrentAction
 	Passive    []PassiveCraft
+	Placeables []Placeable
 	Buffs      []ActiveBuff
 	Travel     *Travel
 }
@@ -194,7 +203,73 @@ func BuildAccountView(acc Account, st *Store, static *Static, regionName string,
 		return a.Name < b.Name
 	})
 
+	timers := map[uint64]relay.Row{}
+	for _, row := range st.Rows("placeable_growth_timer") {
+		if id, ok := relay.ToUint64(row["entity_id"]); ok {
+			timers[id] = row
+		}
+	}
+	for _, row := range st.RowsWhere("placeable_state", "owner_entity_id", acc.EntityID) {
+		entityID, ok := relay.ToUint64(row["entity_id"])
+		if !ok {
+			continue
+		}
+		timer, ok := timers[entityID]
+		if !ok {
+			continue
+		}
+		micros, ok := scheduleAtMicros(timer["scheduled_at"])
+		if !ok {
+			continue
+		}
+		placeableID, _ := relay.ToInt(row["placeable_id"])
+		v.Placeables = append(v.Placeables, Placeable{
+			PlaceableID: placeableID,
+			Name:        static.PlaceableName(placeableID),
+			Remaining:   time.UnixMicro(micros).Sub(now),
+			Count:       1,
+		})
+	}
+	// The same placeable planted several times shows once, with the longest
+	// remaining time as its face, like passive crafts.
+	mergedPlaceables := map[int]int{}
+	outPlaceables := v.Placeables[:0]
+	for _, p := range v.Placeables {
+		if i, ok := mergedPlaceables[p.PlaceableID]; ok {
+			outPlaceables[i].Count += p.Count
+			if p.Remaining > outPlaceables[i].Remaining {
+				p.Count = outPlaceables[i].Count
+				outPlaceables[i] = p
+			}
+			continue
+		}
+		mergedPlaceables[p.PlaceableID] = len(outPlaceables)
+		outPlaceables = append(outPlaceables, p)
+	}
+	v.Placeables = outPlaceables
+	sort.SliceStable(v.Placeables, func(i, j int) bool {
+		a, b := v.Placeables[i], v.Placeables[j]
+		if a.Remaining != b.Remaining {
+			return a.Remaining < b.Remaining
+		}
+		return a.Name < b.Name
+	})
+
 	return v
+}
+
+// scheduleAtMicros reads a SpacetimeDB ScheduleAt enum. Variant 1 is a fixed
+// time; variant 0 is a repeating interval and has no end time.
+func scheduleAtMicros(v any) (int64, bool) {
+	arr, ok := v.([]any)
+	if !ok || len(arr) < 2 {
+		return 0, false
+	}
+	tag, ok := relay.ToInt(arr[0])
+	if !ok || tag != 1 {
+		return 0, false
+	}
+	return relay.TimestampMicros(arr[1])
 }
 
 // travelGrace bridges the gap between two move legs. The server stores the

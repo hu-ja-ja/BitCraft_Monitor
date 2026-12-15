@@ -127,6 +127,54 @@ func TestPassiveDoneCount(t *testing.T) {
 	}
 }
 
+func TestPlaceableGrown(t *testing.T) {
+	now := time.Unix(1000, 0)
+	tracked := map[uint64]bool{7: true}
+	setup := func(eta time.Time, extra bool) (*Store, relay.Batch) {
+		s := NewStore()
+		placeables := []relay.Row{
+			row("entity_id", 500, "owner_entity_id", 7, "placeable_id", 10),
+		}
+		timers := []relay.Row{
+			row("scheduled_id", 900, "entity_id", 500, "scheduled_at", scheduleAt(eta)),
+		}
+		deletes := []relay.TableUpdate{
+			{Table: "placeable_state", Deletes: []uint64{500}},
+			{Table: "placeable_growth_timer", Deletes: []uint64{900}},
+		}
+		if extra {
+			placeables = append(placeables, row("entity_id", 501, "owner_entity_id", 7, "placeable_id", 10))
+			timers = append(timers, row("scheduled_id", 901, "entity_id", 501, "scheduled_at", scheduleAt(eta)))
+			deletes[0].Deletes = append(deletes[0].Deletes, 501)
+			deletes[1].Deletes = append(deletes[1].Deletes, 901)
+		}
+		s.Replace(relay.Batch{Tables: []relay.TableUpdate{
+			{Table: "placeable_state", Inserts: placeables},
+			{Table: "placeable_growth_timer", Inserts: timers},
+		}})
+		return s, relay.Batch{Tables: deletes}
+	}
+
+	s, b := setup(now.Add(-time.Second), false)
+	ev := DetectEvents(s.Apply(b), s, &Static{}, tracked, now)
+	if len(ev) != 1 || ev[0].Kind != EventPlaceableGrown || ev[0].AccountID != 7 || ev[0].PlaceableID != 10 || ev[0].Count != 1 {
+		t.Fatalf("events = %+v", ev)
+	}
+
+	// Removed shortly before its growth time is not a growth notification.
+	s, b = setup(now.Add(3*time.Second), false)
+	if ev := DetectEvents(s.Apply(b), s, &Static{}, tracked, now); len(ev) != 0 {
+		t.Fatalf("early removal events = %+v", ev)
+	}
+
+	// Same placeable finishing in one transaction is counted once.
+	s, b = setup(now.Add(-time.Second), true)
+	ev = DetectEvents(s.Apply(b), s, &Static{}, tracked, now)
+	if len(ev) != 1 || ev[0].Kind != EventPlaceableGrown || ev[0].Count != 2 {
+		t.Fatalf("batched events = %+v", ev)
+	}
+}
+
 func TestCraftDone(t *testing.T) {
 	s := seed(t)
 	tracked := map[uint64]bool{7: true}

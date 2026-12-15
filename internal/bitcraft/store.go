@@ -72,10 +72,15 @@ func (s *Store) Replace(b relay.Batch) {
 
 // rowKey is the primary key the cache uses. Most tables use entity_id;
 // player_action_state has two rows per player (base and upper body) and its
-// primary key is auto_id.
+// primary key is auto_id. placeable_growth_timer is keyed by scheduled_id so
+// the relay's primary-key deletes find the row; callers look it up by
+// entity_id instead.
 func rowKey(table string, row relay.Row) (uint64, bool) {
-	if table == "player_action_state" {
+	switch table {
+	case "player_action_state":
 		return relay.ToUint64(row["auto_id"])
+	case "placeable_growth_timer":
+		return relay.ToUint64(row["scheduled_id"])
 	}
 	return relay.RowID(row)
 }
