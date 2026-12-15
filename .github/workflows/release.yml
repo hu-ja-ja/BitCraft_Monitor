@@ -26,15 +26,6 @@ jobs:
       - name: Check the version
         shell: bash
         run: test "$GITHUB_REF_NAME" = "v$(jq -r .version mygo.json)"
-      - name: Create the draft release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          if ! gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
-              --draft --verify-tag --title "$GITHUB_REF_NAME" --generate-notes
-          fi
       - name: Build and upload
         shell: bash
         env:

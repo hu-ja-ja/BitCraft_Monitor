@@ -10,12 +10,20 @@ description = "Build the app"
 run = "go tool mygo build"
 
 [tasks.release]
-description = "Build and upload a draft release (needs the update signing keys in the environment and a signed-in gh)"
+description = "Build and upload a draft release (CI; needs the update signing keys and a signed-in gh)"
 run = "go tool mygo build -upload"
+
+[tasks."release:tag"]
+description = "Bump the version, commit, tag and push to start the release workflow"
+run = "pwsh -NoProfile -File scripts/release.ps1"
 
 [tasks.test]
 description = "Run tests"
 run = "go test ./..."
+
+[tasks."test:release"]
+description = "Test the release script checks"
+run = "pwsh -NoProfile -File scripts/release.test.ps1"
 
 [tasks.fmt]
 description = "Format Go code"
