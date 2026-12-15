@@ -150,9 +150,6 @@ func TestTravelState(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			tables := []relay.TableUpdate{
 				{Table: "player_state", Inserts: []relay.Row{row("entity_id", 7, "signed_in", true)}},
-				{Table: "mobile_entity_state", Inserts: []relay.Row{row(
-					"entity_id", 7, "destination_x", 10, "destination_z", 20,
-				)}},
 				{Table: "player_action_state", Inserts: []relay.Row{row(
 					"auto_id", 1, "entity_id", 7, "action_type", enum(tc.action), "layer", enum(0),
 					"start_time", now.UnixMilli(), "duration", 3000,
@@ -168,12 +165,6 @@ func TestTravelState(t *testing.T) {
 			v := BuildAccountView(Account{EntityID: 7, Username: "X"}, s, &Static{}, "", tc.at)
 			if got := v.Travel != nil && v.Travel.Walking; got != tc.want {
 				t.Fatalf("travel = %+v", v.Travel)
-			}
-			if !tc.want {
-				return
-			}
-			if v.Travel.DestX != 10 || v.Travel.DestZ != 20 {
-				t.Fatalf("destination = %d,%d", v.Travel.DestX, v.Travel.DestZ)
 			}
 		})
 	}

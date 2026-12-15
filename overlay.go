@@ -285,10 +285,7 @@ func (a *App) accountCard(v bitcraft.AccountView) {
 			}
 
 			if v.Travel != nil && v.Travel.Walking {
-				ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-					ui.Text(locales.WalkingLabel).Style(labelStyle)
-					ui.Text(fmt.Sprintf("%d, %d", v.Travel.DestX, v.Travel.DestZ)).Style(monoStyle)
-				})
+				ui.Text(locales.WalkingLabel).Style(labelStyle)
 			} else if v.Current == nil && len(v.Passive) == 0 {
 				ui.Text(locales.Idle).Style(faintStyle)
 			}

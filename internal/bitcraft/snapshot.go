@@ -32,8 +32,6 @@ type PassiveCraft struct {
 // Travel is the player's current movement.
 type Travel struct {
 	Walking bool
-	DestX   int
-	DestZ   int
 	// EndsAt is the end of the last move leg. The server never sends an
 	// arrival row, so this is what tells a finished walk from a stopped one.
 	EndsAt time.Time
@@ -241,12 +239,7 @@ func travelState(st *Store, id uint64, now time.Time) *Travel {
 	if now.After(end.Add(travelGrace)) {
 		return nil
 	}
-	t := &Travel{Walking: true, EndsAt: end}
-	if m, ok := st.Row("mobile_entity_state", id); ok {
-		t.DestX, _ = relay.ToInt(m["destination_x"])
-		t.DestZ, _ = relay.ToInt(m["destination_z"])
-	}
-	return t
+	return &Travel{Walking: true, EndsAt: end}
 }
 
 // isDeployableDriver reports whether the player is in the controlling seat.
