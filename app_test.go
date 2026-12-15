@@ -73,6 +73,29 @@ func TestTravelEnded(t *testing.T) {
 	}
 }
 
+func TestDesiredOverlayHeight(t *testing.T) {
+	loaded := bitcraft.AccountView{HasData: true}
+	connecting := bitcraft.AccountView{}
+	cases := []struct {
+		name   string
+		accs   []bitcraft.AccountView
+		health bool
+		want   int
+	}{
+		{"empty", nil, true, 200},
+		{"connecting card", []bitcraft.AccountView{connecting}, true, 142},
+		{"connecting card without health", []bitcraft.AccountView{connecting}, false, 142},
+		{"loaded card", []bitcraft.AccountView{loaded}, true, 212},
+		{"loaded card without health", []bitcraft.AccountView{loaded}, false, 201},
+		{"connecting and loaded", []bitcraft.AccountView{connecting, loaded}, true, 274},
+	}
+	for _, tc := range cases {
+		if got := desiredOverlayHeight(tc.accs, tc.health); got != tc.want {
+			t.Errorf("%s: desiredOverlayHeight = %d, want %d", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestVisibleAccounts(t *testing.T) {
 	accs := []bitcraft.AccountView{
 		{EntityID: 1, HasData: true, Online: true},

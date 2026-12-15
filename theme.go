@@ -8,6 +8,10 @@ import (
 const (
 	fontUI   = "Segoe UI, Yu Gothic UI"
 	fontMono = "Cascadia Mono, Consolas, monospace"
+
+	// Overlay notice and footer heights shared with desiredOverlayHeight.
+	noticePanelHeight = 112
+	footerHeight      = 30
 )
 
 var (
@@ -76,6 +80,14 @@ var (
 	cardStyle = s.Of(
 		s.Width(s.Fill), s.Padding(0),
 		s.BorderWidth(1), s.BorderColor(cBorder),
+	)
+	// noticePanelStyle fills the overlay when no account card shows: the
+	// empty state and the all-offline notice.
+	noticePanelStyle = s.Of(
+		cardStyle, s.MinHeight(noticePanelHeight), s.Padding(18), s.Gap(8), s.Align(s.Center), s.Justify(s.Center),
+	)
+	footerPanelStyle = s.Of(
+		cardStyle, s.Padding((footerHeight-18-2)/2, 8), s.Gap(6), s.Align(s.Center),
 	)
 	sectionStyle = s.Of(
 		s.Width(s.Fill), s.Padding(12), s.Gap(10),

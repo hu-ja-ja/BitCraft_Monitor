@@ -204,10 +204,12 @@ func (a *App) overlayHeader() {
 }
 
 func (a *App) emptyOverlay() {
-	col := ui.Column().Style(s.Width(s.Fill), s.Padding(18), s.Gap(8), s.Align(s.Center))
+	col := ui.Column().Style(s.Dynamic(func() s.Attr {
+		return s.Of(noticePanelStyle, s.Background(cardBG(a.opacity.Get())))
+	}))
 	a.emptyEl = col
-	col.Children(func() {
-		texts := ui.Column().Style(s.Gap(8), s.Align(s.Center)).DragWindow()
+	col.DragWindow().Children(func() {
+		texts := ui.Column().Style(s.Gap(8), s.Align(s.Center))
 		texts.Children(func() {
 			ui.Text(locales.NoAccounts).Style(s.FontSize(13), s.FontWeight(s.Bold))
 			ui.Text(locales.NoAccountsHint).Style(mutedStyle)
@@ -219,7 +221,9 @@ func (a *App) emptyOverlay() {
 // allOfflineOverlay fills the panel when every tracked player is offline and
 // the user chose to hide offline players.
 func (a *App) allOfflineOverlay() {
-	row := ui.Row().Style(s.Width(s.Fill), s.Padding(18), s.Align(s.Center), s.Justify(s.Center))
+	row := ui.Row().Style(s.Dynamic(func() s.Attr {
+		return s.Of(noticePanelStyle, s.Background(cardBG(a.opacity.Get())))
+	}))
 	a.emptyEl = row
 	row.DragWindow().Children(func() {
 		ui.Text(locales.AllOffline).Style(mutedStyle)
@@ -644,7 +648,9 @@ func (a *App) overlayFooter() {
 	ui.Show(func() bool {
 		return a.snap.Get().Static != int(bitcraft.StaticReady)
 	}, func() {
-		footer := ui.Row().Style(s.Gap(6), s.Align(s.Center))
+		footer := ui.Row().Style(s.Dynamic(func() s.Attr {
+			return s.Of(footerPanelStyle, s.Background(cardBG(a.opacity.Get())))
+		}))
 		a.footerEl = footer
 		footer.Children(func() {
 			ui.Text(func() string {

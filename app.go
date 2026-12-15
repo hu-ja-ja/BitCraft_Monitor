@@ -17,10 +17,7 @@ import (
 	"github.com/hu-ja-ja/BitCraft_Monitor/locales"
 )
 
-const (
-	overlayWidth  = 400
-	overlayHeight = 260
-)
+const overlayWidth = 400
 
 // buffTip is the buff name shown while its badge is under the pointer, with
 // the buffs it stands for so it can go when they do.
@@ -168,7 +165,6 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 		searching:     ui.NewSignal(false),
 		searched:      ui.NewSignal(false),
 		cardEls:       map[uint64]ui.Element{},
-		windowHeight:  overlayHeight,
 		travelPending: map[uint64]time.Time{},
 	}
 	a.api = bitcraft.NewAPI(log)
@@ -183,10 +179,12 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 func (a *App) start() {
 	mygo.App.SetLocale(a.locale.Peek())
 	a.log.Info("notifications supported", "supported", mygo.NotificationsSupported())
+	cfg := a.cfg.Get()
+	height := desiredOverlayHeight(a.visible.Peek(), cfg.Panel.Health)
 	opts := mygo.WindowOptions{
 		Title:           locales.AppTitle(),
 		Width:           overlayWidth,
-		Height:          overlayHeight,
+		Height:          height,
 		Frameless:       true,
 		Transparent:     true,
 		AlwaysOnTop:     a.alwaysOnTop.Peek(),
@@ -198,18 +196,17 @@ func (a *App) start() {
 		BackgroundColor: "#00000000",
 		Content:         ui.View(a.overlayView),
 	}
-	cfg := a.cfg.Get()
 	p := mygo.Point{}
 	if !cfg.Panel.Positioned {
 		p = defaultOverlayPosition()
 		opts.Position = &p
 	}
 	a.overlay = mygo.NewWindow(opts)
-	a.overlay.SetSize(overlayWidth, overlayHeight)
+	a.overlay.SetSize(overlayWidth, height)
 	// The menu takes no focus, so the panel keeps it until the user goes
 	// elsewhere: a click there closes the menu, as it closes the system's.
 	a.overlay.OnBlur(a.hidePopups)
-	a.windowHeight = overlayHeight
+	a.windowHeight = height
 	if !cfg.Panel.Positioned {
 		a.overlay.SetPosition(p.X, p.Y)
 		a.cfg.Update(func(c *Config) { c.Panel.Positioned = true })
@@ -396,9 +393,14 @@ func (a *App) applyHeight(accs []bitcraft.AccountView, health bool) {
 func desiredOverlayHeight(accs []bitcraft.AccountView, health bool) int {
 	h := 34 + 16
 	if len(accs) == 0 {
-		h += 100
+		h += noticePanelHeight + 8
 	}
 	for _, v := range accs {
+		// A connecting card shows only its name row until data arrives.
+		if !v.HasData {
+			h += 54 + 8
+			continue
+		}
 		h += 70 + 54
 		if !health {
 			h -= 11
@@ -423,10 +425,7 @@ func desiredOverlayHeight(accs []bitcraft.AccountView, health bool) int {
 		}
 		h += 8
 	}
-	h += 30
-	if h < 240 {
-		h = 240
-	}
+	h += footerHeight
 	if h > 720 {
 		h = 720
 	}
