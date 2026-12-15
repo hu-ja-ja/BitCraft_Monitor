@@ -1,137 +1,148 @@
 # BitCraft Monitor
 
-Unofficial, read-only BitCraft monitor for Windows. A small native overlay
-that follows your accounts on the [BitCraftSync](https://relay.bitcraftsync.app)
-community relay and notifies you when something finishes.
+English | [日本語](README.ja.md)
 
-This is a prototype. It does not touch the game client, send input, or need
-a game login: it reads the same public relay data a browser can read.
+An unofficial Windows overlay for monitoring your BitCraft accounts through
+the [BitCraftSync](https://relay.bitcraftsync.app) community relay. Track
+player activity, keep an eye on crafting and travel, and get notified when
+something is done.
+
+BitCraft Monitor does not interact with the game client, simulate input, or
+require a game login. It uses the same public relay data available to browser
+clients.
+
+![BitCraft Monitor showing two accounts](resources/screenshot.png)
+
+## Install
+
+Download the installer from [GitHub Releases](https://github.com/hu-ja-ja/BitCraft_Monitor/releases)
+and run it. Installed builds automatically receive updates from signed GitHub
+releases.
+
+**Requirements**
+
+- Windows 10 or 11.
+- BitCraft running in borderless or windowed mode. Exclusive fullscreen is
+  not supported.
+- A player name to add in Settings.
+
+On first launch, the app downloads approximately 11 MB of static game data
+(recipes, items, buildings, buffs and creatures) from the relay and caches it
+locally. Subsequent launches use the cache and refresh it when outdated. Until
+the data is available, the overlay displays IDs instead of names.
+
+**Local files**
+
+- Settings: `%APPDATA%\BitCraft Monitor\config.json`
+- Cached data: `%LOCALAPPDATA%\BitCraft Monitor`
+- Logs: `%APPDATA%\BitCraft Monitor\logs\monitor.log`
 
 ## Features
 
-- Multiple accounts, in one or more relay regions; the panel grows to show
-  them all, then scrolls when the screen runs out
-- Online state, health, stamina, active buffs with timers and effect
-  details on hover, the craft project or gathering node you are working on
-  right now (with its progress), passive crafts and travel
-- Offline players can be shown explicitly or hidden completely
-- Item, resource, recipe, building, creature and buff names can follow the
-  game's official translations, independently of the UI language
-- Desktop notifications for stamina recovery, finished passive queues,
-  finished craft projects, depleted gathering nodes and finished travel.
-  Clicking a notification brings that account's BitCraft window to the
-  front (toggleable in Settings); if no window can be matched, the overlay
-  is shown instead. Windows are told apart by the local Windows user that
-  owns the process (bitcraft-preview native instances, matched via its
-  config entity ID or nickname) or by Sandboxie sandbox name. An account's
-  optional Window key in Settings overrides the automatic match (the
-  Windows user name the game runs under, e.g. Owner for a directly
-  launched client). A window no other tracked account claims, and the
-  only open window when this account is the sole one online, are used
-  as fallbacks.
-- Frameless, semi-transparent, always-on-top panel; every visible card and
-  the header drag the window
-- Click-through lock leaves only the unlock button interactive; when
-  unlocked, transparent gaps and empty areas still pass clicks to the game
-- Tray icon, opacity, always-on-top and position settings
-- English and Japanese UI (MyGo ARB catalogs; adding a language is a JSON file)
-- No WebView: the UI is drawn natively by [MyGo](https://github.com/egoist/mygo)
-- Signed auto-updates from GitHub releases for installed builds
+### Account monitoring
 
-Public project tracking and region-wide overviews are not part of this
-prototype yet.
+- Monitor multiple accounts across one or more relay regions in a single
+  panel.
+- View each account's online status, health and stamina.
+- See current crafting projects and their progress.
+- See gathering nodes and their health.
+- Track active buffs, their remaining time and effect details on hover.
+- Monitor passive crafting jobs.
 
-## Requirements
+### Overlay
 
-- Windows 10 or 11
-- [mise](https://mise.jdx.dev/) for the pinned Go toolchain (1.27.5)
-- BitCraft in borderless or windowed mode. Exclusive fullscreen overlays do
-  not work.
+- Lock the panel so that only the unlock button responds to clicks, keeping
+  the game playable underneath.
 
-## Run
+### Notifications
+
+- Get notified when stamina is full.
+- Get notified when a passive craft finishes.
+- Get notified when a craft finishes.
+- Get notified when a gathering node is depleted.
+- Get notified when travel ends.
+- Click a notification to bring the corresponding game window to the
+  foreground.
+- If window focusing is disabled or no matching window is found, the overlay
+  is shown instead.
+
+### Localization
+
+- Switch the interface between English and Japanese.
+- Display game content names using official game translations, independently
+  of the interface language.
+
+## Window matching
+
+When a notification is clicked, BitCraft Monitor attempts to find the
+corresponding game window. Matching is performed in the following order:
+
+1. **Window key:** An optional per-account setting matched against the Windows
+   user name or Sandboxie sandbox name.
+2. **Native instance ID:** A `bitcraft-preview` instance whose config entity
+   ID matches the account, then its configured Windows user is matched to the
+   game process.
+3. **Native instance nickname:** A `bitcraft-preview` instance whose nickname
+   matches the player name, then its configured Windows user is matched to the
+   game process.
+4. **Sandboxie name:** A sandbox whose name matches the player name.
+5. **Unclaimed window:** The only game window not already claimed by another
+   tracked account, when multiple windows are open.
+6. **Single window fallback:** The only open game window, when this is the
+   only tracked account online.
+
+## Development
+
+Requires Windows and [mise](https://mise.jdx.dev/) for the pinned Go toolchain
+(1.27.5).
 
 ```sh
 mise install
 mise run dev
 ```
 
-Add a player by name in Settings. The relay lookup is public; no credentials
-are stored. The account, language and panel settings live in
-`%APPDATA%\BitCraft Monitor\config.json`; downloaded game data and schemas
-live in `%LOCALAPPDATA%\BitCraft Monitor`; logs are in
-`%APPDATA%\BitCraft Monitor\logs\monitor.log`.
-
-## Build and test
+Other development commands:
 
 ```sh
 mise run test
-mise run build   # MyGo production build under build/windows-amd64/
+mise run build   # Production build under build/windows-amd64/
 ```
 
-The first start downloads about 11 MB of static game data (recipes, items,
-buildings, buffs and creatures) from the relay and trims it to a local cache.
-Later starts load the cache and only refresh it when it is old.
+## Acknowledgements
 
-## Release
+- [BitCraftSync](https://relay.bitcraftsync.app) provides the public player
+  lookup, region information and live game data.
+- [Brico CDN](https://cdn.brico.app) mirrors BitCraft's official localization
+  CSVs used for translated names.
 
-Updates are signed with the MyGo update keys kept outside the repository:
-`mygo-update.key` (Ed25519) and `mygo-update-ml-dsa-65.key`. Set their
-contents as `MYGO_UPDATER_PRIVATE_KEY` and
-`MYGO_UPDATER_PRIVATE_KEY_ML_DSA_65`, bump `version` in `mygo.json` with a
-matching section in `CHANGELOG.md`, then either push a matching tag such as
-`v0.2.0` or run `mise run release` locally (needs a signed-in `gh`). Both
-create a draft GitHub release with the installer, update archive and
-manifest; review it and publish. The repository must be public for
-installed builds to read the release feed. The GitHub Actions workflow uses
-the same two keys from the repository secrets.
+BitCraftSync is community-operated, so availability depends on the relay.
 
-## Data source and limits
+## Limitations
 
-- Region names, peer lookup and the relay port map come from the
-  BitCraftSync HTTPS API.
-- Live rows come from one WebSocket subscription per relay region. The app
-  only subscribes to its accounts, their current player action, their own
-  passive crafts and craft projects, their active buffs, the buildings those
-  crafts use, the gathering node being extracted and the creature being
-  attacked.
-- The relay is a community service. The app caches HTTP results, opens one
-  long-lived connection per region, backs off on failure and never logs
-  relay credentials.
-- Game name translations are the game's own localization CSVs, mirrored by
-  the community CDN `cdn.brico.app`. They are downloaded on demand and cached
-  under `%LOCALAPPDATA%\BitCraft Monitor`; they are not bundled with the app.
-  A missing or stale mirror falls back to English.
-- Game data changes with patches. Table or column changes can break parts of
-  the display until the app is updated.
-- Buff icons are generic Lucide symbols matched to the game's icon code, not
-  the game's own artwork.
-
-## Known gaps
-
-- The shared game data is fetched at first start; the overlay shows IDs
-  until it arrives.
-- The current craft shows its recipe, project progress and building. A
-  gathering action shows the node's health. An attack shows the target
-  creature's name; the other player actions are not shown.
-- Buffs show a generic icon, name, effect details on hover and remaining
-  time. The game's own buff artwork is not used.
-- The translation CSVs are a community mirror. New strings from a game patch
-  fall back to English until the mirror updates.
+- Game data is derived from the relay's tables. Game patches that change table
+  or column structures may break parts of the display until the app is
+  updated.
+- The overlay shows current crafting, gathering and attacking details;
+  other player actions are not currently displayed.
+- Buffs use generic Lucide icons matched to the game's icon codes rather than
+  the game's original artwork.
+- English names are used when a game translation is unavailable or the mirror
+  is outdated.
 - Public craft projects (`craft_set_public`) and claim-wide views are not
-  implemented.
-- The native switches and sliders keep the toolkit's rounded controls; the
-  panel, cards and bars are square.
-- Authenticode signing is intentionally left out of this prototype.
+  currently supported.
+- Windows Authenticode signing is not configured.
 
 ## Licenses
 
 BitCraft Monitor is licensed under the Mozilla Public License 2.0 (see
-`LICENSE`). Third-party code:
+`LICENSE`).
+
+Third-party components:
 
 - [MyGo](https://github.com/egoist/mygo) - MIT License
 - [coder/websocket](https://github.com/coder/websocket) - ISC License
 - [Lucide](https://lucide.dev/) - ISC License
-- golang.org/x/sys - BSD 3-Clause License
+- [golang.org/x/sys](https://pkg.go.dev/golang.org/x/sys) - BSD 3-Clause License
 - Go standard library - BSD 3-Clause License
 
 BitCraft is a game by Clockwork Labs. This project is not affiliated with or
