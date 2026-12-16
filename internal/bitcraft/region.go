@@ -21,8 +21,12 @@ type Region struct {
 	ctx    context.Context
 	cancel context.CancelFunc
 
-	mu         sync.Mutex
-	accounts   []Account
+	mu       sync.Mutex
+	accounts []Account
+	// liveIDs marks the accounts currently in this region. Accounts absent
+	// from it own assets here but live elsewhere, so only their passive
+	// crafts and placeables are subscribed. Nil means every account is live.
+	liveIDs    map[uint64]bool
 	store      *Store
 	client     *relay.Client
 	stats      *relay.Stats
@@ -38,7 +42,7 @@ type Region struct {
 	lastReload time.Time
 }
 
-func newRegion(h *Hub, region, port int, accounts []Account) *Region {
+func newRegion(h *Hub, region, port int, accounts []Account, live map[uint64]bool) *Region {
 	ctx, cancel := context.WithCancel(h.ctx)
 	r := &Region{
 		hub:      h,
@@ -48,6 +52,12 @@ func newRegion(h *Hub, region, port int, accounts []Account) *Region {
 		cancel:   cancel,
 		accounts: append([]Account(nil), accounts...),
 		store:    NewStore(),
+	}
+	if live != nil {
+		r.liveIDs = make(map[uint64]bool, len(live))
+		for id, v := range live {
+			r.liveIDs[id] = v
+		}
 	}
 	return r
 }
@@ -89,8 +99,10 @@ func (r *Region) Stop() {
 	r.mu.Unlock()
 }
 
-// SetAccounts updates the tracked players and resubscribes.
-func (r *Region) SetAccounts(accounts []Account) {
+// SetAccounts updates the tracked players and resubscribes. Live marks the
+// accounts currently in this region; the rest own assets here, and a nil
+// map treats every account as live.
+func (r *Region) SetAccounts(accounts []Account, live map[uint64]bool) {
 	r.mu.Lock()
 	old := make([]uint64, 0, len(r.accounts))
 	for _, a := range r.accounts {
@@ -100,8 +112,16 @@ func (r *Region) SetAccounts(accounts []Account) {
 	for _, a := range accounts {
 		next = append(next, a.EntityID)
 	}
+	changed := !sameIDs(old, next) || !sameLive(r.liveIDs, live, next)
 	r.accounts = append([]Account(nil), accounts...)
-	changed := !sameIDs(old, next)
+	if live == nil {
+		r.liveIDs = nil
+	} else {
+		r.liveIDs = make(map[uint64]bool, len(live))
+		for id, v := range live {
+			r.liveIDs[id] = v
+		}
+	}
 	if changed {
 		r.synced = false
 	}
@@ -122,6 +142,13 @@ func (r *Region) Connected() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.live
+}
+
+// Synced reports whether a snapshot for the current subscription arrived.
+func (r *Region) Synced() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.synced
 }
 
 // PingMillis reports the live connection's last ping round trip, or 0.
@@ -160,12 +187,40 @@ func sameIDs(a, b []uint64) bool {
 	return slices.Equal(aa, bb)
 }
 
+// sameLive reports whether a and b mark the same accounts live. A nil map
+// marks every account live.
+func sameLive(a, b map[uint64]bool, ids []uint64) bool {
+	isLive := func(m map[uint64]bool, id uint64) bool {
+		return m == nil || m[id]
+	}
+	for _, id := range ids {
+		if isLive(a, id) != isLive(b, id) {
+			return false
+		}
+	}
+	return true
+}
+
 func (r *Region) accountIDs() []uint64 {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	ids := make([]uint64, 0, len(r.accounts))
 	for _, a := range r.accounts {
 		ids = append(ids, a.EntityID)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	return ids
+}
+
+// liveAccountIDs is the accounts currently in this region.
+func (r *Region) liveAccountIDs() []uint64 {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	ids := make([]uint64, 0, len(r.accounts))
+	for _, a := range r.accounts {
+		if r.liveIDs == nil || r.liveIDs[a.EntityID] {
+			ids = append(ids, a.EntityID)
+		}
 	}
 	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
 	return ids
@@ -185,18 +240,23 @@ func (r *Region) queries() []string {
 	if len(ids) == 0 {
 		return nil
 	}
-	q := []string{
-		"SELECT * FROM player_state WHERE " + idCondition("entity_id", ids),
-		"SELECT * FROM stamina_state WHERE " + idCondition("entity_id", ids),
-		"SELECT * FROM health_state WHERE " + idCondition("entity_id", ids),
-		"SELECT * FROM mobile_entity_state WHERE " + idCondition("entity_id", ids),
-		"SELECT * FROM character_stats_state WHERE " + idCondition("entity_id", ids),
-		"SELECT * FROM passive_craft_state WHERE " + idCondition("owner_entity_id", ids),
-		"SELECT * FROM placeable_state WHERE " + idCondition("owner_entity_id", ids),
-		"SELECT * FROM player_action_state WHERE " + idCondition("entity_id", ids),
-		"SELECT * FROM mounting_state WHERE " + idCondition("entity_id", ids),
-		"SELECT * FROM active_buff_state WHERE " + idCondition("entity_id", ids),
+	var q []string
+	if live := r.liveAccountIDs(); len(live) > 0 {
+		q = append(q,
+			"SELECT * FROM player_state WHERE "+idCondition("entity_id", live),
+			"SELECT * FROM stamina_state WHERE "+idCondition("entity_id", live),
+			"SELECT * FROM health_state WHERE "+idCondition("entity_id", live),
+			"SELECT * FROM mobile_entity_state WHERE "+idCondition("entity_id", live),
+			"SELECT * FROM character_stats_state WHERE "+idCondition("entity_id", live),
+			"SELECT * FROM player_action_state WHERE "+idCondition("entity_id", live),
+			"SELECT * FROM mounting_state WHERE "+idCondition("entity_id", live),
+			"SELECT * FROM active_buff_state WHERE "+idCondition("entity_id", live),
+		)
 	}
+	q = append(q,
+		"SELECT * FROM passive_craft_state WHERE "+idCondition("owner_entity_id", ids),
+		"SELECT * FROM placeable_state WHERE "+idCondition("owner_entity_id", ids),
+	)
 	if b := r.buildingIDs(); len(b) > 0 {
 		q = append(q,
 			"SELECT * FROM building_state WHERE "+idCondition("entity_id", b),
@@ -395,6 +455,13 @@ func (r *Region) onSnapshot(b relay.Batch) {
 		counts[t.Table] = len(t.Inserts)
 	}
 	r.hub.log.Debug("region snapshot", "region", r.region, "tables", len(b.Tables), "rows", counts)
+	// A snapshot that changed the derived ids is followed by a resubscribe
+	// for the rows behind them (notably placeable timers), so pruning must
+	// wait for that snapshot: this one may claim there are no assets simply
+	// because the timer rows were never asked for.
+	if !changed && !r.reloadPending() {
+		r.hub.pruneAssetRegions(r.region, r.store)
+	}
 	if changed {
 		r.scheduleReload()
 	}
@@ -425,8 +492,14 @@ func (r *Region) onUpdate(b relay.Batch) {
 			r.hub.notifyEvents(ev)
 		}
 	}
-	if hasDynamicTable(b) {
-		r.checkDynamic()
+	prune := synced && hasAssetTable(b) && !r.reloadPending()
+	if hasDynamicTable(b) && r.checkDynamic() {
+		// The resubscribe this triggers brings the rows the asset check
+		// needs; pruning against this batch could drop a live asset.
+		prune = false
+	}
+	if prune {
+		r.hub.pruneAssetRegions(r.region, r.store)
 	}
 }
 
@@ -440,9 +513,20 @@ func hasDynamicTable(b relay.Batch) bool {
 	return false
 }
 
+func hasAssetTable(b relay.Batch) bool {
+	for _, t := range b.Tables {
+		switch t.Table {
+		case "passive_craft_state", "placeable_state", "placeable_growth_timer":
+			return true
+		}
+	}
+	return false
+}
+
 // checkDynamic resubscribes when the buildings or gathering targets the app
-// needs to name or measure change.
-func (r *Region) checkDynamic() {
+// needs to name or measure change. It reports whether such a resubscribe was
+// triggered.
+func (r *Region) checkDynamic() bool {
 	changed := func() bool {
 		r.mu.Lock()
 		defer r.mu.Unlock()
@@ -460,6 +544,7 @@ func (r *Region) checkDynamic() {
 	if changed {
 		r.scheduleReload()
 	}
+	return changed
 }
 
 // buildingIDsLocked must be called with r.mu held; it reads the store, which
@@ -524,6 +609,13 @@ func reloadWait(last, now time.Time) time.Duration {
 		return rest
 	}
 	return reloadDebounce
+}
+
+// reloadPending reports whether a resubscribe is scheduled but not sent yet.
+func (r *Region) reloadPending() bool {
+	r.reloadMu.Lock()
+	defer r.reloadMu.Unlock()
+	return r.reloading
 }
 
 func (r *Region) scheduleReload() {

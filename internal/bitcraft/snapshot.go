@@ -12,6 +12,10 @@ type Account struct {
 	EntityID uint64 `json:"entity_id"`
 	Username string `json:"username"`
 	Region   int    `json:"region"`
+	// AssetRegions are regions the player left but where owned assets
+	// (passive crafts, growing placeables) still need watching. Empty when
+	// the player is only in Region.
+	AssetRegions []int `json:"asset_regions,omitempty"`
 	// WindowKey optionally names the game window for this account: a local
 	// Windows username (native multibox) or a Sandboxie sandbox name.
 	// Empty means resolve it from bitcraft-preview's config.
@@ -113,7 +117,9 @@ const (
 )
 
 // BuildAccountView derives one account's display state from its region store.
-func BuildAccountView(acc Account, st *Store, static *Static, regionName string, now time.Time) AccountView {
+// Extra stores are regions the player left behind; only owned assets
+// (passive crafts, growing placeables) are read from them.
+func BuildAccountView(acc Account, st *Store, static *Static, regionName string, now time.Time, extra ...*Store) AccountView {
 	v := AccountView{
 		EntityID:   acc.EntityID,
 		Username:   acc.Username,
@@ -121,58 +127,73 @@ func BuildAccountView(acc Account, st *Store, static *Static, regionName string,
 		WindowKey:  acc.WindowKey,
 		RegionName: regionName,
 	}
-	if st == nil {
+	stores := make([]*Store, 0, len(extra)+1)
+	if st != nil {
+		stores = append(stores, st)
+	}
+	for _, s := range extra {
+		if s != nil {
+			stores = append(stores, s)
+		}
+	}
+	if len(stores) == 0 {
 		return v
 	}
-	if row, ok := st.Row("player_state", acc.EntityID); ok {
-		v.HasData = true
-		v.Online, _ = relay.ToBool(row["signed_in"])
-	} else {
-		for _, table := range []string{"stamina_state", "health_state", "character_stats_state", "mobile_entity_state"} {
-			if _, ok := st.Row(table, acc.EntityID); ok {
-				v.HasData = true
-				break
+	if st != nil {
+		if row, ok := st.Row("player_state", acc.EntityID); ok {
+			v.HasData = true
+			v.Online, _ = relay.ToBool(row["signed_in"])
+		} else {
+			for _, table := range []string{"stamina_state", "health_state", "character_stats_state", "mobile_entity_state"} {
+				if _, ok := st.Row(table, acc.EntityID); ok {
+					v.HasData = true
+					break
+				}
 			}
 		}
 	}
-	if row, ok := st.Row("stamina_state", acc.EntityID); ok {
-		v.Stamina, _ = relay.ToFloat64(row["stamina"])
-	}
-	if row, ok := st.Row("health_state", acc.EntityID); ok {
-		v.Health, _ = relay.ToFloat64(row["health"])
-	}
-	if row, ok := st.Row("character_stats_state", acc.EntityID); ok {
-		if values, ok := row["values"].([]any); ok {
-			if len(values) > 0 {
-				v.MaxHealth, _ = relay.ToFloat64(values[0])
-			}
-			if len(values) > 1 {
-				v.MaxStamina, _ = relay.ToFloat64(values[1])
+	if st != nil {
+		if row, ok := st.Row("stamina_state", acc.EntityID); ok {
+			v.Stamina, _ = relay.ToFloat64(row["stamina"])
+		}
+		if row, ok := st.Row("health_state", acc.EntityID); ok {
+			v.Health, _ = relay.ToFloat64(row["health"])
+		}
+		if row, ok := st.Row("character_stats_state", acc.EntityID); ok {
+			if values, ok := row["values"].([]any); ok {
+				if len(values) > 0 {
+					v.MaxHealth, _ = relay.ToFloat64(values[0])
+				}
+				if len(values) > 1 {
+					v.MaxStamina, _ = relay.ToFloat64(values[1])
+				}
 			}
 		}
-	}
-	v.Travel = travelState(st, acc.EntityID, now)
+		v.Travel = travelState(st, acc.EntityID, now)
 
-	v.Current = currentAction(st, static, acc.EntityID)
-	v.Buffs = activeBuffs(st, static, acc.EntityID, now)
+		v.Current = currentAction(st, static, acc.EntityID)
+		v.Buffs = activeBuffs(st, static, acc.EntityID, now)
+	}
 
-	for _, row := range st.RowsWhere("passive_craft_state", "owner_entity_id", acc.EntityID) {
-		recipeID, _ := relay.ToInt(row["recipe_id"])
-		status, _ := relay.EnumIndex(row["status"])
-		craft := PassiveCraft{
-			RecipeID: recipeID,
-			Name:     static.RecipeName(recipeID),
-			Building: buildingName(st, static, row),
-			Status:   status,
-			Count:    1,
-		}
-		if recipe, ok := static.Recipe(recipeID); ok && status == PassiveProcessing {
-			if micros, ok := relay.TimestampMicros(row["timestamp"]); ok {
-				craft.ETA = time.UnixMicro(micros).Add(time.Duration(recipe.Time * float64(time.Second)))
-				craft.Remaining = craft.ETA.Sub(now)
+	for _, store := range stores {
+		for _, row := range store.RowsWhere("passive_craft_state", "owner_entity_id", acc.EntityID) {
+			recipeID, _ := relay.ToInt(row["recipe_id"])
+			status, _ := relay.EnumIndex(row["status"])
+			craft := PassiveCraft{
+				RecipeID: recipeID,
+				Name:     static.RecipeName(recipeID),
+				Building: buildingName(store, static, row),
+				Status:   status,
+				Count:    1,
 			}
+			if recipe, ok := static.Recipe(recipeID); ok && status == PassiveProcessing {
+				if micros, ok := relay.TimestampMicros(row["timestamp"]); ok {
+					craft.ETA = time.UnixMicro(micros).Add(time.Duration(recipe.Time * float64(time.Second)))
+					craft.Remaining = craft.ETA.Sub(now)
+				}
+			}
+			v.Passive = append(v.Passive, craft)
 		}
-		v.Passive = append(v.Passive, craft)
 	}
 	// The same recipe occupies one row per queue slot. Show it once, with the
 	// longest remaining time as its face.
@@ -203,32 +224,34 @@ func BuildAccountView(acc Account, st *Store, static *Static, regionName string,
 		return a.Name < b.Name
 	})
 
-	timers := map[uint64]relay.Row{}
-	for _, row := range st.Rows("placeable_growth_timer") {
-		if id, ok := relay.ToUint64(row["entity_id"]); ok {
-			timers[id] = row
+	for _, store := range stores {
+		timers := map[uint64]relay.Row{}
+		for _, row := range store.Rows("placeable_growth_timer") {
+			if id, ok := relay.ToUint64(row["entity_id"]); ok {
+				timers[id] = row
+			}
 		}
-	}
-	for _, row := range st.RowsWhere("placeable_state", "owner_entity_id", acc.EntityID) {
-		entityID, ok := relay.ToUint64(row["entity_id"])
-		if !ok {
-			continue
+		for _, row := range store.RowsWhere("placeable_state", "owner_entity_id", acc.EntityID) {
+			entityID, ok := relay.ToUint64(row["entity_id"])
+			if !ok {
+				continue
+			}
+			timer, ok := timers[entityID]
+			if !ok {
+				continue
+			}
+			micros, ok := scheduleAtMicros(timer["scheduled_at"])
+			if !ok {
+				continue
+			}
+			placeableID, _ := relay.ToInt(row["placeable_id"])
+			v.Placeables = append(v.Placeables, Placeable{
+				PlaceableID: placeableID,
+				Name:        static.PlaceableName(placeableID),
+				Remaining:   time.UnixMicro(micros).Sub(now),
+				Count:       1,
+			})
 		}
-		timer, ok := timers[entityID]
-		if !ok {
-			continue
-		}
-		micros, ok := scheduleAtMicros(timer["scheduled_at"])
-		if !ok {
-			continue
-		}
-		placeableID, _ := relay.ToInt(row["placeable_id"])
-		v.Placeables = append(v.Placeables, Placeable{
-			PlaceableID: placeableID,
-			Name:        static.PlaceableName(placeableID),
-			Remaining:   time.UnixMicro(micros).Sub(now),
-			Count:       1,
-		})
 	}
 	// The same placeable planted several times shows once, with the longest
 	// remaining time as its face, like passive crafts.

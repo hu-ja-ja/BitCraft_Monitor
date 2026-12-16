@@ -4,6 +4,7 @@ import (
 	"context"
 	"log/slog"
 	"os"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -38,6 +39,10 @@ type Hub struct {
 	names    map[int]string
 	ports    map[int]int
 
+	global         *globalTracker
+	globalLive     atomic.Bool
+	globalRegionAt map[uint64]time.Time
+
 	staticMu    sync.Mutex
 	static      *Static
 	staticView  *Static
@@ -63,15 +68,18 @@ type Hub struct {
 
 // NewHub makes a hub.
 func NewHub(api *API, log *slog.Logger, cacheDir string) *Hub {
-	return &Hub{
-		api:         api,
-		log:         log,
-		cacheDir:    cacheDir,
-		regions:     map[int]*Region{},
-		names:       map[int]string{},
-		ports:       map[int]int{},
-		staticState: StaticLoading,
+	h := &Hub{
+		api:            api,
+		log:            log,
+		cacheDir:       cacheDir,
+		regions:        map[int]*Region{},
+		names:          map[int]string{},
+		ports:          map[int]int{},
+		globalRegionAt: map[uint64]time.Time{},
+		staticState:    StaticLoading,
 	}
+	h.global = &globalTracker{hub: h, identities: map[uint64]string{}}
+	return h
 }
 
 // SetPersist installs the config writer.
@@ -184,6 +192,7 @@ func (h *Hub) bootstrap() {
 	h.loadStaticCache()
 	go h.staticLoop()
 	h.syncRegions()
+	go h.globalRun()
 	metaOK := h.fetchMeta()
 	h.refreshProfiles()
 	go h.metaLoop(metaOK)
@@ -353,6 +362,7 @@ func (h *Hub) Snapshot() Snapshot {
 	}
 	anyLive := false
 	anyRegion := false
+	anyDown := false
 	for _, acc := range accounts {
 		reg := regions[acc.Region]
 		var store *Store
@@ -362,15 +372,32 @@ func (h *Hub) Snapshot() Snapshot {
 			connected = reg.Connected()
 			if connected {
 				anyLive = true
+			} else {
+				anyDown = true
 			}
 			store = reg.Store()
 		}
-		view := BuildAccountView(acc, store, static, names[acc.Region], snap.Now)
+		var extras []*Store
+		for _, ar := range acc.AssetRegions {
+			if ar == acc.Region {
+				continue
+			}
+			if r := regions[ar]; r != nil {
+				anyRegion = true
+				if r.Connected() {
+					anyLive = true
+				} else {
+					anyDown = true
+				}
+				extras = append(extras, r.Store())
+			}
+		}
+		view := BuildAccountView(acc, store, static, names[acc.Region], snap.Now, extras...)
 		view.Connected = connected
 		snap.Accounts = append(snap.Accounts, view)
 	}
 	switch {
-	case anyLive:
+	case anyLive && !anyDown:
 		snap.Relay = relay.StateLive
 	case anyRegion:
 		snap.Relay = relay.StateReconnecting
@@ -621,6 +648,139 @@ func (h *Hub) metaLoop(ok bool) {
 	}
 }
 
+// applyAccountRegion moves an account to a new current region. The region
+// left behind is kept as an asset region while it may still hold owned
+// assets: either its store says so, or no snapshot has arrived to say
+// otherwise yet. It reports whether the account changed. A profile result
+// does not override a region the global tracker reported moments ago, as
+// the profile cache can lag behind it.
+func (h *Hub) applyAccountRegion(id uint64, region int, fromGlobal bool) bool {
+	if region <= 0 {
+		return false
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	for i := range h.accounts {
+		if h.accounts[i].EntityID != id {
+			continue
+		}
+		acc := &h.accounts[i]
+		if fromGlobal {
+			if h.globalRegionAt == nil {
+				h.globalRegionAt = map[uint64]time.Time{}
+			}
+			h.globalRegionAt[id] = time.Now()
+		} else if h.globalLive.Load() && acc.Region != region {
+			if at, ok := h.globalRegionAt[id]; ok && time.Since(at) < 5*time.Minute {
+				return false
+			}
+		}
+		if acc.Region == region {
+			if slices.Contains(acc.AssetRegions, region) {
+				acc.AssetRegions = removeInt(acc.AssetRegions, region)
+				return true
+			}
+			return false
+		}
+		old := acc.Region
+		acc.Region = region
+		acc.AssetRegions = removeInt(acc.AssetRegions, region)
+		if old > 0 && old != region {
+			keep := true
+			if reg := h.regions[old]; reg != nil {
+				keep = !reg.Synced() || hasActiveAssets(reg.Store(), id)
+			}
+			if keep {
+				acc.AssetRegions = appendUniqueInt(acc.AssetRegions, old)
+			}
+		}
+		return true
+	}
+	return false
+}
+
+// updateAccountRegion applies a region reported by the global tracker and
+// reconnects to the regions the account now needs.
+func (h *Hub) updateAccountRegion(id uint64, region int) {
+	if !h.applyAccountRegion(id, region, true) {
+		return
+	}
+	h.syncRegions()
+	h.persistAccounts(h.Accounts())
+}
+
+// pruneAssetRegions drops region from an account's asset regions once the
+// region's store holds nothing owned by the account any more, or the
+// account is back in that region. Callers only call it against a synced
+// store whose derived rows have been asked for.
+func (h *Hub) pruneAssetRegions(region int, st *Store) {
+	if st == nil || region <= 0 {
+		return
+	}
+	h.mu.Lock()
+	changed := false
+	for i := range h.accounts {
+		acc := &h.accounts[i]
+		if !slices.Contains(acc.AssetRegions, region) {
+			continue
+		}
+		if acc.Region == region || !hasActiveAssets(st, acc.EntityID) {
+			acc.AssetRegions = removeInt(acc.AssetRegions, region)
+			changed = true
+		}
+	}
+	var accounts []Account
+	if changed {
+		accounts = append([]Account(nil), h.accounts...)
+	}
+	h.mu.Unlock()
+	if changed {
+		h.syncRegions()
+		h.persistAccounts(accounts)
+	}
+}
+
+// hasActiveAssets reports whether a store holds assets owned by the account
+// that are still worth watching: passive crafts, and placeables with a
+// growth timer pending.
+func hasActiveAssets(st *Store, owner uint64) bool {
+	if st == nil {
+		return false
+	}
+	if len(st.RowsWhere("passive_craft_state", "owner_entity_id", owner)) > 0 {
+		return true
+	}
+	timers := map[uint64]bool{}
+	for _, row := range st.Rows("placeable_growth_timer") {
+		if id, ok := relay.ToUint64(row["entity_id"]); ok {
+			timers[id] = true
+		}
+	}
+	for _, row := range st.RowsWhere("placeable_state", "owner_entity_id", owner) {
+		if id, ok := relay.ToUint64(row["entity_id"]); ok && timers[id] {
+			return true
+		}
+	}
+	return false
+}
+
+func removeInt(list []int, v int) []int {
+	out := make([]int, 0, len(list))
+	for _, x := range list {
+		if x != v {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+func appendUniqueInt(list []int, v int) []int {
+	if slices.Contains(list, v) {
+		return list
+	}
+	return append(list, v)
+}
+
 func (h *Hub) refreshProfiles() {
 	if h.ctx == nil {
 		return
@@ -639,13 +799,15 @@ func (h *Hub) refreshProfiles() {
 			if h.accounts[i].EntityID != a.EntityID {
 				continue
 			}
-			if h.accounts[i].Region != p.Region || h.accounts[i].Username != p.Username {
-				h.accounts[i].Region = p.Region
+			if h.accounts[i].Username != p.Username {
 				h.accounts[i].Username = p.Username
 				changed = true
 			}
 		}
 		h.mu.Unlock()
+		if h.applyAccountRegion(a.EntityID, p.Region, false) {
+			changed = true
+		}
 	}
 	if changed {
 		h.syncRegions()
@@ -672,11 +834,39 @@ func (h *Hub) syncRegions() {
 	type update struct {
 		reg      *Region
 		accounts []Account
+		live     map[uint64]bool
 	}
 	h.mu.Lock()
 	desired := map[int][]Account{}
+	liveByRegion := map[int]map[uint64]bool{}
+	ids := make([]uint64, 0, len(h.accounts))
 	for _, a := range h.accounts {
+		ids = append(ids, a.EntityID)
 		desired[a.Region] = append(desired[a.Region], a)
+		m := liveByRegion[a.Region]
+		if m == nil {
+			m = map[uint64]bool{}
+			liveByRegion[a.Region] = m
+		}
+		m[a.EntityID] = true
+		for _, ar := range a.AssetRegions {
+			if ar <= 0 || ar == a.Region {
+				continue
+			}
+			if liveByRegion[ar] == nil {
+				liveByRegion[ar] = map[uint64]bool{}
+			}
+			found := false
+			for _, d := range desired[ar] {
+				if d.EntityID == a.EntityID {
+					found = true
+					break
+				}
+			}
+			if !found {
+				desired[ar] = append(desired[ar], a)
+			}
+		}
 	}
 	var stop []*Region
 	var updates []update
@@ -689,24 +879,27 @@ func (h *Hub) syncRegions() {
 	}
 	for region, accounts := range desired {
 		if reg := h.regions[region]; reg != nil {
-			updates = append(updates, update{reg: reg, accounts: accounts})
+			updates = append(updates, update{reg: reg, accounts: accounts, live: liveByRegion[region]})
 			continue
 		}
 		port := h.ports[region]
 		if port == 0 {
 			port = 3000 + region
 		}
-		reg := newRegion(h, region, port, accounts)
+		reg := newRegion(h, region, port, accounts, liveByRegion[region])
 		h.regions[region] = reg
 		start = append(start, reg)
 	}
 	h.mu.Unlock()
 
+	if h.global != nil {
+		h.global.setAccounts(ids)
+	}
 	for _, reg := range stop {
 		reg.Stop()
 	}
 	for _, u := range updates {
-		u.reg.SetAccounts(u.accounts)
+		u.reg.SetAccounts(u.accounts, u.live)
 	}
 	for _, reg := range start {
 		go reg.Run()
@@ -748,6 +941,17 @@ func (h *Hub) logUsage() {
 	for _, reg := range regions {
 		if s := reg.relayStats(); s != nil {
 			d, sub, b := s.Counts()
+			dials += d
+			subscribes += sub
+			bytesRead += b
+		}
+	}
+	if h.global != nil {
+		h.global.mu.Lock()
+		client := h.global.client
+		h.global.mu.Unlock()
+		if client != nil {
+			d, sub, b := client.Stats.Counts()
 			dials += d
 			subscribes += sub
 			bytesRead += b

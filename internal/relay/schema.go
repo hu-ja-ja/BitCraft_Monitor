@@ -62,6 +62,8 @@ var fallbackColumns = map[string][]string{
 	"building_state":           {"entity_id", "claim_entity_id", "direction_index", "building_description_id", "constructed_by_player_entity_id"},
 	"placeable_state":          {"entity_id", "owner_entity_id", "placeable_id", "direction_index"},
 	"placeable_growth_timer":   {"scheduled_id", "scheduled_at", "entity_id", "growth_recipe_id"},
+	"user_state":               {"identity", "entity_id", "can_sign_in"},
+	"user_region_state":        {"identity", "region_id"},
 }
 
 var fallbackPK = map[string]int{
@@ -81,6 +83,8 @@ var fallbackPK = map[string]int{
 	"building_state":           0,
 	"placeable_state":          0,
 	"placeable_growth_timer":   0,
+	"user_state":               1,
+	"user_region_state":        0,
 }
 
 func fallbackSchema() *Schema {
