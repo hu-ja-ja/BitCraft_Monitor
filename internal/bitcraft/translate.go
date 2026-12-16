@@ -13,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/hu-ja-ja/BitCraft_Monitor/internal/relay"
 )
 
 // GameLocales are the game-data languages BitCraft publishes. The codes are
@@ -90,7 +92,7 @@ func fetchGameText(ctx context.Context, hc *http.Client, locale string) ([]byte,
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", relayUserAgent)
+	req.Header.Set("User-Agent", relay.UserAgent)
 	resp, err := hc.Do(req)
 	if err != nil {
 		return nil, err

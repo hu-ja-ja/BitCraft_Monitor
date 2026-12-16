@@ -6,12 +6,15 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
 	"net/http"
 	"net/url"
 	"strconv"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/hu-ja-ja/BitCraft_Monitor/internal/relay"
 )
 
 // ID is a 64-bit entity id. The HTTP API sends ids as strings, so it is
@@ -91,7 +94,7 @@ func (a *API) get(ctx context.Context, path string, out any) error {
 	if err != nil {
 		return err
 	}
-	req.Header.Set("User-Agent", relayUserAgent)
+	req.Header.Set("User-Agent", relay.UserAgent)
 	req.Header.Set("x-app-identifier", "BitCraft_Monitor")
 	resp, err := a.HTTP.Do(req)
 	if err != nil {
@@ -117,7 +120,7 @@ func (a *API) get(ctx context.Context, path string, out any) error {
 func (a *API) Ports(ctx context.Context) map[int]int {
 	a.mu.Lock()
 	if a.health != nil && time.Since(a.healthAt) < 6*time.Hour {
-		out := cloneMap(a.health)
+		out := maps.Clone(a.health)
 		a.mu.Unlock()
 		return out
 	}
@@ -147,7 +150,7 @@ func (a *API) Ports(ctx context.Context) map[int]int {
 	a.mu.Lock()
 	a.health = ports
 	a.healthAt = time.Now()
-	out := cloneMap(ports)
+	out := maps.Clone(ports)
 	a.mu.Unlock()
 	return out
 }
@@ -156,7 +159,7 @@ func (a *API) Ports(ctx context.Context) map[int]int {
 func (a *API) RegionNames(ctx context.Context) map[int]string {
 	a.mu.Lock()
 	if a.names != nil && time.Since(a.namesAt) < 6*time.Hour {
-		out := cloneMap(a.names)
+		out := maps.Clone(a.names)
 		a.mu.Unlock()
 		return out
 	}
@@ -245,13 +248,3 @@ func (a *API) Profile(ctx context.Context, id ID) (Player, error) {
 	a.mu.Unlock()
 	return p, err
 }
-
-func cloneMap[K comparable, V any](m map[K]V) map[K]V {
-	out := make(map[K]V, len(m))
-	for k, v := range m {
-		out[k] = v
-	}
-	return out
-}
-
-const relayUserAgent = "BitCraft_Monitor/0.1 (+https://github.com/hu-ja-ja/BitCraft_Monitor)"

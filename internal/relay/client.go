@@ -6,7 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net/http"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -151,12 +153,8 @@ func (c *Client) once(ctx context.Context) (bool, error) {
 	c.status(Status{State: StateConnecting})
 	dialCtx, cancelDial := context.WithTimeout(ctx, 20*time.Second)
 	defer cancelDial()
-	conn, _, err := websocket.Dial(dialCtx, c.URL, &websocket.DialOptions{
-		Subprotocols: []string{"v1.json.spacetimedb"},
-		HTTPHeader: http.Header{
-			"User-Agent": []string{UserAgent},
-		},
-	})
+	opts := dialOptions()
+	conn, _, err := websocket.Dial(dialCtx, c.URL, &opts)
 	if err != nil {
 		return false, err
 	}
@@ -204,15 +202,7 @@ func (c *Client) sendSubscribe(ctx context.Context, conn *websocket.Conn) error 
 		return errors.New("no subscription queries")
 	}
 	id := c.reqID.Add(1)
-	msg := struct {
-		Subscribe struct {
-			QueryStrings []string `json:"query_strings"`
-			RequestID    uint64   `json:"request_id"`
-		} `json:"Subscribe"`
-	}{}
-	msg.Subscribe.QueryStrings = queries
-	msg.Subscribe.RequestID = id
-	payload, err := json.Marshal(msg)
+	payload, err := subscribePayload(queries, id)
 	if err != nil {
 		return err
 	}
@@ -274,21 +264,15 @@ func (c *Client) reloadLoop(ctx context.Context, conn *websocket.Conn) {
 // handle decodes one server message. It reports true for an initial
 // subscription snapshot.
 func (c *Client) handle(data []byte) (bool, error) {
-	var envelope map[string]json.RawMessage
-	if err := json.Unmarshal(data, &envelope); err != nil {
+	envelope, err := decodeEnvelope(data)
+	if err != nil {
 		return false, fmt.Errorf("decode message: %w", err)
 	}
 	if _, ok := envelope["IdentityToken"]; ok {
 		return false, nil
 	}
 	if raw, ok := envelope["InitialSubscription"]; ok {
-		var msg struct {
-			DatabaseUpdate json.RawMessage `json:"database_update"`
-		}
-		if err := json.Unmarshal(raw, &msg); err != nil {
-			return false, err
-		}
-		batch, err := decodeTableUpdates(msg.DatabaseUpdate, c.Schema)
+		batch, err := initialSubscriptionBatch(raw, c.Schema)
 		if err != nil {
 			return false, err
 		}
@@ -298,16 +282,11 @@ func (c *Client) handle(data []byte) (bool, error) {
 		return true, nil
 	}
 	if raw, ok := envelope["SubscriptionError"]; ok {
-		var msg struct {
-			Error string `json:"error"`
-		}
-		if err := json.Unmarshal(raw, &msg); err != nil {
+		text, err := subscriptionErrorText(raw)
+		if err != nil {
 			return false, err
 		}
-		if msg.Error == "" {
-			msg.Error = string(raw)
-		}
-		return false, fmt.Errorf("%w: %.240s", errSubscriptionRejected, msg.Error)
+		return false, fmt.Errorf("%w: %.240s", errSubscriptionRejected, text)
 	}
 	if raw, ok := envelope["TransactionUpdate"]; ok {
 		var msg struct {
@@ -325,7 +304,7 @@ func (c *Client) handle(data []byte) (bool, error) {
 			if failed, ok := msg.Status["Failed"]; ok {
 				return false, fmt.Errorf("transaction failed: %.240s", failed)
 			}
-			return false, fmt.Errorf("transaction status: %v", keys(msg.Status))
+			return false, fmt.Errorf("transaction status: %v", slices.Sorted(maps.Keys(msg.Status)))
 		}
 		batch, err := decodeTableUpdates(committed, c.Schema)
 		if err != nil {
@@ -336,7 +315,7 @@ func (c *Client) handle(data []byte) (bool, error) {
 		}
 		return false, nil
 	}
-	c.Log.Debug("relay message", "region", c.Region, "keys", keys(envelope))
+	c.Log.Debug("relay message", "region", c.Region, "keys", slices.Sorted(maps.Keys(envelope)))
 	return false, nil
 }
 
@@ -353,38 +332,18 @@ func transactionTime(raw json.RawMessage) time.Time {
 	return time.UnixMicro(ts.Micros)
 }
 
-func keys[V any](m map[string]V) []string {
-	out := make([]string, 0, len(m))
-	for k := range m {
-		out = append(out, k)
-	}
-	return out
-}
-
 // FetchSnapshot opens a short-lived connection, reads one InitialSubscription
 // and closes it. It is used for the static game data download.
 func FetchSnapshot(ctx context.Context, url string, queries []string) (Batch, error) {
-	conn, _, err := websocket.Dial(ctx, url, &websocket.DialOptions{
-		Subprotocols: []string{"v1.json.spacetimedb"},
-		HTTPHeader: http.Header{
-			"User-Agent": []string{UserAgent},
-		},
-	})
+	opts := dialOptions()
+	conn, _, err := websocket.Dial(ctx, url, &opts)
 	if err != nil {
 		return Batch{}, err
 	}
 	defer conn.Close(websocket.StatusNormalClosure, "bye")
 	conn.SetReadLimit(128 << 20)
 
-	msg := struct {
-		Subscribe struct {
-			QueryStrings []string `json:"query_strings"`
-			RequestID    uint64   `json:"request_id"`
-		} `json:"Subscribe"`
-	}{}
-	msg.Subscribe.QueryStrings = queries
-	msg.Subscribe.RequestID = 1
-	payload, err := json.Marshal(msg)
+	payload, err := subscribePayload(queries, 1)
 	if err != nil {
 		return Batch{}, err
 	}
@@ -400,8 +359,8 @@ func FetchSnapshot(ctx context.Context, url string, queries []string) (Batch, er
 		if typ != websocket.MessageText {
 			continue
 		}
-		var envelope map[string]json.RawMessage
-		if err := json.Unmarshal(data, &envelope); err != nil {
+		envelope, err := decodeEnvelope(data)
+		if err != nil {
 			return Batch{}, err
 		}
 		if _, ok := envelope["IdentityToken"]; ok {
@@ -410,34 +369,77 @@ func FetchSnapshot(ctx context.Context, url string, queries []string) (Batch, er
 		raw, ok := envelope["InitialSubscription"]
 		if !ok {
 			if raw, failed := envelope["SubscriptionError"]; failed {
-				var msg struct {
-					Error string `json:"error"`
-				}
-				_ = json.Unmarshal(raw, &msg)
-				if msg.Error == "" {
-					msg.Error = string(raw)
-				}
-				return Batch{}, fmt.Errorf("subscription rejected: %.240s", msg.Error)
+				text, _ := subscriptionErrorText(raw)
+				return Batch{}, fmt.Errorf("subscription rejected: %.240s", text)
 			}
 			if _, failed := envelope["Failure"]; failed {
 				return Batch{}, fmt.Errorf("subscription rejected")
 			}
 			continue
 		}
-		var sub struct {
-			DatabaseUpdate json.RawMessage `json:"database_update"`
-		}
-		if err := json.Unmarshal(raw, &sub); err != nil {
+		tables, err := initialSubscriptionBatch(raw, fallbackSchema())
+		if err != nil {
 			return Batch{}, err
 		}
-		return decodeBatchTables(sub.DatabaseUpdate)
+		return Batch{Tables: tables}, nil
 	}
 }
 
-func decodeBatchTables(raw json.RawMessage) (Batch, error) {
-	tables, err := decodeTableUpdates(raw, fallbackSchema())
-	if err != nil {
-		return Batch{}, err
+// dialOptions are the dial settings every relay connection shares.
+func dialOptions() websocket.DialOptions {
+	return websocket.DialOptions{
+		Subprotocols: []string{"v1.json.spacetimedb"},
+		HTTPHeader: http.Header{
+			"User-Agent": []string{UserAgent},
+		},
 	}
-	return Batch{Tables: tables}, nil
+}
+
+// subscribePayload builds the Subscribe message for a set of queries.
+func subscribePayload(queries []string, id uint64) ([]byte, error) {
+	msg := struct {
+		Subscribe struct {
+			QueryStrings []string `json:"query_strings"`
+			RequestID    uint64   `json:"request_id"`
+		} `json:"Subscribe"`
+	}{}
+	msg.Subscribe.QueryStrings = queries
+	msg.Subscribe.RequestID = id
+	return json.Marshal(msg)
+}
+
+// decodeEnvelope reads one server message's outer keys.
+func decodeEnvelope(data []byte) (map[string]json.RawMessage, error) {
+	var envelope map[string]json.RawMessage
+	if err := json.Unmarshal(data, &envelope); err != nil {
+		return nil, err
+	}
+	return envelope, nil
+}
+
+// initialSubscriptionBatch decodes an InitialSubscription payload with the
+// given schema.
+func initialSubscriptionBatch(raw json.RawMessage, schema *Schema) ([]TableUpdate, error) {
+	var msg struct {
+		DatabaseUpdate json.RawMessage `json:"database_update"`
+	}
+	if err := json.Unmarshal(raw, &msg); err != nil {
+		return nil, err
+	}
+	return decodeTableUpdates(msg.DatabaseUpdate, schema)
+}
+
+// subscriptionErrorText reads a SubscriptionError payload, falling back to
+// the raw payload when it carries no error field.
+func subscriptionErrorText(raw json.RawMessage) (string, error) {
+	var msg struct {
+		Error string `json:"error"`
+	}
+	if err := json.Unmarshal(raw, &msg); err != nil {
+		return "", err
+	}
+	if msg.Error == "" {
+		return string(raw), nil
+	}
+	return msg.Error, nil
 }
