@@ -22,6 +22,31 @@ func TestSubscriptionErrorEndsConnection(t *testing.T) {
 	}
 }
 
+func TestFetchSnapshotMalformedSubscriptionError(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		if _, _, err := conn.Read(r.Context()); err != nil {
+			return
+		}
+		_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"SubscriptionError":{"error":123}}`))
+	}))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	url := "ws" + strings.TrimPrefix(srv.URL, "http")
+	_, err := FetchSnapshot(ctx, url, []string{"SELECT * FROM player_state"})
+	if err == nil {
+		t.Fatal("err = nil, want subscription rejected")
+	}
+	if !strings.Contains(err.Error(), `{"error":123}`) {
+		t.Fatalf("err = %q, want the raw payload as fallback text", err)
+	}
+}
+
 func TestTransactionUpdateTime(t *testing.T) {
 	c := &Client{}
 	var got Batch
