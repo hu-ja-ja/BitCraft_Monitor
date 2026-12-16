@@ -15,9 +15,19 @@ clients.
 
 ## Install
 
-Download the installer from [GitHub Releases](https://github.com/hu-ja-ja/BitCraft_Monitor/releases)
-and run it. Installed builds automatically receive updates from signed GitHub
-releases.
+1. Open [GitHub Releases](https://github.com/hu-ja-ja/BitCraft_Monitor/releases).
+2. Under the latest release's "Assets", download
+   `bitcraft-monitor-setup-<version>-amd64.exe`.
+3. Run the downloaded file and follow the on-screen instructions.
+4. When the app opens, add the player name you want to monitor in Settings.
+
+Installed builds automatically receive updates from signed GitHub releases.
+
+**If Windows shows a warning on first launch**
+
+The app is not signed with Windows Authenticode, so Microsoft Defender
+SmartScreen may show "Windows protected your PC". Select "More info" and then
+"Run anyway" to launch it.
 
 **Requirements**
 

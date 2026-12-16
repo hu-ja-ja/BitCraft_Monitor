@@ -13,9 +13,19 @@ BitCraft Monitorはゲームクライアントを操作せず、入力を送信�
 
 ## インストール
 
-[GitHub Releases](https://github.com/hu-ja-ja/BitCraft_Monitor/releases) からインストーラを
-ダウンロードして実行します。インストール版は署名済みのGitHubリリースから自動更新
-されます。
+1. [GitHub Releases](https://github.com/hu-ja-ja/BitCraft_Monitor/releases) を開きます。
+2. 最新のリリースの「Assets」から `bitcraft-monitor-setup-<バージョン>-amd64.exe` を
+   ダウンロードします。
+3. ダウンロードしたファイルを実行し、画面の案内に従ってインストールします。
+4. 起動したら、設定画面で確認したいプレイヤー名を追加します。
+
+インストール版は、署名済みのGitHubリリースから自動更新されます。
+
+**初回起動時に警告が表示された場合**
+
+WindowsのAuthenticode署名が付いていないため、Microsoft Defender SmartScreenが
+「Windows によって PC が保護されました」と表示することがあります。「詳細情報」を
+選択してから「実行」を押すと起動できます。
 
 **必要な環境**
 
