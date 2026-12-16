@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.2.0
+
+- Show progress and completion notifications for construction and terraforming.
+- Keep tracking passive crafts and growing placeables in regions the player has
+  left.
+- Show long buff durations in days and hours.
+- Improve relay connection stability with timed-out subscriptions and jittered
+  reconnect backoff.
+- Refine overlay backgrounds, sizing and lock icons.
+
 ## 0.1.0
 
 - First public release.
