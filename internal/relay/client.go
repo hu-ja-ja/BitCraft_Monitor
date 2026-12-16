@@ -369,7 +369,10 @@ func FetchSnapshot(ctx context.Context, url string, queries []string) (Batch, er
 		raw, ok := envelope["InitialSubscription"]
 		if !ok {
 			if raw, failed := envelope["SubscriptionError"]; failed {
-				text, _ := subscriptionErrorText(raw)
+				text, subErr := subscriptionErrorText(raw)
+				if subErr != nil {
+					text = string(raw)
+				}
 				return Batch{}, fmt.Errorf("subscription rejected: %.240s", text)
 			}
 			if _, failed := envelope["Failure"]; failed {

@@ -198,3 +198,54 @@ func TestActionTargetIDs(t *testing.T) {
 		t.Fatalf("queries missing terraform progress: %s", q)
 	}
 }
+
+func TestBuildingIDs(t *testing.T) {
+	s := NewStore()
+	s.Replace(relay.Batch{Tables: []relay.TableUpdate{
+		{Table: "passive_craft_state", Inserts: []relay.Row{
+			row("entity_id", 1, "owner_entity_id", 7, "building_entity_id", 700),
+			row("entity_id", 2, "owner_entity_id", 8, "building_entity_id", 701),
+		}},
+		{Table: "player_action_state", Inserts: []relay.Row{
+			row("auto_id", 1, "entity_id", 7, "action_type", enum(20), "layer", enum(0),
+				"target", []any{json.Number("0"), json.Number("702")}),
+			row("auto_id", 2, "entity_id", 8, "action_type", enum(20), "layer", enum(0),
+				"target", []any{json.Number("0"), json.Number("703")}),
+		}},
+	}})
+	r := &Region{accounts: []Account{{EntityID: 7}}, store: s}
+	if got := r.buildingIDs(); len(got) != 2 || got[0] != 700 || got[1] != 702 {
+		t.Fatalf("building ids = %v", got)
+	}
+	q := strings.Join(r.queries(), "\n")
+	if !strings.Contains(q, "SELECT * FROM building_state WHERE entity_id = 700 OR entity_id = 702") {
+		t.Fatalf("queries missing building_state: %s", q)
+	}
+	if !strings.Contains(q, "SELECT * FROM progressive_action_state WHERE building_entity_id = 700 OR building_entity_id = 702") {
+		t.Fatalf("queries missing progressive_action_state: %s", q)
+	}
+}
+
+func TestResourceIDs(t *testing.T) {
+	s := NewStore()
+	s.Replace(relay.Batch{Tables: []relay.TableUpdate{{
+		Table: "player_action_state",
+		Inserts: []relay.Row{
+			row("auto_id", 1, "entity_id", 7, "action_type", enum(4), "layer", enum(0),
+				"target", []any{json.Number("0"), json.Number("900")}),
+			row("auto_id", 2, "entity_id", 8, "action_type", enum(4), "layer", enum(0),
+				"target", []any{json.Number("0"), json.Number("901")}),
+		},
+	}}})
+	r := &Region{accounts: []Account{{EntityID: 7}}, store: s}
+	if got := r.resourceIDs(); len(got) != 1 || got[0] != 900 {
+		t.Fatalf("resource ids = %v", got)
+	}
+	q := strings.Join(r.queries(), "\n")
+	if !strings.Contains(q, "SELECT * FROM resource_health_state WHERE entity_id = 900") {
+		t.Fatalf("queries missing resource_health_state: %s", q)
+	}
+	if !strings.Contains(q, "SELECT * FROM resource_state WHERE entity_id = 900") {
+		t.Fatalf("queries missing resource_state: %s", q)
+	}
+}
