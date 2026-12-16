@@ -32,23 +32,26 @@ type App struct {
 	settingsAccounts *ui.Signal[[]settingsAccount]
 	settingsTab      *ui.Signal[int]
 
-	locked       *ui.Signal[bool]
-	opacity      *ui.Signal[float64]
-	alwaysOnTop  *ui.Signal[bool]
-	showHealth   *ui.Signal[bool]
-	hideOffline  *ui.Signal[bool]
-	showPing     *ui.Signal[bool]
-	locale       *ui.Signal[string]
-	gameLocale   *ui.Signal[string]
-	buffTip      *ui.Signal[buffTip]
-	buffTipRect  ui.Rect
-	buffTipW     int
-	buffTipH     int
-	buffHideSeq  int
-	buffSeq      int
-	buffPending  *buffTarget
-	buffFadeSeq  int
-	buffTipAlpha float64
+	locked         *ui.Signal[bool]
+	opacity        *ui.Signal[float64]
+	alwaysOnTop    *ui.Signal[bool]
+	showHealth     *ui.Signal[bool]
+	hideOffline    *ui.Signal[bool]
+	showPing       *ui.Signal[bool]
+	showCurrent    *ui.Signal[bool]
+	showPassive    *ui.Signal[bool]
+	showPlaceables *ui.Signal[bool]
+	locale         *ui.Signal[string]
+	gameLocale     *ui.Signal[string]
+	buffTip        *ui.Signal[buffTip]
+	buffTipRect    ui.Rect
+	buffTipW       int
+	buffTipH       int
+	buffHideSeq    int
+	buffSeq        int
+	buffPending    *buffTarget
+	buffFadeSeq    int
+	buffTipAlpha   float64
 
 	notifyStamina       *ui.Signal[bool]
 	notifyStaminaMinUse *ui.Signal[float64]
@@ -129,6 +132,9 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 		showHealth:       ui.NewSignal(c.Panel.Health),
 		hideOffline:      ui.NewSignal(c.Panel.HideOffline),
 		showPing:         ui.NewSignal(c.Panel.Ping),
+		showCurrent:      ui.NewSignal(c.Panel.ShowCurrent),
+		showPassive:      ui.NewSignal(c.Panel.ShowPassive),
+		showPlaceables:   ui.NewSignal(c.Panel.ShowPlaceables),
 		locale:           ui.NewSignal(c.Locale),
 		gameLocale:       ui.NewSignal(c.GameLocale),
 		buffTip:          ui.NewSignalFunc(buffTip{}, nil),
@@ -166,7 +172,7 @@ func (a *App) start() {
 	mygo.App.SetLocale(a.locale.Peek())
 	a.log.Info("notifications supported", "supported", mygo.NotificationsSupported())
 	cfg := a.cfg.Get()
-	height := desiredOverlayHeight(a.visible.Peek(), cfg.Panel.Health, true)
+	height := desiredOverlayHeight(a.visible.Peek(), cfg.Panel.Health, cfg.Panel.ShowPassive, cfg.Panel.ShowPlaceables, true)
 	opts := mygo.WindowOptions{
 		Title:           locales.AppTitle(),
 		Width:           overlayWidth,
@@ -265,7 +271,7 @@ func (a *App) loop() {
 				a.syncSettingsAccounts(snap.Accounts)
 				a.visible.Set(visible)
 				a.keepBuffTip(visible)
-				a.applyHeight(visible, a.showHealth.Peek())
+				a.applyHeight(visible, a.showHealth.Peek(), a.showPassive.Peek(), a.showPlaceables.Peek())
 				a.scheduleRegion()
 			})
 		}

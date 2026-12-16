@@ -169,7 +169,7 @@ func TestDesiredOverlayHeight(t *testing.T) {
 		{"loaded card without footer", []bitcraft.AccountView{loaded}, true, false, 174},
 	}
 	for _, tc := range cases {
-		if got := desiredOverlayHeight(tc.accs, tc.health, tc.footer); got != tc.want {
+		if got := desiredOverlayHeight(tc.accs, tc.health, true, true, tc.footer); got != tc.want {
 			t.Errorf("%s: desiredOverlayHeight = %d, want %d", tc.name, got, tc.want)
 		}
 	}
@@ -177,8 +177,25 @@ func TestDesiredOverlayHeight(t *testing.T) {
 	for i := range many {
 		many[i] = connecting
 	}
-	if got := desiredOverlayHeight(many, true, true); got != 80+62*len(many) {
+	if got := desiredOverlayHeight(many, true, true, true, true); got != 80+62*len(many) {
 		t.Errorf("many cards: desiredOverlayHeight = %d, want %d", got, 80+62*len(many))
+	}
+
+	full := bitcraft.AccountView{
+		HasData:    true,
+		Passive:    make([]bitcraft.PassiveCraft, 3),
+		Placeables: make([]bitcraft.Placeable, 1),
+	}
+	accs := []bitcraft.AccountView{full}
+	both := desiredOverlayHeight(accs, true, true, true, true)
+	if got, want := desiredOverlayHeight(accs, true, false, true, true), both-(20+34*2+14); got != want {
+		t.Errorf("passive hidden: height = %d, want %d", got, want)
+	}
+	if got, want := desiredOverlayHeight(accs, true, true, false, true), both-(20+22); got != want {
+		t.Errorf("placeables hidden: height = %d, want %d", got, want)
+	}
+	if got, want := desiredOverlayHeight(accs, true, false, false, true), both-(20+34*2+14)-(20+22); got != want {
+		t.Errorf("both hidden: height = %d, want %d", got, want)
 	}
 }
 

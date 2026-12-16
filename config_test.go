@@ -214,3 +214,24 @@ func TestSettingsFocusGameDefaultsAndRoundTrip(t *testing.T) {
 		t.Fatalf("window_key round trip = %q", got)
 	}
 }
+
+func TestSettingsDisplaySections(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if err := os.WriteFile(path, []byte(`{"panel":{"opacity":0.5}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := loadSettings(path, testLogger()).Get()
+	if !c.Panel.ShowCurrent || !c.Panel.ShowPassive || !c.Panel.ShowPlaceables {
+		t.Fatalf("missing display sections = %+v, want enabled", c.Panel)
+	}
+	s := loadSettings(path, testLogger())
+	s.Update(func(c *Config) {
+		c.Panel.ShowCurrent = false
+		c.Panel.ShowPassive = false
+		c.Panel.ShowPlaceables = false
+	})
+	c = loadSettings(path, testLogger()).Get()
+	if c.Panel.ShowCurrent || c.Panel.ShowPassive || c.Panel.ShowPlaceables {
+		t.Fatalf("display sections round trip = %+v, want disabled", c.Panel)
+	}
+}

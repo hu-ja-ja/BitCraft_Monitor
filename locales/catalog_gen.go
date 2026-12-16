@@ -1342,6 +1342,42 @@ func (msgs Messages) ShowRelayPing() string {
 	return Catalog.Format(msgs.locale, "showRelayPing", nil)
 }
 
+// ShowCurrentAction says "Show current action"
+// in the language the app shows.
+func ShowCurrentAction() string {
+	return i18n.Say(func(l string) string { return In(l).ShowCurrentAction() })
+}
+
+// ShowCurrentAction says "Show current action"
+// in the language of msgs.
+func (msgs Messages) ShowCurrentAction() string {
+	return Catalog.Format(msgs.locale, "showCurrentAction", nil)
+}
+
+// ShowPassiveCrafts says "Show passive crafts"
+// in the language the app shows.
+func ShowPassiveCrafts() string {
+	return i18n.Say(func(l string) string { return In(l).ShowPassiveCrafts() })
+}
+
+// ShowPassiveCrafts says "Show passive crafts"
+// in the language of msgs.
+func (msgs Messages) ShowPassiveCrafts() string {
+	return Catalog.Format(msgs.locale, "showPassiveCrafts", nil)
+}
+
+// ShowPlaceables says "Show placeables"
+// in the language the app shows.
+func ShowPlaceables() string {
+	return i18n.Say(func(l string) string { return In(l).ShowPlaceables() })
+}
+
+// ShowPlaceables says "Show placeables"
+// in the language of msgs.
+func (msgs Messages) ShowPlaceables() string {
+	return Catalog.Format(msgs.locale, "showPlaceables", nil)
+}
+
 // ResetPositionAction says "Reset position"
 // in the language the app shows.
 func ResetPositionAction() string {

@@ -32,6 +32,9 @@ func (a *App) persistPrefs() {
 		c.Panel.Health = a.showHealth.Peek()
 		c.Panel.HideOffline = a.hideOffline.Peek()
 		c.Panel.Ping = a.showPing.Peek()
+		c.Panel.ShowCurrent = a.showCurrent.Peek()
+		c.Panel.ShowPassive = a.showPassive.Peek()
+		c.Panel.ShowPlaceables = a.showPlaceables.Peek()
 		c.Notifications = NotificationPrefs{
 			Stamina:       a.notifyStamina.Peek(),
 			StaminaMinUse: clampStaminaMinUse(a.notifyStaminaMinUse.Peek()),
@@ -63,6 +66,9 @@ func (a *App) applyPrefs(p, prev prefs) {
 	}
 	a.hideOffline.Set(p.hideOffline)
 	a.showPing.Set(p.showPing)
+	a.showCurrent.Set(p.showCurrent)
+	a.showPassive.Set(p.showPassive)
+	a.showPlaceables.Set(p.showPlaceables)
 	if p.showPing != prev.showPing {
 		a.setPingInterval()
 	}
@@ -73,7 +79,7 @@ func (a *App) applyPrefs(p, prev prefs) {
 	a.persistPrefsSoon()
 	visible := visibleAccounts(a.snap.Peek().Accounts, p.hideOffline)
 	a.visible.Set(visible)
-	a.applyHeight(visible, p.showHealth)
+	a.applyHeight(visible, p.showHealth, p.showPassive, p.showPlaceables)
 }
 
 func (a *App) setPingInterval() {

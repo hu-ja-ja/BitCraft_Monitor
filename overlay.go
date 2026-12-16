@@ -160,11 +160,11 @@ func (a *App) accountCard(v bitcraft.AccountView) {
 				progressBar(v.Health, v.MaxHealth, healthColor(v))
 			})
 
-			if v.Current != nil {
+			ui.Show(func() bool { return a.showCurrent.Get() && v.Current != nil }, func() {
 				currentActionView(v.Current)
-			}
+			})
 
-			if len(v.Passive) > 0 {
+			ui.Show(func() bool { return a.showPassive.Get() && len(v.Passive) > 0 }, func() {
 				ui.Text(locales.PassiveLabel).Style(labelStyle)
 				for i, c := range v.Passive {
 					if i >= 2 {
@@ -175,9 +175,9 @@ func (a *App) accountCard(v bitcraft.AccountView) {
 				if len(v.Passive) > 2 {
 					ui.Text(locales.MoreItems(len(v.Passive) - 2)).Style(faintStyle)
 				}
-			}
+			})
 
-			if len(v.Placeables) > 0 {
+			ui.Show(func() bool { return a.showPlaceables.Get() && len(v.Placeables) > 0 }, func() {
 				ui.Text(locales.PlaceablesLabel()).Style(labelStyle)
 				for i, p := range v.Placeables {
 					if i >= 2 {
@@ -188,12 +188,18 @@ func (a *App) accountCard(v bitcraft.AccountView) {
 				if len(v.Placeables) > 2 {
 					ui.Text(locales.MoreItems(len(v.Placeables) - 2)).Style(faintStyle)
 				}
-			}
+			})
 
 			if v.Travel != nil && v.Travel.Walking {
 				ui.Text(locales.WalkingLabel).Style(labelStyle)
-			} else if v.Current == nil && len(v.Passive) == 0 && len(v.Placeables) == 0 {
-				ui.Text(locales.Idle).Style(faintStyle)
+			} else {
+				ui.Show(func() bool {
+					return (v.Current == nil || !a.showCurrent.Get()) &&
+						(len(v.Passive) == 0 || !a.showPassive.Get()) &&
+						(len(v.Placeables) == 0 || !a.showPlaceables.Get())
+				}, func() {
+					ui.Text(locales.Idle).Style(faintStyle)
+				})
 			}
 
 			if !v.Online {
