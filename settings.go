@@ -442,14 +442,17 @@ func (a *App) appearanceTab() {
 			})
 		})
 
-		settingsGroup(locales.DisplaySection(), func() {
+		settingsGroup(locales.PlayerCardSection(), func() {
+			switchRow(locales.ShowNotifyBadges, a.showNotifyBadges)
 			switchRow(locales.ShowHealth, a.showHealth)
-			switchRow(locales.HideOffline, a.hideOffline)
-			switchRow(locales.ShowRelayPing, a.showPing)
 			switchRow(locales.ShowCurrentAction, a.showCurrent)
 			switchRow(locales.ShowPassiveCrafts, a.showPassive)
 			switchRow(locales.ShowPlaceables, a.showPlaceables)
-			switchRow(locales.ShowNotifyBadges, a.showNotifyBadges)
+		})
+
+		settingsGroup(locales.PanelSection(), func() {
+			switchRow(locales.HideOffline, a.hideOffline)
+			switchRow(locales.ShowRelayPing, a.showPing)
 		})
 
 		settingsGroup(locales.LanguageSection(), func() {

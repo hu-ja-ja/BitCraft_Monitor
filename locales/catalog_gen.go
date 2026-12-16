@@ -1246,16 +1246,28 @@ func (msgs Messages) OverlaySection() string {
 	return Catalog.Format(msgs.locale, "overlaySection", nil)
 }
 
-// DisplaySection says "Displayed items"
+// PlayerCardSection says "Player card"
 // in the language the app shows.
-func DisplaySection() string {
-	return i18n.Say(func(l string) string { return In(l).DisplaySection() })
+func PlayerCardSection() string {
+	return i18n.Say(func(l string) string { return In(l).PlayerCardSection() })
 }
 
-// DisplaySection says "Displayed items"
+// PlayerCardSection says "Player card"
 // in the language of msgs.
-func (msgs Messages) DisplaySection() string {
-	return Catalog.Format(msgs.locale, "displaySection", nil)
+func (msgs Messages) PlayerCardSection() string {
+	return Catalog.Format(msgs.locale, "playerCardSection", nil)
+}
+
+// PanelSection says "Panel"
+// in the language the app shows.
+func PanelSection() string {
+	return i18n.Say(func(l string) string { return In(l).PanelSection() })
+}
+
+// PanelSection says "Panel"
+// in the language of msgs.
+func (msgs Messages) PanelSection() string {
+	return Catalog.Format(msgs.locale, "panelSection", nil)
 }
 
 // LanguageSection says "Language"
@@ -1378,13 +1390,13 @@ func (msgs Messages) ShowPlaceables() string {
 	return Catalog.Format(msgs.locale, "showPlaceables", nil)
 }
 
-// ShowNotifyBadges says "Show notifications on player cards"
+// ShowNotifyBadges says "Show notification history on player cards"
 // in the language the app shows.
 func ShowNotifyBadges() string {
 	return i18n.Say(func(l string) string { return In(l).ShowNotifyBadges() })
 }
 
-// ShowNotifyBadges says "Show notifications on player cards"
+// ShowNotifyBadges says "Show notification history on player cards"
 // in the language of msgs.
 func (msgs Messages) ShowNotifyBadges() string {
 	return Catalog.Format(msgs.locale, "showNotifyBadges", nil)
