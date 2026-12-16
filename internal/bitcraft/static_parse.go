@@ -32,35 +32,19 @@ func ParseStatic(b relay.Batch) *Static {
 					Inputs:  parseStacks(row["consumed_item_stacks"]),
 				}
 			case "item_desc":
-				id, ok := relay.ToInt(row["id"])
-				if !ok {
-					continue
-				}
-				if name, ok := row["name"].(string); ok {
+				if id, name, ok := parseNameRow(row, "id"); ok {
 					s.Items[id] = name
 				}
 			case "cargo_desc":
-				id, ok := relay.ToInt(row["id"])
-				if !ok {
-					continue
-				}
-				if name, ok := row["name"].(string); ok {
+				if id, name, ok := parseNameRow(row, "id"); ok {
 					s.Cargo[id] = name
 				}
 			case "building_desc":
-				id, ok := relay.ToInt(row["id"])
-				if !ok {
-					continue
-				}
-				if name, ok := row["name"].(string); ok {
+				if id, name, ok := parseNameRow(row, "id"); ok {
 					s.Buildings[id] = name
 				}
 			case "placeable_desc":
-				id, ok := relay.ToInt(row["id"])
-				if !ok {
-					continue
-				}
-				if name, ok := row["name"].(string); ok {
+				if id, name, ok := parseNameRow(row, "id"); ok {
 					s.Placeables[id] = name
 				}
 			case "resource_desc":
@@ -102,25 +86,27 @@ func ParseStatic(b relay.Batch) *Static {
 				actions, _ := relay.ToInt(row["actions_count"])
 				s.Terraforms[difference] = actions
 			case "character_stat_desc":
-				id, ok := relay.ToInt(row["stat_type"])
-				if !ok {
-					continue
-				}
-				if name, ok := row["name"].(string); ok {
+				if id, name, ok := parseNameRow(row, "stat_type"); ok {
 					s.StatNames[id] = name
 				}
 			case "enemy_desc":
-				id, ok := relay.ToInt(row["enemy_type"])
-				if !ok {
-					continue
-				}
-				if name, ok := row["name"].(string); ok {
+				if id, name, ok := parseNameRow(row, "enemy_type"); ok {
 					s.Enemies[id] = name
 				}
 			}
 		}
 	}
 	return s
+}
+
+// parseNameRow reads an id-and-name description row.
+func parseNameRow(row relay.Row, idField string) (int, string, bool) {
+	id, ok := relay.ToInt(row[idField])
+	if !ok {
+		return 0, "", false
+	}
+	name, ok := row["name"].(string)
+	return id, name, ok
 }
 
 // parseBuffStats reads the CsvStatEntry list: [[stat type, payload], value,
