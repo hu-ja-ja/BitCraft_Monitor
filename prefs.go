@@ -1,0 +1,84 @@
+package main
+
+import (
+	"time"
+
+	"github.com/egoist/mygo"
+)
+
+// persistPrefsSoon coalesces the writes of a slider drag; stop flushes the
+// last value on quit.
+func (a *App) persistPrefsSoon() {
+	if a.persistScheduled {
+		return
+	}
+	a.persistScheduled = true
+	if a.overlayCtx == nil {
+		a.persistScheduled = false
+		a.persistPrefs()
+		return
+	}
+	a.overlayCtx.After(300*time.Millisecond, func() {
+		a.persistScheduled = false
+		a.persistPrefs()
+	})
+}
+
+func (a *App) persistPrefs() {
+	a.cfg.Update(func(c *Config) {
+		c.Panel.Opacity = a.opacity.Peek()
+		c.Panel.AlwaysOnTop = a.alwaysOnTop.Peek()
+		c.Panel.Locked = a.locked.Peek()
+		c.Panel.Health = a.showHealth.Peek()
+		c.Panel.HideOffline = a.hideOffline.Peek()
+		c.Panel.Ping = a.showPing.Peek()
+		c.Notifications = NotificationPrefs{
+			Stamina:   a.notifyStamina.Peek(),
+			Passive:   a.notifyPassive.Peek(),
+			Placeable: a.notifyPlaceable.Peek(),
+			Active:    a.notifyActive.Peek(),
+			Travel:    a.notifyTravel.Peek(),
+			FocusGame: a.notifyFocus.Peek(),
+		}
+		c.Locale = a.locale.Peek()
+		c.GameLocale = a.gameLocale.Peek()
+	})
+}
+
+func (a *App) applyPrefs(p, prev prefs) {
+	if a.overlay != nil {
+		a.overlay.SetAlwaysOnTop(p.alwaysOnTop)
+	}
+	a.applyLock(p.locked)
+	if a.locale.Peek() != p.locale {
+		a.locale.Set(p.locale)
+	}
+	// SetLocale redraws every window and writes its own locale file, so call
+	// it only when the language actually changed.
+	if p.locale != prev.locale {
+		mygo.App.SetLocale(p.locale)
+	}
+	a.hideOffline.Set(p.hideOffline)
+	a.showPing.Set(p.showPing)
+	if p.showPing != prev.showPing {
+		a.setPingInterval()
+	}
+	if p.gameLocale != prev.gameLocale {
+		a.gameLocale.Set(p.gameLocale)
+		a.hub.SetGameLocale(p.gameLocale)
+	}
+	a.persistPrefsSoon()
+	visible := visibleAccounts(a.snap.Peek().Accounts, p.hideOffline)
+	a.visible.Set(visible)
+	a.applyHeight(visible, p.showHealth)
+}
+
+func (a *App) setPingInterval() {
+	every := 30 * time.Second
+	if a.showPing.Peek() {
+		every = 5 * time.Second
+	}
+	if a.hub != nil {
+		a.hub.SetPingInterval(every)
+	}
+}
