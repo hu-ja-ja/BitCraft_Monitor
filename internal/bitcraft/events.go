@@ -33,6 +33,7 @@ type Event struct {
 	Count        int
 	Value        float64
 	Max          float64
+	Used         float64
 }
 
 type passiveCandidate struct {
@@ -143,8 +144,11 @@ func (d *detector) stamina(ch Change) {
 	before, ok1 := relay.ToFloat64(ch.Before["stamina"])
 	after, ok2 := relay.ToFloat64(ch.After["stamina"])
 	max := maxStamina(d.st, ch.Key)
-	if ok1 && ok2 && max > 0 && before < max && after >= max {
-		d.events = append(d.events, Event{Kind: EventStaminaFull, AccountID: ch.Key, Value: after, Max: max})
+	if !ok1 || !ok2 || max <= 0 {
+		return
+	}
+	if used, full := d.st.staminaRefill(ch.Key, before, after, max); full {
+		d.events = append(d.events, Event{Kind: EventStaminaFull, AccountID: ch.Key, Value: after, Max: max, Used: used})
 	}
 }
 

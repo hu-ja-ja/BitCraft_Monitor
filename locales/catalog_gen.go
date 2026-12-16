@@ -970,6 +970,30 @@ func (msgs Messages) NotifyStamina() string {
 	return Catalog.Format(msgs.locale, "notifyStamina", nil)
 }
 
+// NotifyStaminaMinUse says "Min use"
+// in the language the app shows.
+func NotifyStaminaMinUse() string {
+	return i18n.Say(func(l string) string { return In(l).NotifyStaminaMinUse() })
+}
+
+// NotifyStaminaMinUse says "Min use"
+// in the language of msgs.
+func (msgs Messages) NotifyStaminaMinUse() string {
+	return Catalog.Format(msgs.locale, "notifyStaminaMinUse", nil)
+}
+
+// NotifyStaminaMinUseHint says "Only notify when this share of stamina was used before refilling (0% always notifies)."
+// in the language the app shows.
+func NotifyStaminaMinUseHint() string {
+	return i18n.Say(func(l string) string { return In(l).NotifyStaminaMinUseHint() })
+}
+
+// NotifyStaminaMinUseHint says "Only notify when this share of stamina was used before refilling (0% always notifies)."
+// in the language of msgs.
+func (msgs Messages) NotifyStaminaMinUseHint() string {
+	return Catalog.Format(msgs.locale, "notifyStaminaMinUseHint", nil)
+}
+
 // NotifyPassive says "Passive crafts finished"
 // in the language the app shows.
 func NotifyPassive() string {

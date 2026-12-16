@@ -49,12 +49,13 @@ type App struct {
 	buffFadeSeq  int
 	buffTipAlpha float64
 
-	notifyStamina   *ui.Signal[bool]
-	notifyPassive   *ui.Signal[bool]
-	notifyPlaceable *ui.Signal[bool]
-	notifyActive    *ui.Signal[bool]
-	notifyTravel    *ui.Signal[bool]
-	notifyFocus     *ui.Signal[bool]
+	notifyStamina       *ui.Signal[bool]
+	notifyStaminaMinUse *ui.Signal[float64]
+	notifyPassive       *ui.Signal[bool]
+	notifyPlaceable     *ui.Signal[bool]
+	notifyActive        *ui.Signal[bool]
+	notifyTravel        *ui.Signal[bool]
+	notifyFocus         *ui.Signal[bool]
 
 	windowKeys map[uint64]*ui.Signal[string]
 
@@ -127,13 +128,14 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 		gameLocale:       ui.NewSignal(c.GameLocale),
 		buffTip:          ui.NewSignalFunc(buffTip{}, nil),
 
-		notifyStamina:   ui.NewSignal(c.Notifications.Stamina),
-		notifyPassive:   ui.NewSignal(c.Notifications.Passive),
-		notifyPlaceable: ui.NewSignal(c.Notifications.Placeable),
-		notifyActive:    ui.NewSignal(c.Notifications.Active),
-		notifyTravel:    ui.NewSignal(c.Notifications.Travel),
-		notifyFocus:     ui.NewSignal(c.Notifications.FocusGame),
-		windowKeys:      map[uint64]*ui.Signal[string]{},
+		notifyStamina:       ui.NewSignal(c.Notifications.Stamina),
+		notifyStaminaMinUse: ui.NewSignal(c.Notifications.StaminaMinUse),
+		notifyPassive:       ui.NewSignal(c.Notifications.Passive),
+		notifyPlaceable:     ui.NewSignal(c.Notifications.Placeable),
+		notifyActive:        ui.NewSignal(c.Notifications.Active),
+		notifyTravel:        ui.NewSignal(c.Notifications.Travel),
+		notifyFocus:         ui.NewSignal(c.Notifications.FocusGame),
+		windowKeys:          map[uint64]*ui.Signal[string]{},
 
 		searchQuery:   ui.NewSignal(""),
 		searchResults: ui.NewSignalFunc([]bitcraft.Player(nil), nil),

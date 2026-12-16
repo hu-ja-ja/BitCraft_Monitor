@@ -24,7 +24,7 @@ func (a *App) onEvents(events []bitcraft.Event) {
 		}
 		switch e.Kind {
 		case bitcraft.EventStaminaFull:
-			if !cfg.Notifications.Stamina {
+			if !cfg.Notifications.Stamina || !staminaNotifyDue(e.Used, e.Max, cfg.Notifications.StaminaMinUse) {
 				continue
 			}
 			a.notify("bc/stamina/"+strconv.FormatUint(e.AccountID, 10),
@@ -116,6 +116,12 @@ func (a *App) onEvents(events []bitcraft.Event) {
 				locales.NotifyTravelBody(name), e.AccountID)
 		}
 	}
+}
+
+// staminaNotifyDue reports whether a full-stamina notification passes the
+// minimum-use percentage. Zero always notifies.
+func staminaNotifyDue(used, max, minUse float64) bool {
+	return max <= 0 || used*100 >= minUse*max
 }
 
 func (a *App) notify(id, title, body string, accountID uint64) {

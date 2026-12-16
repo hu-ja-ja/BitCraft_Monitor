@@ -4,8 +4,11 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"math"
 	"os"
 	"path/filepath"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -24,12 +27,13 @@ type Config struct {
 
 // NotificationPrefs lets each notification kind be turned off.
 type NotificationPrefs struct {
-	Stamina   bool `json:"stamina"`
-	Passive   bool `json:"passive"`
-	Placeable bool `json:"placeable"`
-	Active    bool `json:"active"`
-	Travel    bool `json:"travel"`
-	FocusGame bool `json:"focus_game"`
+	Stamina       bool    `json:"stamina"`
+	StaminaMinUse float64 `json:"stamina_min_use"`
+	Passive       bool    `json:"passive"`
+	Placeable     bool    `json:"placeable"`
+	Active        bool    `json:"active"`
+	Travel        bool    `json:"travel"`
+	FocusGame     bool    `json:"focus_game"`
 }
 
 // PanelPrefs is the overlay's appearance and behavior.
@@ -96,7 +100,23 @@ func loadSettings(path string, log *slog.Logger) *settingsStore {
 	if s.cfg.Panel.Opacity > 1 {
 		s.cfg.Panel.Opacity = 1
 	}
+	s.cfg.Notifications.StaminaMinUse = clampStaminaMinUse(s.cfg.Notifications.StaminaMinUse)
 	return s
+}
+
+// clampStaminaMinUse keeps the stamina notification threshold a whole
+// percentage from 0 to 100.
+func clampStaminaMinUse(v float64) float64 {
+	return min(max(math.Round(v), 0), 100)
+}
+
+// parseStaminaMinUse reads a typed percentage. Non-numbers report false.
+func parseStaminaMinUse(s string) (float64, bool) {
+	v, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0, false
+	}
+	return clampStaminaMinUse(v), true
 }
 
 func (s *settingsStore) warn(msg string, err error) {

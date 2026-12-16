@@ -57,6 +57,25 @@ func TestTravelDue(t *testing.T) {
 	}
 }
 
+func TestStaminaNotifyDue(t *testing.T) {
+	cases := []struct {
+		used, max, minUse float64
+		want              bool
+	}{
+		{1, 350, 0, true},
+		{69.9, 350, 20, false},
+		{70, 350, 20, true},
+		{71, 350, 20, true},
+		{349, 350, 100, false},
+		{350, 350, 100, true},
+	}
+	for _, tc := range cases {
+		if got := staminaNotifyDue(tc.used, tc.max, tc.minUse); got != tc.want {
+			t.Errorf("staminaNotifyDue(%v, %v, %v) = %v, want %v", tc.used, tc.max, tc.minUse, got, tc.want)
+		}
+	}
+}
+
 func TestTravelEnded(t *testing.T) {
 	now := time.Now()
 	if travelEnded(nil, now) {

@@ -12,6 +12,10 @@ func (r *Region) onSnapshot(b relay.Batch) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		r.store.Replace(b)
+		if r.staminaStale {
+			r.store.ResetStaminaCycles()
+			r.staminaStale = false
+		}
 		r.synced = true
 		r.live = true
 		return r.refreshDerivedLocked()
@@ -193,6 +197,9 @@ func (r *Region) scheduleReload() {
 func (r *Region) onStatus(s relay.Status) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if s.State != relay.StateLive && r.live {
+		r.staminaStale = true
+	}
 	r.live = s.State == relay.StateLive
 	if s.Err != nil {
 		r.hub.log.Debug("relay status", "region", r.region, "state", s.State, "err", s.Err)

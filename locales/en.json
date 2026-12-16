@@ -78,6 +78,8 @@
   "notificationsSection": "Notification events",
   "notifyClickSection": "Click action",
   "notifyStamina": "Stamina full",
+  "notifyStaminaMinUse": "Min use",
+  "notifyStaminaMinUseHint": "Only notify when this share of stamina was used before refilling (0% always notifies).",
   "notifyPassive": "Passive crafts finished",
   "notifyPlaceable": "Placeables finished growing",
   "notifyActive": "Action finished",

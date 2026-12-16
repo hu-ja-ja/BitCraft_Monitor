@@ -78,6 +78,8 @@
   "notificationsSection": "通知するイベント",
   "notifyClickSection": "クリック時の動作",
   "notifyStamina": "スタミナ回復",
+  "notifyStaminaMinUse": "最小使用量",
+  "notifyStaminaMinUseHint": "満タンになるまでに使ったスタミナがこの割合以上のときだけ通知します (0% で常に通知)。",
   "notifyPassive": "パッシブクラフト完了",
   "notifyPlaceable": "設置物の成長完了",
   "notifyActive": "作業完了",

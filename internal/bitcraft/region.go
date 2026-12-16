@@ -36,6 +36,9 @@ type Region struct {
 	enemies    []uint64
 	sites      []uint64
 	terraforms []uint64
+	// staminaStale marks a connection drop, so the next snapshot starts
+	// fresh refill cycles instead of keeping a low mark from before the gap.
+	staminaStale bool
 
 	reloadMu   sync.Mutex
 	reloading  bool

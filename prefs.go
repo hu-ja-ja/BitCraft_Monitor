@@ -33,12 +33,13 @@ func (a *App) persistPrefs() {
 		c.Panel.HideOffline = a.hideOffline.Peek()
 		c.Panel.Ping = a.showPing.Peek()
 		c.Notifications = NotificationPrefs{
-			Stamina:   a.notifyStamina.Peek(),
-			Passive:   a.notifyPassive.Peek(),
-			Placeable: a.notifyPlaceable.Peek(),
-			Active:    a.notifyActive.Peek(),
-			Travel:    a.notifyTravel.Peek(),
-			FocusGame: a.notifyFocus.Peek(),
+			Stamina:       a.notifyStamina.Peek(),
+			StaminaMinUse: clampStaminaMinUse(a.notifyStaminaMinUse.Peek()),
+			Passive:       a.notifyPassive.Peek(),
+			Placeable:     a.notifyPlaceable.Peek(),
+			Active:        a.notifyActive.Peek(),
+			Travel:        a.notifyTravel.Peek(),
+			FocusGame:     a.notifyFocus.Peek(),
 		}
 		c.Locale = a.locale.Peek()
 		c.GameLocale = a.gameLocale.Peek()

@@ -32,6 +32,9 @@ type Store struct {
 	// completed remembers projects whose completion was already reported, so
 	// that collecting the finished project does not notify twice.
 	completed map[uint64]time.Time
+	// staminaLow is the lowest stamina seen since the account last stood at
+	// max, so a full notification can require a minimum amount of use.
+	staminaLow map[uint64]float64
 }
 
 // NewStore makes an empty cache.
@@ -41,6 +44,7 @@ func NewStore() *Store {
 		craftProject: map[uint64]uint64{},
 		lastCraft:    map[uint64]craftRef{},
 		completed:    map[uint64]time.Time{},
+		staminaLow:   map[uint64]float64{},
 	}
 }
 
@@ -59,8 +63,9 @@ func (s *Store) Replace(b relay.Batch) {
 	s.mu.Lock()
 	s.tables = next
 	s.craftProject = map[uint64]uint64{}
-	// completed survives: a reload after completion must not let the later
-	// collection report the same project again.
+	// completed and staminaLow survive: a reload after completion must not
+	// let the later collection report the same project again, and a refill
+	// cycle can span resubscribes.
 	s.mu.Unlock()
 }
 
@@ -152,6 +157,48 @@ func (s *Store) Completed(project uint64) bool {
 	defer s.mu.RUnlock()
 	at, ok := s.completed[project]
 	return ok && time.Since(at) <= time.Hour
+}
+
+// staminaRefill records the low-water mark of the account's current refill
+// cycle. When stamina reaches max it returns how much was used in that cycle
+// and starts a fresh one; the mark also resets whenever stamina is at max.
+func (s *Store) staminaRefill(account uint64, before, after, max float64) (used float64, full bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.staminaLow == nil {
+		s.staminaLow = map[uint64]float64{}
+	}
+	low, tracked := s.staminaLow[account]
+	if before < max && after >= max {
+		if !tracked || before < low {
+			low = before
+		}
+		delete(s.staminaLow, account)
+		return max - low, true
+	}
+	switch {
+	case after >= max:
+		delete(s.staminaLow, account)
+	case before >= max:
+		s.staminaLow[account] = after
+	default:
+		if !tracked || before < low {
+			low = before
+		}
+		if after < low {
+			low = after
+		}
+		s.staminaLow[account] = low
+	}
+	return 0, false
+}
+
+// ResetStaminaCycles drops unfinished refill cycles. A reconnect may have
+// missed a complete refill, so the next snapshot starts fresh.
+func (s *Store) ResetStaminaCycles() {
+	s.mu.Lock()
+	clear(s.staminaLow)
+	s.mu.Unlock()
 }
 
 // Row returns one row by its entity id.

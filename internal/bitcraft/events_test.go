@@ -73,6 +73,88 @@ func TestStaminaFull(t *testing.T) {
 	}
 }
 
+func TestStaminaUsed(t *testing.T) {
+	s := seed(t)
+	tracked := map[uint64]bool{7: true}
+	step := func(v string) *Event {
+		changes := s.Apply(relay.Batch{Tables: []relay.TableUpdate{{
+			Table:   "stamina_state",
+			Deletes: []uint64{7},
+			Inserts: []relay.Row{row("entity_id", 7, "stamina", json.Number(v))},
+		}}})
+		ev := DetectEvents(changes, s, testStatic(), tracked, time.Now())
+		if len(ev) == 0 {
+			return nil
+		}
+		if len(ev) != 1 {
+			t.Fatalf("events = %+v", ev)
+		}
+		return &ev[0]
+	}
+
+	// The seed at 349 has no earlier history, so only the seen dip counts.
+	if ev := step("350"); ev == nil || ev.Used != 1 {
+		t.Fatalf("first refill = %+v", ev)
+	}
+	step("300")
+	step("280")
+	// A live resubscribe swaps the rows but keeps the cycle's low mark.
+	s.Replace(relay.Batch{Tables: []relay.TableUpdate{
+		{Table: "character_stats_state", Inserts: []relay.Row{
+			row("entity_id", 7, "values", []any{json.Number("150"), json.Number("350")}),
+		}},
+		{Table: "stamina_state", Inserts: []relay.Row{
+			row("entity_id", 7, "stamina", json.Number("280")),
+		}},
+	}})
+	step("320")
+	if ev := step("350"); ev == nil || ev.Used != 70 {
+		t.Fatalf("refill after dip = %+v", ev)
+	}
+	// Every refill starts a new cycle, even when no notification is shown.
+	step("330")
+	if ev := step("350"); ev == nil || ev.Used != 20 {
+		t.Fatalf("second refill = %+v", ev)
+	}
+	if ev := step("350"); ev != nil {
+		t.Fatalf("staying full emitted %+v", ev)
+	}
+	step("345")
+	if ev := step("350"); ev == nil || ev.Used != 5 {
+		t.Fatalf("short use = %+v", ev)
+	}
+}
+
+func TestReconnectResetsStaminaCycle(t *testing.T) {
+	h := testHub([]Account{{EntityID: 7, Username: "X", Region: 12}})
+	defer h.cancel()
+	reg := newRegion(h, 12, 3012, []Account{{EntityID: 7, Region: 12}}, map[uint64]bool{7: true})
+	h.regions[12] = reg
+	var events []Event
+	h.SetNotify(func(ev []Event) { events = append(events, ev...) })
+	stats := relay.TableUpdate{Table: "character_stats_state", Inserts: []relay.Row{
+		row("entity_id", 7, "values", []any{json.Number("150"), json.Number("350")}),
+	}}
+	stamina := func(v string) relay.TableUpdate {
+		return relay.TableUpdate{Table: "stamina_state", Deletes: []uint64{7}, Inserts: []relay.Row{
+			row("entity_id", 7, "stamina", json.Number(v)),
+		}}
+	}
+	reg.onSnapshot(relay.Batch{Tables: []relay.TableUpdate{stats, stamina("350")}})
+	reg.onStatus(relay.Status{State: relay.StateLive})
+	reg.onUpdate(relay.Batch{Tables: []relay.TableUpdate{stamina("200")}})
+	// A live resubscribe keeps the cycle; a connection drop does not.
+	reg.onSnapshot(relay.Batch{Tables: []relay.TableUpdate{stats, stamina("220")}})
+	reg.onStatus(relay.Status{State: relay.StateReconnecting})
+	reg.onStatus(relay.Status{State: relay.StateConnecting})
+	reg.onSnapshot(relay.Batch{Tables: []relay.TableUpdate{stats, stamina("300")}})
+	events = nil
+	reg.onUpdate(relay.Batch{Tables: []relay.TableUpdate{stamina("350")}})
+	if len(events) != 1 || events[0].Kind != EventStaminaFull || events[0].Used != 50 {
+		t.Fatalf("events after reconnect = %+v, want Used 50", events)
+	}
+}
+
 func TestPassiveQueue(t *testing.T) {
 	s := seed(t)
 	tracked := map[uint64]bool{7: true}

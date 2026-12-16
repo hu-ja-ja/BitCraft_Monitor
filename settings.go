@@ -18,20 +18,21 @@ import (
 const settingsControlWidth = 210
 
 type prefs struct {
-	opacity     float64
-	alwaysOnTop bool
-	locked      bool
-	showHealth  bool
-	hideOffline bool
-	showPing    bool
-	locale      string
-	gameLocale  string
-	stamina     bool
-	passive     bool
-	placeable   bool
-	active      bool
-	travel      bool
-	focusGame   bool
+	opacity       float64
+	alwaysOnTop   bool
+	locked        bool
+	showHealth    bool
+	hideOffline   bool
+	showPing      bool
+	locale        string
+	gameLocale    string
+	stamina       bool
+	staminaMinUse float64
+	passive       bool
+	placeable     bool
+	active        bool
+	travel        bool
+	focusGame     bool
 }
 
 // settingsAccount is the subset of an account a Settings row displays.
@@ -77,20 +78,21 @@ func (a *App) settingsView() {
 
 	ui.Watch(func() prefs {
 		return prefs{
-			opacity:     a.opacity.Get(),
-			alwaysOnTop: a.alwaysOnTop.Get(),
-			locked:      a.locked.Get(),
-			showHealth:  a.showHealth.Get(),
-			hideOffline: a.hideOffline.Get(),
-			showPing:    a.showPing.Get(),
-			locale:      a.locale.Get(),
-			gameLocale:  a.gameLocale.Get(),
-			stamina:     a.notifyStamina.Get(),
-			passive:     a.notifyPassive.Get(),
-			placeable:   a.notifyPlaceable.Get(),
-			active:      a.notifyActive.Get(),
-			travel:      a.notifyTravel.Get(),
-			focusGame:   a.notifyFocus.Get(),
+			opacity:       a.opacity.Get(),
+			alwaysOnTop:   a.alwaysOnTop.Get(),
+			locked:        a.locked.Get(),
+			showHealth:    a.showHealth.Get(),
+			hideOffline:   a.hideOffline.Get(),
+			showPing:      a.showPing.Get(),
+			locale:        a.locale.Get(),
+			gameLocale:    a.gameLocale.Get(),
+			stamina:       a.notifyStamina.Get(),
+			staminaMinUse: a.notifyStaminaMinUse.Get(),
+			passive:       a.notifyPassive.Get(),
+			placeable:     a.notifyPlaceable.Get(),
+			active:        a.notifyActive.Get(),
+			travel:        a.notifyTravel.Get(),
+			focusGame:     a.notifyFocus.Get(),
 		}
 	}, func(p, prev prefs) {
 		if prev == (prefs{}) {
@@ -319,9 +321,60 @@ func windowKeyHelpExample(label, value string) {
 }
 
 func (a *App) notificationsTab() {
+	minUse := ui.NewSignal(strconv.Itoa(int(a.notifyStaminaMinUse.Peek())))
+	applyMinUse := func() {
+		if v, ok := parseStaminaMinUse(minUse.Peek()); ok {
+			a.notifyStaminaMinUse.Set(v)
+		}
+	}
+	commitMinUse := func() {
+		v, ok := parseStaminaMinUse(minUse.Peek())
+		if !ok {
+			v = a.notifyStaminaMinUse.Peek()
+		}
+		a.notifyStaminaMinUse.Set(v)
+		minUse.Set(strconv.Itoa(int(v)))
+	}
+	stepMinUse := func(delta int) {
+		v, ok := parseStaminaMinUse(minUse.Peek())
+		if !ok {
+			v = a.notifyStaminaMinUse.Peek()
+		}
+		v = clampStaminaMinUse(v + float64(delta))
+		a.notifyStaminaMinUse.Set(v)
+		minUse.Set(strconv.Itoa(int(v)))
+	}
 	settingsScroll(func() {
 		settingsGroup(locales.NotificationsSection(), func() {
-			switchRow(locales.NotifyStamina, a.notifyStamina)
+			ui.Row().Style(settingRowStyle).Children(func() {
+				ui.Text(locales.NotifyStamina).Style(s.Grow(1))
+				ui.Text(locales.NotifyStaminaMinUse).Style(mutedStyle, s.NoWrap(true))
+				ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+					ui.TextInput(minUse).
+						OnTextKey(func(k ui.TextKey) bool {
+							if k.Mods != 0 {
+								return false
+							}
+							switch k.Key {
+							case ui.KeyUp:
+								stepMinUse(1)
+							case ui.KeyDown:
+								stepMinUse(-1)
+							default:
+								return false
+							}
+							return true
+						}).
+						OnSubmit(commitMinUse).
+						OnChange(applyMinUse).
+						Label(locales.NotifyStaminaMinUse()).
+						Style(s.Width(48), s.MinWidth(0), s.Padding(6, 8), s.Radius(0)).
+						OnFocusLeave(commitMinUse)
+					ui.Text("%").Style(mutedStyle, s.NoWrap(true))
+				})
+				squareSwitch(a.notifyStamina).Label(locales.NotifyStamina())
+			})
+			ui.Text(locales.NotifyStaminaMinUseHint).Style(mutedStyle)
 			switchRow(locales.NotifyPassive, a.notifyPassive)
 			switchRow(locales.NotifyPlaceable, a.notifyPlaceable)
 			switchRow(locales.NotifyActive, a.notifyActive)

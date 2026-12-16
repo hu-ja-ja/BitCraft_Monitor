@@ -75,6 +75,56 @@ func TestSettingsGameLocale(t *testing.T) {
 	}
 }
 
+func TestParseStaminaMinUse(t *testing.T) {
+	cases := []struct {
+		in   string
+		want float64
+		ok   bool
+	}{
+		{"20", 20, true},
+		{" 12.6 ", 13, true},
+		{"150", 100, true},
+		{"-5", 0, true},
+		{"", 0, false},
+		{"abc", 0, false},
+		{"NaN", 0, false},
+		{"Inf", 0, false},
+	}
+	for _, tc := range cases {
+		if got, ok := parseStaminaMinUse(tc.in); ok != tc.ok || got != tc.want {
+			t.Errorf("parseStaminaMinUse(%q) = %v, %v, want %v, %v", tc.in, got, ok, tc.want, tc.ok)
+		}
+	}
+}
+
+func TestSettingsStaminaMinUse(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	load := func(raw string) Config {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(raw), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return loadSettings(path, testLogger()).Get()
+	}
+	if got := load(`{"notifications":{"stamina":true}}`).Notifications.StaminaMinUse; got != 0 {
+		t.Fatalf("missing min use = %v, want 0", got)
+	}
+	if got := load(`{"notifications":{"stamina_min_use":150}}`).Notifications.StaminaMinUse; got != 100 {
+		t.Fatalf("high min use = %v, want 100", got)
+	}
+	if got := load(`{"notifications":{"stamina_min_use":-5}}`).Notifications.StaminaMinUse; got != 0 {
+		t.Fatalf("low min use = %v, want 0", got)
+	}
+	if got := load(`{"notifications":{"stamina_min_use":12.6}}`).Notifications.StaminaMinUse; got != 13 {
+		t.Fatalf("fractional min use = %v, want 13", got)
+	}
+	s := loadSettings(path, testLogger())
+	s.Update(func(c *Config) { c.Notifications.StaminaMinUse = 20 })
+	if got := loadSettings(path, testLogger()).Get().Notifications.StaminaMinUse; got != 20 {
+		t.Fatalf("round trip min use = %v, want 20", got)
+	}
+}
+
 // Configs saved before notification-click focusing existed have no
 // focus_game or window_key fields: focus stays on, window key empty. An
 // explicit false must survive a round trip.
