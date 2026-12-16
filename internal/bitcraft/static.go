@@ -73,6 +73,136 @@ type Static struct {
 	StatNames     map[int]string       `json:"stat_names"`
 	Constructions map[int]Construction `json:"constructions"`
 	Terraforms    map[int]int          `json:"terraforms"`
+	// Parts records when each independently fetched group was refreshed.
+	Parts map[string]time.Time `json:"parts,omitempty"`
+}
+
+// staticPart is one independently fetched group of description tables.
+type staticPart struct {
+	Name    string
+	Queries []string
+	Has     func(*Static) bool
+	Merge   func(dst, src *Static)
+}
+
+// staticParts are fetched and refreshed separately so no single snapshot has
+// to carry the whole game data.
+var staticParts = []staticPart{
+	{
+		Name: "items",
+		Queries: []string{
+			"SELECT * FROM item_desc",
+			"SELECT * FROM cargo_desc",
+		},
+		Has: func(s *Static) bool { return s != nil && len(s.Items) > 0 && len(s.Cargo) > 0 },
+		Merge: func(dst, src *Static) {
+			dst.Items = src.Items
+			dst.Cargo = src.Cargo
+		},
+	},
+	{
+		Name: "places",
+		Queries: []string{
+			"SELECT * FROM building_desc",
+			"SELECT * FROM placeable_desc",
+		},
+		Has: func(s *Static) bool { return s != nil && len(s.Buildings) > 0 && len(s.Placeables) > 0 },
+		Merge: func(dst, src *Static) {
+			dst.Buildings = src.Buildings
+			dst.Placeables = src.Placeables
+		},
+	},
+	{
+		Name: "world",
+		Queries: []string{
+			"SELECT * FROM resource_desc",
+			"SELECT * FROM buff_desc",
+			"SELECT * FROM enemy_desc",
+			"SELECT * FROM character_stat_desc",
+		},
+		Has: func(s *Static) bool {
+			return s != nil && len(s.Resources) > 0 && len(s.Buffs) > 0 && len(s.Enemies) > 0 && len(s.StatNames) > 0
+		},
+		Merge: func(dst, src *Static) {
+			dst.Resources = src.Resources
+			dst.Buffs = src.Buffs
+			dst.Enemies = src.Enemies
+			dst.StatNames = src.StatNames
+		},
+	},
+	{
+		Name: "construction",
+		Queries: []string{
+			"SELECT * FROM construction_recipe_desc",
+			"SELECT * FROM terraform_recipe_desc",
+		},
+		Has: func(s *Static) bool { return s != nil && len(s.Constructions) > 0 && len(s.Terraforms) > 0 },
+		Merge: func(dst, src *Static) {
+			dst.Constructions = src.Constructions
+			dst.Terraforms = src.Terraforms
+		},
+	},
+	{
+		Name:    "recipes",
+		Queries: []string{"SELECT * FROM crafting_recipe_desc"},
+		Has:     func(s *Static) bool { return s != nil && len(s.Recipes) > 0 },
+		Merge: func(dst, src *Static) {
+			dst.Recipes = src.Recipes
+		},
+	},
+}
+
+const staticPartMaxAge = 24 * time.Hour
+
+// newStatic returns a static cache with every map initialized.
+func newStatic() *Static {
+	return &Static{
+		Recipes:       map[int]Recipe{},
+		Items:         map[int]string{},
+		Cargo:         map[int]string{},
+		Buildings:     map[int]string{},
+		Placeables:    map[int]string{},
+		Resources:     map[int]Resource{},
+		Buffs:         map[int]Buff{},
+		Enemies:       map[int]string{},
+		StatNames:     map[int]string{},
+		Constructions: map[int]Construction{},
+		Terraforms:    map[int]int{},
+		Parts:         map[string]time.Time{},
+	}
+}
+
+// cloneStatic copies the static pointer and its part timestamps. The data
+// maps are shared; a merge replaces maps instead of editing them.
+func cloneStatic(s *Static) *Static {
+	if s == nil {
+		return newStatic()
+	}
+	out := *s
+	out.Parts = make(map[string]time.Time, len(s.Parts))
+	for name, at := range s.Parts {
+		out.Parts[name] = at
+	}
+	return &out
+}
+
+// staleStaticParts lists the parts that are missing or older than a day.
+func staleStaticParts(s *Static, now time.Time) []staticPart {
+	var out []staticPart
+	for _, part := range staticParts {
+		if !part.Has(s) {
+			out = append(out, part)
+			continue
+		}
+		at := s.Parts[part.Name]
+		if at.IsZero() {
+			at = s.FetchedAt
+		}
+		if at.IsZero() || now.Sub(at) >= staticPartMaxAge {
+			out = append(out, part)
+		}
+	}
+	return out
 }
 
 // LoadStatic reads a cached static snapshot.
@@ -81,44 +211,23 @@ func LoadStatic(path string) (*Static, error) {
 	if err != nil {
 		return nil, err
 	}
-	var s Static
-	if err := json.Unmarshal(b, &s); err != nil {
+	s := newStatic()
+	if err := json.Unmarshal(b, s); err != nil {
 		return nil, err
 	}
-	if s.Recipes == nil {
-		s.Recipes = map[int]Recipe{}
+	if len(s.Parts) == 0 {
+		s.Parts = map[string]time.Time{}
+		// Caches written before parts existed are treated as one refresh at
+		// their saved time.
+		if !s.FetchedAt.IsZero() {
+			for _, part := range staticParts {
+				if part.Has(s) {
+					s.Parts[part.Name] = s.FetchedAt
+				}
+			}
+		}
 	}
-	if s.Items == nil {
-		s.Items = map[int]string{}
-	}
-	if s.Cargo == nil {
-		s.Cargo = map[int]string{}
-	}
-	if s.Buildings == nil {
-		s.Buildings = map[int]string{}
-	}
-	if s.Placeables == nil {
-		s.Placeables = map[int]string{}
-	}
-	if s.Resources == nil {
-		s.Resources = map[int]Resource{}
-	}
-	if s.Buffs == nil {
-		s.Buffs = map[int]Buff{}
-	}
-	if s.Enemies == nil {
-		s.Enemies = map[int]string{}
-	}
-	if s.StatNames == nil {
-		s.StatNames = map[int]string{}
-	}
-	if s.Constructions == nil {
-		s.Constructions = map[int]Construction{}
-	}
-	if s.Terraforms == nil {
-		s.Terraforms = map[int]int{}
-	}
-	return &s, nil
+	return s, nil
 }
 
 // Save writes the snapshot atomically.
@@ -356,20 +465,8 @@ func (s *Static) Localized(tr func(string) string) *Static {
 
 // ParseStatic trims a static desc snapshot.
 func ParseStatic(b relay.Batch) *Static {
-	s := &Static{
-		FetchedAt:     time.Now().UTC(),
-		Recipes:       map[int]Recipe{},
-		Items:         map[int]string{},
-		Cargo:         map[int]string{},
-		Buildings:     map[int]string{},
-		Placeables:    map[int]string{},
-		Resources:     map[int]Resource{},
-		Buffs:         map[int]Buff{},
-		Enemies:       map[int]string{},
-		StatNames:     map[int]string{},
-		Constructions: map[int]Construction{},
-		Terraforms:    map[int]int{},
-	}
+	s := newStatic()
+	s.FetchedAt = time.Now().UTC()
 	for _, t := range b.Tables {
 		for _, row := range t.Inserts {
 			switch t.Table {
@@ -549,32 +646,37 @@ func parseIcon(s string) rune {
 	return 0
 }
 
-// FetchStatic downloads the desc tables over a short-lived WebSocket and
-// returns the trimmed snapshot.
+// FetchStatic downloads every desc part over short-lived WebSocket
+// connections and returns the merged snapshot.
 func FetchStatic(ctx context.Context, wsURL string, log *slog.Logger) (*Static, error) {
-	queries := []string{
-		"SELECT * FROM crafting_recipe_desc",
-		"SELECT * FROM item_desc",
-		"SELECT * FROM cargo_desc",
-		"SELECT * FROM building_desc",
-		"SELECT * FROM placeable_desc",
-		"SELECT * FROM resource_desc",
-		"SELECT * FROM buff_desc",
-		"SELECT * FROM enemy_desc",
-		"SELECT * FROM character_stat_desc",
-		"SELECT * FROM construction_recipe_desc",
-		"SELECT * FROM terraform_recipe_desc",
-	}
-	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
+	ctx, cancel := context.WithTimeout(ctx, 8*time.Minute)
 	defer cancel()
-	b, err := relay.FetchSnapshot(ctx, wsURL, queries)
+	s := newStatic()
+	for _, part := range staticParts {
+		data, err := fetchStaticPart(ctx, wsURL, part)
+		if err != nil {
+			return nil, err
+		}
+		part.Merge(s, data)
+		s.Parts[part.Name] = time.Now().UTC()
+	}
+	s.FetchedAt = time.Now().UTC()
+	log.Info("static data fetched", "recipes", len(s.Recipes), "items", len(s.Items), "buildings", len(s.Buildings), "placeables", len(s.Placeables), "resources", len(s.Resources), "buffs", len(s.Buffs), "enemies", len(s.Enemies), "stats", len(s.StatNames), "constructions", len(s.Constructions), "terraforms", len(s.Terraforms))
+	return s, nil
+}
+
+// fetchStaticPart downloads one group and rejects an empty result, so a
+// broken subscription cannot overwrite a good cache with nothing.
+func fetchStaticPart(ctx context.Context, wsURL string, part staticPart) (*Static, error) {
+	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
+	defer cancel()
+	b, err := relay.FetchSnapshot(ctx, wsURL, part.Queries)
 	if err != nil {
 		return nil, err
 	}
 	s := ParseStatic(b)
-	if len(s.Recipes) == 0 {
-		return nil, fmt.Errorf("static data: no recipes received")
+	if !part.Has(s) {
+		return nil, fmt.Errorf("static part %s: no rows", part.Name)
 	}
-	log.Info("static data fetched", "recipes", len(s.Recipes), "items", len(s.Items), "buildings", len(s.Buildings), "placeables", len(s.Placeables), "resources", len(s.Resources), "buffs", len(s.Buffs), "enemies", len(s.Enemies), "stats", len(s.StatNames), "constructions", len(s.Constructions), "terraforms", len(s.Terraforms))
 	return s, nil
 }

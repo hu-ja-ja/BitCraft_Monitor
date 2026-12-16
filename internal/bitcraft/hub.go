@@ -51,6 +51,8 @@ type Hub struct {
 
 	staticRebuild sync.Mutex
 	staticFetches atomic.Int64
+	// fetchPart is replaceable in tests; nil uses fetchStaticPart.
+	fetchPart func(context.Context, string, staticPart) (*Static, error)
 
 	pingEvery atomic.Int64
 	// serverOffset is the server clock minus the local clock, learned from
@@ -502,7 +504,8 @@ func markStaticAttempt(cacheDir string, at time.Time) {
 // retries sooner than its 6-hour check.
 func (h *Hub) refreshStaticIfNeeded() (usable bool, wait time.Duration) {
 	s := h.staticBase()
-	if s != nil && len(s.Resources) > 0 && len(s.Buffs) > 0 && len(s.Enemies) > 0 && len(s.StatNames) > 0 && len(s.Placeables) > 0 && len(s.Constructions) > 0 && len(s.Terraforms) > 0 && time.Since(s.FetchedAt) < 24*time.Hour {
+	pending := staleStaticParts(s, time.Now())
+	if len(pending) == 0 {
 		return true, 0
 	}
 	if since := time.Since(staticAttempt(h.cacheDir)); since < staticAttemptGap {
@@ -511,29 +514,55 @@ func (h *Hub) refreshStaticIfNeeded() (usable bool, wait time.Duration) {
 	}
 	h.staticFetches.Add(1)
 	markStaticAttempt(h.cacheDir, time.Now())
+	if s == nil {
+		h.setStatic(nil, StaticLoading, nil)
+	}
 	urls := h.staticWSURLs()
-	h.setStatic(nil, StaticLoading, nil)
 	ctx, cancel := context.WithTimeout(h.ctx, 8*time.Minute)
 	defer cancel()
+
+	work := cloneStatic(s)
+	left := make(map[string]bool, len(pending))
+	for _, part := range pending {
+		left[part.Name] = true
+	}
+	fetch := h.fetchPart
+	if fetch == nil {
+		fetch = fetchStaticPart
+	}
 	var lastErr error
 	for _, url := range urls {
-		next, err := FetchStatic(ctx, url, h.log)
-		if err != nil {
-			lastErr = err
-			h.log.Warn("static fetch failed", "url", url, "err", err)
-			continue
+		for _, part := range pending {
+			if !left[part.Name] {
+				continue
+			}
+			data, err := fetch(ctx, url, part)
+			if err != nil {
+				lastErr = err
+				h.log.Warn("static part fetch failed", "part", part.Name, "url", url, "err", err)
+				continue
+			}
+			next := cloneStatic(work)
+			part.Merge(next, data)
+			next.FetchedAt = time.Now().UTC()
+			next.Parts[part.Name] = next.FetchedAt
+			if err := next.Save(h.cacheDir + "/static.json"); err != nil {
+				h.log.Warn("static cache save failed", "err", err)
+			}
+			h.setStatic(next, StaticReady, nil)
+			h.log.Info("static part fetched", "part", part.Name, "url", url)
+			work = next
+			delete(left, part.Name)
 		}
-		if err := next.Save(h.cacheDir + "/static.json"); err != nil {
-			h.log.Warn("static cache save failed", "err", err)
+		if len(left) == 0 {
+			break
 		}
-		h.setStatic(next, StaticReady, nil)
+	}
+	if len(left) == 0 {
 		return true, 0
 	}
-	if s == nil {
+	if s == nil && len(work.Parts) == 0 {
 		h.setStatic(nil, StaticFailed, lastErr)
-	} else {
-		// Keep the untranslated copy: the view is rebuilt from it.
-		h.setStatic(s, StaticReady, nil)
 	}
 	return false, 0
 }
