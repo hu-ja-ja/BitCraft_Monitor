@@ -216,7 +216,7 @@ func DetectEvents(changes []Change, st *Store, static *Static, tracked map[uint6
 				}
 			}
 			name := static.ConstructionName(recipeID)
-			for account := range actionTargetAccounts(st, changes, 7, ch.Key, tracked) {
+			for account := range actionTargetAccounts(st, changes, ActionBuild, ch.Key, tracked) {
 				events = append(events, Event{
 					Kind:         EventBuildDone,
 					AccountID:    account,
@@ -245,7 +245,7 @@ func DetectEvents(changes []Change, st *Store, static *Static, tracked map[uint6
 			if !(final == oldFinal && oldNext == final && oldNext != next && progress == 0) {
 				continue
 			}
-			for account := range actionTargetAccounts(st, changes, 12, ch.Key, tracked) {
+			for account := range actionTargetAccounts(st, changes, ActionTerraform, ch.Key, tracked) {
 				events = append(events, Event{
 					Kind:      EventTerraformDone,
 					AccountID: account,
@@ -381,7 +381,7 @@ func extractOwner(st *Store, target uint64, tracked map[uint64]bool) uint64 {
 			continue
 		}
 		action, _ := relay.EnumIndex(row["action_type"])
-		if action != 4 {
+		if action != ActionExtract {
 			continue
 		}
 		t, ok := optionValue(row["target"])
@@ -412,7 +412,7 @@ func extractOwnerFromChanges(changes []Change, target uint64, tracked map[uint64
 				continue
 			}
 			action, _ := relay.EnumIndex(row["action_type"])
-			if action != 4 {
+			if action != ActionExtract {
 				continue
 			}
 			t, ok := optionValue(row["target"])

@@ -37,13 +37,13 @@ func progressValue(c *bitcraft.CurrentAction) string {
 
 func actionLabel(t int) string {
 	switch t {
-	case 1:
+	case bitcraft.ActionAttack:
 		return locales.ActionAttack()
-	case 4:
+	case bitcraft.ActionExtract:
 		return locales.ActionExtract()
 	case 5:
 		return locales.ActionPave()
-	case 7:
+	case bitcraft.ActionBuild:
 		return locales.ActionBuild()
 	case 8:
 		return locales.ActionDeconstruct()
@@ -51,11 +51,11 @@ func actionLabel(t int) string {
 		return locales.ActionRepair()
 	case 10:
 		return locales.ActionResupply()
-	case 12:
+	case bitcraft.ActionTerraform:
 		return locales.ActionTerraform()
 	case 19:
 		return locales.ActionUseItem()
-	case 20:
+	case bitcraft.ActionCraft:
 		return locales.ActionCraft()
 	case 21:
 		return locales.ActionConvert()

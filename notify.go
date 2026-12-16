@@ -68,7 +68,7 @@ func (a *App) onEvents(events []bitcraft.Event) {
 			if !cfg.Notifications.Active {
 				continue
 			}
-			action := actionLabel(20)
+			action := actionLabel(bitcraft.ActionCraft)
 			if rn := recipeName(st, e.RecipeID); rn != "" {
 				action += " · " + rn
 			}
@@ -82,7 +82,7 @@ func (a *App) onEvents(events []bitcraft.Event) {
 			if !cfg.Notifications.Active {
 				continue
 			}
-			action := actionLabel(7)
+			action := actionLabel(bitcraft.ActionBuild)
 			if e.BuildingName != "" {
 				action += " · " + e.BuildingName
 			}
@@ -95,12 +95,12 @@ func (a *App) onEvents(events []bitcraft.Event) {
 			}
 			a.notify("bc/terraform/"+strconv.FormatUint(e.AccountID, 10)+"/"+strconv.FormatUint(e.Building, 10),
 				locales.NotifyActiveTitle(),
-				locales.NotifyActiveBody(name, actionLabel(12)), e.AccountID)
+				locales.NotifyActiveBody(name, actionLabel(bitcraft.ActionTerraform)), e.AccountID)
 		case bitcraft.EventGatherDone:
 			if !cfg.Notifications.Active {
 				continue
 			}
-			action := actionLabel(4)
+			action := actionLabel(bitcraft.ActionExtract)
 			if e.TargetName != "" {
 				action += " · " + e.TargetName
 			}

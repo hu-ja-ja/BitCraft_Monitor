@@ -114,3 +114,15 @@ const (
 	PassiveProcessing = 1
 	PassiveComplete   = 2
 )
+
+// Player action types, in the order of playerActionTypes in action.go. Only
+// the types the app generates or switches on are named.
+const (
+	ActionAttack         = 1
+	ActionExtract        = 4
+	ActionBuild          = 7
+	ActionTerraform      = 12
+	ActionCraft          = 20
+	ActionPlayerMove     = 22
+	ActionDeployableMove = 23
+)

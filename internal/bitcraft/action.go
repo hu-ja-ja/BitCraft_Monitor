@@ -21,7 +21,7 @@ func currentAction(st *Store, static *Static, id uint64) *CurrentAction {
 		}
 	}
 	row := base
-	if action, _ := relay.EnumIndex(upper["action_type"]); action == 1 {
+	if action, _ := relay.EnumIndex(upper["action_type"]); action == ActionAttack {
 		row = upper
 	}
 	if row == nil {
@@ -32,15 +32,15 @@ func currentAction(st *Store, static *Static, id uint64) *CurrentAction {
 	}
 	actionType, _ := relay.EnumIndex(row["action_type"])
 	switch actionType {
-	case 1: // attack
+	case ActionAttack: // attack
 		return attackAction(st, static, row)
-	case 4: // extract
+	case ActionExtract: // extract
 		return gatherAction(st, static, row)
-	case 7: // build
+	case ActionBuild: // build
 		return buildAction(st, static, row)
-	case 12: // terraform
+	case ActionTerraform: // terraform
 		return terraformAction(st, static, row)
-	case 20: // craft
+	case ActionCraft: // craft
 		return craftAction(st, static, id, row)
 	default:
 		return nil
@@ -48,7 +48,7 @@ func currentAction(st *Store, static *Static, id uint64) *CurrentAction {
 }
 
 func buildAction(st *Store, static *Static, row relay.Row) *CurrentAction {
-	action := &CurrentAction{ActionType: 7, RecipeID: -1}
+	action := &CurrentAction{ActionType: ActionBuild, RecipeID: -1}
 	target, ok := optionValue(row["target"])
 	if !ok {
 		return action
@@ -85,7 +85,7 @@ func buildAction(st *Store, static *Static, row relay.Row) *CurrentAction {
 }
 
 func terraformAction(st *Store, static *Static, row relay.Row) *CurrentAction {
-	action := &CurrentAction{ActionType: 12, RecipeID: -1}
+	action := &CurrentAction{ActionType: ActionTerraform, RecipeID: -1}
 	target, ok := optionValue(row["target"])
 	if !ok {
 		return action
@@ -115,13 +115,13 @@ func terraformAction(st *Store, static *Static, row relay.Row) *CurrentAction {
 func attackAction(st *Store, static *Static, row relay.Row) *CurrentAction {
 	target, ok := optionValue(row["target"])
 	if !ok {
-		return &CurrentAction{ActionType: 1, RecipeID: -1}
+		return &CurrentAction{ActionType: ActionAttack, RecipeID: -1}
 	}
 	id, ok := relay.ToUint64(target)
 	if !ok {
 		return nil
 	}
-	action := &CurrentAction{ActionType: 1, RecipeID: -1, Target: id, HasTarget: true}
+	action := &CurrentAction{ActionType: ActionAttack, RecipeID: -1, Target: id, HasTarget: true}
 	if state, ok := st.Row("enemy_state", id); ok {
 		typ, ok := relay.EnumIndex(state["enemy_type"])
 		if !ok {
@@ -133,7 +133,7 @@ func attackAction(st *Store, static *Static, row relay.Row) *CurrentAction {
 }
 
 func craftAction(st *Store, static *Static, owner uint64, row relay.Row) *CurrentAction {
-	action := &CurrentAction{ActionType: 20, RecipeID: -1}
+	action := &CurrentAction{ActionType: ActionCraft, RecipeID: -1}
 	if recipe, ok := optionValue(row["recipe_id"]); ok {
 		if id, ok := relay.ToInt(recipe); ok {
 			action.RecipeID = id
@@ -169,7 +169,7 @@ func gatherAction(st *Store, static *Static, row relay.Row) *CurrentAction {
 	if !ok {
 		return nil
 	}
-	action := &CurrentAction{ActionType: 4, RecipeID: -1, Target: id, HasTarget: true}
+	action := &CurrentAction{ActionType: ActionExtract, RecipeID: -1, Target: id, HasTarget: true}
 	if health, ok := st.Row("resource_health_state", id); ok {
 		action.Value, _ = relay.ToFloat64(health["health"])
 	}

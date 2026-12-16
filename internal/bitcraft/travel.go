@@ -32,12 +32,12 @@ func travelState(st *Store, id uint64, now time.Time) *Travel {
 	var row relay.Row
 	for _, r := range st.RowsWhere("player_action_state", "entity_id", id) {
 		action, _ := relay.EnumIndex(r["action_type"])
-		if action != 22 && action != 23 { // playerMove, deployableMove
+		if action != ActionPlayerMove && action != ActionDeployableMove { // playerMove, deployableMove
 			continue
 		}
 		// move_deployable gives every rider the same DeployableMove row.
 		// Only slot 0 controls the boat or mount.
-		if action == 23 && !isDeployableDriver(st, id) {
+		if action == ActionDeployableMove && !isDeployableDriver(st, id) {
 			continue
 		}
 		layer, _ := relay.EnumIndex(r["layer"])
