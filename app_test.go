@@ -80,19 +80,30 @@ func TestDesiredOverlayHeight(t *testing.T) {
 		name   string
 		accs   []bitcraft.AccountView
 		health bool
+		footer bool
 		want   int
 	}{
-		{"empty", nil, true, 200},
-		{"connecting card", []bitcraft.AccountView{connecting}, true, 142},
-		{"connecting card without health", []bitcraft.AccountView{connecting}, false, 142},
-		{"loaded card", []bitcraft.AccountView{loaded}, true, 212},
-		{"loaded card without health", []bitcraft.AccountView{loaded}, false, 201},
-		{"connecting and loaded", []bitcraft.AccountView{connecting, loaded}, true, 274},
+		{"empty", nil, true, true, 200},
+		{"connecting card", []bitcraft.AccountView{connecting}, true, true, 142},
+		{"connecting card without health", []bitcraft.AccountView{connecting}, false, true, 142},
+		{"loaded card", []bitcraft.AccountView{loaded}, true, true, 212},
+		{"loaded card without health", []bitcraft.AccountView{loaded}, false, true, 201},
+		{"connecting and loaded", []bitcraft.AccountView{connecting, loaded}, true, true, 274},
+		{"empty without footer", nil, true, false, 162},
+		{"connecting card without footer", []bitcraft.AccountView{connecting}, true, false, 104},
+		{"loaded card without footer", []bitcraft.AccountView{loaded}, true, false, 174},
 	}
 	for _, tc := range cases {
-		if got := desiredOverlayHeight(tc.accs, tc.health); got != tc.want {
+		if got := desiredOverlayHeight(tc.accs, tc.health, tc.footer); got != tc.want {
 			t.Errorf("%s: desiredOverlayHeight = %d, want %d", tc.name, got, tc.want)
 		}
+	}
+	many := make([]bitcraft.AccountView, 20)
+	for i := range many {
+		many[i] = connecting
+	}
+	if got := desiredOverlayHeight(many, true, true); got != 80+62*len(many) {
+		t.Errorf("many cards: desiredOverlayHeight = %d, want %d", got, 80+62*len(many))
 	}
 }
 

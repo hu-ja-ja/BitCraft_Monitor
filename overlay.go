@@ -38,8 +38,9 @@ func (a *App) overlayView() {
 				ui.For(accounts, func(v bitcraft.AccountView) uint64 { return v.EntityID }, func(v bitcraft.AccountView) {
 					a.accountCard(v)
 				})
+				// shortcut: the footer scrolls with the cards, so it is not pinned at the bottom when the panel overflows.
+				a.overlayFooter()
 			})
-			a.overlayFooter()
 		})
 	})
 	a.scheduleRegion()
@@ -193,11 +194,11 @@ func (a *App) overlayHeader() {
 		})
 
 		ui.Show(func() bool { return a.locked.Get() }, func() {
-			a.unlockEl = iconButton(iconUnlock, locales.TooltipUnlock(), a.toggleLock)
+			a.unlockEl = iconButton(iconLock, locales.TooltipUnlock(), a.toggleLock)
 		})
 		ui.Show(func() bool { return !a.locked.Get() }, func() {
 			iconButton(iconSettings, locales.TooltipSettings(), a.openSettings)
-			iconButton(iconLock, locales.TooltipLock(), a.toggleLock)
+			iconButton(iconUnlock, locales.TooltipLock(), a.toggleLock)
 			iconButton(iconPower, locales.TrayQuit(), a.quit)
 		})
 	})

@@ -180,7 +180,7 @@ func (a *App) start() {
 	mygo.App.SetLocale(a.locale.Peek())
 	a.log.Info("notifications supported", "supported", mygo.NotificationsSupported())
 	cfg := a.cfg.Get()
-	height := desiredOverlayHeight(a.visible.Peek(), cfg.Panel.Health)
+	height := desiredOverlayHeight(a.visible.Peek(), cfg.Panel.Health, true)
 	opts := mygo.WindowOptions{
 		Title:           locales.AppTitle(),
 		Width:           overlayWidth,
@@ -381,7 +381,7 @@ func (a *App) applyHeight(accs []bitcraft.AccountView, health bool) {
 	if a.overlay == nil {
 		return
 	}
-	h := desiredOverlayHeight(accs, health)
+	h := desiredOverlayHeight(accs, health, a.snap.Get().Static != int(bitcraft.StaticReady))
 	if h == a.windowHeight {
 		return
 	}
@@ -390,7 +390,7 @@ func (a *App) applyHeight(accs []bitcraft.AccountView, health bool) {
 	a.scheduleRegion()
 }
 
-func desiredOverlayHeight(accs []bitcraft.AccountView, health bool) int {
+func desiredOverlayHeight(accs []bitcraft.AccountView, health bool, footer bool) int {
 	h := 34 + 16
 	if len(accs) == 0 {
 		h += noticePanelHeight + 8
@@ -425,9 +425,10 @@ func desiredOverlayHeight(accs []bitcraft.AccountView, health bool) int {
 		}
 		h += 8
 	}
-	h += footerHeight
-	if h > 720 {
-		h = 720
+	if footer {
+		h += footerHeight
+	} else {
+		h -= 8
 	}
 	return h
 }
