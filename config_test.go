@@ -221,7 +221,7 @@ func TestSettingsDisplaySections(t *testing.T) {
 		t.Fatal(err)
 	}
 	c := loadSettings(path, testLogger()).Get()
-	if !c.Panel.ShowCurrent || !c.Panel.ShowPassive || !c.Panel.ShowPlaceables {
+	if !c.Panel.ShowCurrent || !c.Panel.ShowPassive || !c.Panel.ShowPlaceables || !c.Panel.ShowNotifyBadges {
 		t.Fatalf("missing display sections = %+v, want enabled", c.Panel)
 	}
 	s := loadSettings(path, testLogger())
@@ -229,9 +229,10 @@ func TestSettingsDisplaySections(t *testing.T) {
 		c.Panel.ShowCurrent = false
 		c.Panel.ShowPassive = false
 		c.Panel.ShowPlaceables = false
+		c.Panel.ShowNotifyBadges = false
 	})
 	c = loadSettings(path, testLogger()).Get()
-	if c.Panel.ShowCurrent || c.Panel.ShowPassive || c.Panel.ShowPlaceables {
+	if c.Panel.ShowCurrent || c.Panel.ShowPassive || c.Panel.ShowPlaceables || c.Panel.ShowNotifyBadges {
 		t.Fatalf("display sections round trip = %+v, want disabled", c.Panel)
 	}
 }

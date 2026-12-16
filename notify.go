@@ -10,6 +10,144 @@ import (
 	"github.com/hu-ja-ja/BitCraft_Monitor/locales"
 )
 
+type notifyKind uint8
+
+const (
+	// notifyTest is the settings test notification, which names no account.
+	notifyTest notifyKind = iota
+	notifyStamina
+	notifyHealth
+	notifyPassive
+	notifyPlaceable
+	notifyActive
+	notifyTravel
+)
+
+// notifyBadgeDuration is how long a card shows its account's last notification.
+const notifyBadgeDuration = 20 * time.Second
+
+// notifyBadgeTick is how often card badges redraw while one is active.
+const notifyBadgeTick = 50 * time.Millisecond
+
+type recentNotify struct {
+	id    uint64
+	kind  notifyKind
+	until time.Time
+}
+
+// notifyTitle returns kind's title in the app's current language.
+func notifyTitle(kind notifyKind) string {
+	switch kind {
+	case notifyStamina:
+		return locales.NotifyStaminaTitle()
+	case notifyHealth:
+		return locales.NotifyHealthTitle()
+	case notifyPassive:
+		return locales.NotifyPassiveTitle()
+	case notifyPlaceable:
+		return locales.NotifyPlaceableTitle()
+	case notifyActive:
+		return locales.NotifyActiveTitle()
+	case notifyTravel:
+		return locales.NotifyTravelTitle()
+	}
+	return locales.AppTitle()
+}
+
+// rememberNotify pushes the account's latest notification to the front of
+// its card badges and refreshes an existing badge of the same kind.
+func (a *App) rememberNotify(accountID uint64, kind notifyKind, now time.Time) {
+	if accountID == 0 || kind == notifyTest || !a.notifyBadgesOn.Load() {
+		return
+	}
+	a.notifyMu.Lock()
+	a.notifySeq++
+	next := make([]recentNotify, 0, len(a.recentNotify[accountID])+1)
+	next = append(next, recentNotify{
+		id:    a.notifySeq,
+		kind:  kind,
+		until: now.Add(notifyBadgeDuration),
+	})
+	for _, n := range a.recentNotify[accountID] {
+		if n.kind != kind {
+			next = append(next, n)
+		}
+	}
+	a.recentNotify[accountID] = next
+	a.notifyMu.Unlock()
+}
+
+// notifyBadgesFor returns the account's active badges, newest first.
+func (a *App) notifyBadgesFor(accountID uint64, now time.Time) []recentNotify {
+	a.notifyMu.Lock()
+	defer a.notifyMu.Unlock()
+	var out []recentNotify
+	for _, n := range a.recentNotify[accountID] {
+		if n.kind != notifyTest && now.Before(n.until) {
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+// hasNotifyBadges reports whether the account has an active badge.
+func (a *App) hasNotifyBadges(accountID uint64, now time.Time) bool {
+	a.notifyMu.Lock()
+	defer a.notifyMu.Unlock()
+	for _, n := range a.recentNotify[accountID] {
+		if n.kind != notifyTest && now.Before(n.until) {
+			return true
+		}
+	}
+	return false
+}
+
+// setNotifyBadgesEnabled turns card badges on or off; turning off drops
+// stored badges.
+func (a *App) setNotifyBadgesEnabled(on bool) {
+	a.notifyBadgesOn.Store(on)
+	if !on {
+		a.notifyMu.Lock()
+		a.recentNotify = map[uint64][]recentNotify{}
+		a.notifyMu.Unlock()
+	}
+}
+
+// notifyRemaining returns the fraction of a badge's time left.
+func notifyRemaining(until, now time.Time) float32 {
+	if !now.Before(until) {
+		return 0
+	}
+	f := float32(until.Sub(now)) / float32(notifyBadgeDuration)
+	if f > 1 {
+		return 1
+	}
+	return f
+}
+
+// badgeTickDue reports whether badges need a redraw now, dropping expired
+// entries after asking for the redraw that hides them.
+func (a *App) badgeTickDue(now time.Time) bool {
+	a.notifyMu.Lock()
+	defer a.notifyMu.Unlock()
+	due := false
+	for accountID, list := range a.recentNotify {
+		kept := list[:0]
+		for _, n := range list {
+			if now.Before(n.until) {
+				kept = append(kept, n)
+			}
+			due = true
+		}
+		if len(kept) == 0 {
+			delete(a.recentNotify, accountID)
+		} else {
+			a.recentNotify[accountID] = kept
+		}
+	}
+	return due
+}
+
 func (a *App) onEvents(events []bitcraft.Event) {
 	cfg := a.cfg.Get()
 	names := map[uint64]string{}
@@ -27,15 +165,13 @@ func (a *App) onEvents(events []bitcraft.Event) {
 			if !cfg.Notifications.Stamina || !staminaNotifyDue(e.Used, e.Max, cfg.Notifications.StaminaMinUse) {
 				continue
 			}
-			a.notify("bc/stamina/"+strconv.FormatUint(e.AccountID, 10),
-				locales.NotifyStaminaTitle(),
+			a.notify("bc/stamina/"+strconv.FormatUint(e.AccountID, 10), notifyStamina,
 				locales.NotifyStaminaBody(name, fmtNum(e.Value), fmtNum(e.Max)), e.AccountID)
 		case bitcraft.EventHealthChanged:
 			if !a.healthAlertDue(e, cfg.Notifications.Health, cfg.Notifications.HealthMinLoss) {
 				continue
 			}
-			a.notify("bc/health/"+strconv.FormatUint(e.AccountID, 10),
-				locales.NotifyHealthTitle(),
+			a.notify("bc/health/"+strconv.FormatUint(e.AccountID, 10), notifyHealth,
 				locales.NotifyHealthBody(name, fmtNum(e.Max-e.Value), fmtNum(e.Value), fmtNum(e.Max)), e.AccountID)
 		case bitcraft.EventPassiveDone:
 			if !cfg.Notifications.Passive {
@@ -48,12 +184,10 @@ func (a *App) onEvents(events []bitcraft.Event) {
 			recipe := recipeName(st, e.RecipeID)
 			id := "bc/passive/" + strconv.FormatUint(e.AccountID, 10) + "/" + strconv.Itoa(e.RecipeID)
 			if e.Count > 1 {
-				a.notify(id,
-					locales.NotifyPassiveTitle(),
+				a.notify(id, notifyPassive,
 					locales.NotifyPassiveBodyMany(name, building, recipe, e.Count), e.AccountID)
 			} else {
-				a.notify(id,
-					locales.NotifyPassiveTitle(),
+				a.notify(id, notifyPassive,
 					locales.NotifyPassiveBodyOne(name, building, recipe), e.AccountID)
 			}
 		case bitcraft.EventPlaceableGrown:
@@ -63,12 +197,10 @@ func (a *App) onEvents(events []bitcraft.Event) {
 			placeable := placeableName(st, e.PlaceableID)
 			id := "bc/placeable/" + strconv.FormatUint(e.AccountID, 10) + "/" + strconv.Itoa(e.PlaceableID)
 			if e.Count > 1 {
-				a.notify(id,
-					locales.NotifyPlaceableTitle(),
+				a.notify(id, notifyPlaceable,
 					locales.NotifyPlaceableBodyMany(name, placeable, e.Count), e.AccountID)
 			} else {
-				a.notify(id,
-					locales.NotifyPlaceableTitle(),
+				a.notify(id, notifyPlaceable,
 					locales.NotifyPlaceableBodyOne(name, placeable), e.AccountID)
 			}
 		case bitcraft.EventCraftDone:
@@ -82,8 +214,7 @@ func (a *App) onEvents(events []bitcraft.Event) {
 			if e.BuildingName != "" {
 				action += " · " + e.BuildingName
 			}
-			a.notify("bc/craft/"+strconv.FormatUint(e.AccountID, 10)+"/"+strconv.Itoa(e.RecipeID),
-				locales.NotifyActiveTitle(),
+			a.notify("bc/craft/"+strconv.FormatUint(e.AccountID, 10)+"/"+strconv.Itoa(e.RecipeID), notifyActive,
 				locales.NotifyActiveBody(name, action), e.AccountID)
 		case bitcraft.EventBuildDone:
 			if !cfg.Notifications.Active {
@@ -93,15 +224,13 @@ func (a *App) onEvents(events []bitcraft.Event) {
 			if e.BuildingName != "" {
 				action += " · " + e.BuildingName
 			}
-			a.notify("bc/build/"+strconv.FormatUint(e.AccountID, 10)+"/"+strconv.FormatUint(e.Building, 10),
-				locales.NotifyActiveTitle(),
+			a.notify("bc/build/"+strconv.FormatUint(e.AccountID, 10)+"/"+strconv.FormatUint(e.Building, 10), notifyActive,
 				locales.NotifyActiveBody(name, action), e.AccountID)
 		case bitcraft.EventTerraformDone:
 			if !cfg.Notifications.Active {
 				continue
 			}
-			a.notify("bc/terraform/"+strconv.FormatUint(e.AccountID, 10)+"/"+strconv.FormatUint(e.Building, 10),
-				locales.NotifyActiveTitle(),
+			a.notify("bc/terraform/"+strconv.FormatUint(e.AccountID, 10)+"/"+strconv.FormatUint(e.Building, 10), notifyActive,
 				locales.NotifyActiveBody(name, actionLabel(bitcraft.ActionTerraform)), e.AccountID)
 		case bitcraft.EventGatherDone:
 			if !cfg.Notifications.Active {
@@ -111,15 +240,13 @@ func (a *App) onEvents(events []bitcraft.Event) {
 			if e.TargetName != "" {
 				action += " · " + e.TargetName
 			}
-			a.notify("bc/gather/"+strconv.FormatUint(e.AccountID, 10)+"/"+strconv.FormatUint(e.Building, 10),
-				locales.NotifyActiveTitle(),
+			a.notify("bc/gather/"+strconv.FormatUint(e.AccountID, 10)+"/"+strconv.FormatUint(e.Building, 10), notifyActive,
 				locales.NotifyActiveBody(name, action), e.AccountID)
 		case bitcraft.EventTravelDone:
 			if !cfg.Notifications.Travel {
 				continue
 			}
-			a.notify("bc/travel/"+strconv.FormatUint(e.AccountID, 10),
-				locales.NotifyTravelTitle(),
+			a.notify("bc/travel/"+strconv.FormatUint(e.AccountID, 10), notifyTravel,
 				locales.NotifyTravelBody(name), e.AccountID)
 		}
 	}
@@ -154,8 +281,11 @@ func (a *App) healthAlertDue(e bitcraft.Event, enabled bool, minLoss float64) bo
 	return true
 }
 
-func (a *App) notify(id, title, body string, accountID uint64) {
-	n := mygo.NewNotification(mygo.NotificationOptions{ID: id, Title: title, Body: body})
+func (a *App) notify(id string, kind notifyKind, body string, accountID uint64) {
+	if accountID != 0 {
+		a.rememberNotify(accountID, kind, time.Now())
+	}
+	n := mygo.NewNotification(mygo.NotificationOptions{ID: id, Title: notifyTitle(kind), Body: body})
 	n.OnClick(func() {
 		if a.notifyFocus.Peek() && accountID != 0 && a.focusGameWindow(accountID) {
 			return
@@ -224,7 +354,7 @@ func travelEnded(t *bitcraft.Travel, now time.Time) bool {
 }
 
 func (a *App) testNotification() {
-	a.notify("bc/test", locales.AppTitle(), locales.TestNotificationBody(), 0)
+	a.notify("bc/test", notifyTest, locales.TestNotificationBody(), 0)
 }
 
 // focusGameWindow brings the game window belonging to accountID to the

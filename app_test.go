@@ -4,6 +4,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo/i18n"
 	"github.com/egoist/mygo/ui"
 	"github.com/hu-ja-ja/BitCraft_Monitor/internal/bitcraft"
 )
@@ -32,6 +33,165 @@ func TestRefreshFetchClearsHealthAlertsOnlyWithoutHealth(t *testing.T) {
 	a.refreshFetch()
 	if len(a.healthAlerted) != 0 {
 		t.Fatalf("health alerts = %v, want cleared when health fetch stops", a.healthAlerted)
+	}
+}
+
+func TestNotifyBadgesOrder(t *testing.T) {
+	a := &App{recentNotify: map[uint64][]recentNotify{}}
+	a.notifyBadgesOn.Store(true)
+	now := time.Now()
+	a.rememberNotify(7, notifyStamina, now)
+	a.rememberNotify(7, notifyPassive, now.Add(time.Second))
+	got := a.notifyBadgesFor(7, now.Add(2*time.Second))
+	if len(got) != 2 || got[0].kind != notifyPassive || got[1].kind != notifyStamina {
+		t.Fatalf("badges = %+v, want newest passive first", got)
+	}
+	// The same kind moves to the front and refreshes its deadline.
+	a.rememberNotify(7, notifyStamina, now.Add(3*time.Second))
+	got = a.notifyBadgesFor(7, now.Add(4*time.Second))
+	if len(got) != 2 || got[0].kind != notifyStamina || got[1].kind != notifyPassive {
+		t.Fatalf("refresh = %+v, want stamina first", got)
+	}
+	if got[0].until != now.Add(3*time.Second).Add(notifyBadgeDuration) {
+		t.Fatalf("refreshed until = %v", got[0].until)
+	}
+	// The passive badge expired at now+21s; the refreshed stamina stays.
+	got = a.notifyBadgesFor(7, now.Add(21*time.Second))
+	if len(got) != 1 || got[0].kind != notifyStamina {
+		t.Fatalf("after expiry = %+v, want only stamina", got)
+	}
+	a.rememberNotify(0, notifyTravel, now)
+	if got := a.notifyBadgesFor(0, now); len(got) != 0 {
+		t.Fatalf("account 0 badges = %+v, want none", got)
+	}
+}
+
+func TestAccountCardNotifyBadge(t *testing.T) {
+	a := &App{
+		opacity:          ui.NewSignal(1.0),
+		notifyTick:       ui.NewSignal(0),
+		showNotifyBadges: ui.NewSignal(true),
+		cardEls:          map[uint64]ui.Element{},
+		recentNotify:     map[uint64][]recentNotify{},
+	}
+	a.notifyBadgesOn.Store(true)
+	lang := "ja"
+	i18n.SetLocaleFunc(func() string { return lang })
+	t.Cleanup(func() { i18n.SetLocaleFunc(nil) })
+	v := bitcraft.AccountView{EntityID: 7, Username: "Alice"}
+	now := time.Now()
+	a.rememberNotify(7, notifyStamina, now)
+
+	tt := ui.NewTester(func() { a.accountCard(v) }, 400, 200)
+	t.Cleanup(tt.Close)
+	tt.SetLocale("ja")
+	tt.Frame()
+	if !tt.HasText("スタミナ回復") {
+		t.Fatalf("ja: %q", tt.Texts())
+	}
+	lang = "en"
+	tt.SetLocale("en")
+	tt.Frame()
+	if !tt.HasText("Stamina full") {
+		t.Fatalf("en: %q", tt.Texts())
+	}
+	lang = "ja"
+	tt.SetLocale("ja")
+
+	a.rememberNotify(7, notifyHealth, now)
+	a.notifyTick.Set(1)
+	tt.Frame()
+	texts := tt.Texts()
+	healthIdx, staminaIdx := indexOf(texts, "HP減少"), indexOf(texts, "スタミナ回復")
+	if healthIdx < 0 || staminaIdx < 0 || healthIdx > staminaIdx {
+		t.Fatalf("newest first: %q", texts)
+	}
+	// Refreshing the older kind brings it back to the front.
+	a.rememberNotify(7, notifyStamina, now.Add(time.Second))
+	a.notifyTick.Set(2)
+	tt.Frame()
+	texts = tt.Texts()
+	healthIdx, staminaIdx = indexOf(texts, "HP減少"), indexOf(texts, "スタミナ回復")
+	if healthIdx < 0 || staminaIdx < 0 || staminaIdx > healthIdx {
+		t.Fatalf("refreshed first: %q", texts)
+	}
+	a.rememberNotify(7, notifyHealth, now.Add(-notifyBadgeDuration))
+	a.notifyTick.Set(3)
+	tt.Frame()
+	if tt.HasText("HP減少") {
+		t.Fatalf("expired: %q", tt.Texts())
+	}
+	a.showNotifyBadges.Set(false)
+	tt.Frame()
+	if tt.HasText("スタミナ回復") {
+		t.Fatalf("disabled: %q", tt.Texts())
+	}
+}
+
+func indexOf(list []string, want string) int {
+	for i, s := range list {
+		if s == want {
+			return i
+		}
+	}
+	return -1
+}
+
+func TestNotifyRemaining(t *testing.T) {
+	now := time.Now()
+	until := now.Add(notifyBadgeDuration)
+	for _, tc := range []struct {
+		at   time.Duration
+		want float32
+	}{
+		{0, 1},
+		{notifyBadgeDuration / 2, 0.5},
+		{notifyBadgeDuration, 0},
+	} {
+		if got := notifyRemaining(until, now.Add(tc.at)); got != tc.want {
+			t.Errorf("remaining at %v = %v, want %v", tc.at, got, tc.want)
+		}
+	}
+}
+
+func TestBadgeTickDue(t *testing.T) {
+	a := &App{recentNotify: map[uint64][]recentNotify{}}
+	a.notifyBadgesOn.Store(true)
+	now := time.Now()
+	if a.badgeTickDue(now) {
+		t.Fatal("tick due with no badges")
+	}
+	a.rememberNotify(7, notifyStamina, now)
+	a.rememberNotify(7, notifyPassive, now.Add(time.Second))
+	if !a.badgeTickDue(now.Add(20 * time.Second)) {
+		t.Fatal("tick not due while badge is active")
+	}
+	got := a.notifyBadgesFor(7, now.Add(20*time.Second))
+	if len(got) != 1 || got[0].kind != notifyPassive {
+		t.Fatalf("after dropping expired = %+v, want passive", got)
+	}
+	if !a.badgeTickDue(now.Add(21*time.Second)) || len(a.recentNotify) != 0 {
+		t.Fatal("tick not due to hide expired badge")
+	}
+	if a.badgeTickDue(now.Add(22 * time.Second)) {
+		t.Fatal("tick due after badges expired")
+	}
+}
+func TestSetNotifyBadgesEnabled(t *testing.T) {
+	a := &App{recentNotify: map[uint64][]recentNotify{}}
+	now := time.Now()
+	a.setNotifyBadgesEnabled(true)
+	a.rememberNotify(7, notifyStamina, now)
+	if len(a.recentNotify) != 1 || !a.hasNotifyBadges(7, now) {
+		t.Fatal("badge not recorded while enabled")
+	}
+	a.setNotifyBadgesEnabled(false)
+	if len(a.recentNotify) != 0 || a.hasNotifyBadges(7, now) {
+		t.Fatal("disabling did not drop stored badges")
+	}
+	a.rememberNotify(7, notifyPassive, now)
+	if len(a.recentNotify) != 0 {
+		t.Fatal("badge recorded while disabled")
 	}
 }
 

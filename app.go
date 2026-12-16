@@ -32,26 +32,27 @@ type App struct {
 	settingsAccounts *ui.Signal[[]settingsAccount]
 	settingsTab      *ui.Signal[int]
 
-	locked         *ui.Signal[bool]
-	opacity        *ui.Signal[float64]
-	alwaysOnTop    *ui.Signal[bool]
-	showHealth     *ui.Signal[bool]
-	hideOffline    *ui.Signal[bool]
-	showPing       *ui.Signal[bool]
-	showCurrent    *ui.Signal[bool]
-	showPassive    *ui.Signal[bool]
-	showPlaceables *ui.Signal[bool]
-	locale         *ui.Signal[string]
-	gameLocale     *ui.Signal[string]
-	buffTip        *ui.Signal[buffTip]
-	buffTipRect    ui.Rect
-	buffTipW       int
-	buffTipH       int
-	buffHideSeq    int
-	buffSeq        int
-	buffPending    *buffTarget
-	buffFadeSeq    int
-	buffTipAlpha   float64
+	locked           *ui.Signal[bool]
+	opacity          *ui.Signal[float64]
+	alwaysOnTop      *ui.Signal[bool]
+	showHealth       *ui.Signal[bool]
+	hideOffline      *ui.Signal[bool]
+	showPing         *ui.Signal[bool]
+	showCurrent      *ui.Signal[bool]
+	showPassive      *ui.Signal[bool]
+	showPlaceables   *ui.Signal[bool]
+	showNotifyBadges *ui.Signal[bool]
+	locale           *ui.Signal[string]
+	gameLocale       *ui.Signal[string]
+	buffTip          *ui.Signal[buffTip]
+	buffTipRect      ui.Rect
+	buffTipW         int
+	buffTipH         int
+	buffHideSeq      int
+	buffSeq          int
+	buffPending      *buffTarget
+	buffFadeSeq      int
+	buffTipAlpha     float64
 
 	notifyStamina       *ui.Signal[bool]
 	notifyStaminaMinUse *ui.Signal[float64]
@@ -95,9 +96,14 @@ type App struct {
 	searchLast    time.Time
 	searchPending string
 
-	travelPending map[uint64]time.Time
-	healthMu      sync.Mutex
-	healthAlerted map[uint64]bool
+	travelPending  map[uint64]time.Time
+	healthMu       sync.Mutex
+	healthAlerted  map[uint64]bool
+	notifyMu       sync.Mutex
+	notifySeq      uint64
+	recentNotify   map[uint64][]recentNotify
+	notifyTick     *ui.Signal[int]
+	notifyBadgesOn atomic.Bool
 }
 
 func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
@@ -135,6 +141,7 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 		showCurrent:      ui.NewSignal(c.Panel.ShowCurrent),
 		showPassive:      ui.NewSignal(c.Panel.ShowPassive),
 		showPlaceables:   ui.NewSignal(c.Panel.ShowPlaceables),
+		showNotifyBadges: ui.NewSignal(c.Panel.ShowNotifyBadges),
 		locale:           ui.NewSignal(c.Locale),
 		gameLocale:       ui.NewSignal(c.GameLocale),
 		buffTip:          ui.NewSignalFunc(buffTip{}, nil),
@@ -158,7 +165,10 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 		cardEls:       map[uint64]ui.Element{},
 		travelPending: map[uint64]time.Time{},
 		healthAlerted: map[uint64]bool{},
+		recentNotify:  map[uint64][]recentNotify{},
+		notifyTick:    ui.NewSignal(0),
 	}
+	a.setNotifyBadgesEnabled(c.Panel.ShowNotifyBadges)
 	a.api = bitcraft.NewAPI(log)
 	a.hub = bitcraft.NewHub(a.api, log, cacheDir)
 	a.hub.SetPersist(func(accounts []bitcraft.Account) {
@@ -246,10 +256,19 @@ func (a *App) focusOverlay() {
 func (a *App) loop() {
 	t := time.NewTicker(time.Second)
 	defer t.Stop()
+	badge := time.NewTicker(notifyBadgeTick)
+	defer badge.Stop()
 	for {
 		select {
 		case <-a.ctx.Done():
 			return
+		case <-badge.C:
+			if !a.badgeTickDue(time.Now()) {
+				continue
+			}
+			mygo.RunOnMain(func() {
+				a.notifyTick.Set(a.notifyTick.Peek() + 1)
+			})
 		case <-t.C:
 			// Guard only the snapshot, taken on this goroutine. The UI
 			// update below runs on the main thread, where Guard cannot
@@ -266,6 +285,7 @@ func (a *App) loop() {
 			}
 			mygo.RunOnMain(func() {
 				a.notifyTravelDone(a.snap.Peek().Accounts, snap.Accounts, snap.Now)
+				a.notifyTick.Set(a.notifyTick.Peek() + 1)
 				visible := visibleAccounts(snap.Accounts, a.hideOffline.Peek())
 				a.snap.Set(snap)
 				a.accounts.Set(snap.Accounts)

@@ -36,6 +36,7 @@ func (a *App) persistPrefs() {
 		c.Panel.ShowCurrent = a.showCurrent.Peek()
 		c.Panel.ShowPassive = a.showPassive.Peek()
 		c.Panel.ShowPlaceables = a.showPlaceables.Peek()
+		c.Panel.ShowNotifyBadges = a.showNotifyBadges.Peek()
 		c.Notifications = NotificationPrefs{
 			Stamina:       a.notifyStamina.Peek(),
 			StaminaMinUse: clampStaminaMinUse(a.notifyStaminaMinUse.Peek()),
@@ -70,6 +71,9 @@ func (a *App) applyPrefs(p, prev prefs) {
 	a.showCurrent.Set(p.showCurrent)
 	a.showPassive.Set(p.showPassive)
 	a.showPlaceables.Set(p.showPlaceables)
+	if p.showNotifyBadges != prev.showNotifyBadges {
+		a.setNotifyBadgesEnabled(p.showNotifyBadges)
+	}
 	if p.showPing != prev.showPing {
 		a.setPingInterval()
 	}

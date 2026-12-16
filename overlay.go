@@ -2,6 +2,7 @@ package main
 
 import (
 	"strconv"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -119,6 +120,53 @@ func (a *App) allOfflineOverlay() {
 	})
 }
 
+// notifyBadges shows the account's active notifications newest first,
+// clipped at the right edge before the buffs and region.
+func (a *App) notifyBadges(accountID uint64) {
+	ui.Show(func() bool {
+		if !a.showNotifyBadges.Get() {
+			return false
+		}
+		a.notifyTick.Get()
+		return a.hasNotifyBadges(accountID, time.Now())
+	}, func() {
+		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+			ui.For(
+				func() []recentNotify {
+					a.notifyTick.Get()
+					return a.notifyBadgesFor(accountID, time.Now())
+				},
+				func(n recentNotify) uint64 { return n.id },
+				func(n recentNotify) {
+					ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true)).Children(func() {
+						ui.Text(func() string { return notifyTitle(n.kind) }).Style(
+							s.FontSize(10), s.FontWeight(s.Bold), s.TextColor(cAccent), s.NoWrap(true),
+						)
+						ring := ui.Box().Style(s.Width(10), s.Height(10), s.NoShrink(true))
+						until := n.until
+						ring.Draw(func(p *ui.Painter, r ui.Rect) {
+							frac := notifyRemaining(until, time.Now())
+							cx, cy := r.X+r.W/2, r.Y+r.H/2
+							radius := r.W/2 - 1
+							var track, arc ui.Path
+							track.Circle(0, 0, radius).Cap(ui.RoundCap)
+							p.Transform(ui.Matrix{B: -1, C: 1, X: cx, Y: cy}, func() {
+								p.StrokePath(&track, 1.5, cTrack)
+								if frac > 0 {
+									arc.Circle(0, 0, radius).Trim(0, frac).Cap(ui.RoundCap)
+									p.StrokePath(&arc, 1.5, cAccent)
+								}
+							})
+						})
+						ui.Watch(func() int { return a.notifyTick.Get() }, func(_, _ int) {
+							ring.Repaint()
+						})
+					})
+				})
+		})
+	})
+}
+
 func (a *App) accountCard(v bitcraft.AccountView) {
 	card := ui.Row().Style(s.Dynamic(func() s.Attr {
 		st := s.Of(cardStyle, s.Background(cardBG(a.opacity.Get())))
@@ -131,12 +179,16 @@ func (a *App) accountCard(v bitcraft.AccountView) {
 	card.DragWindow()
 	card.Children(func() {
 		ui.Box().Style(s.Width(3), s.Height(s.Fill), s.Background(cardStripe(v)))
-		ui.Column().Style(s.Grow(1), s.Padding(8), s.Gap(6)).Children(func() {
+		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Padding(8), s.Gap(6)).Children(func() {
 			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 				ui.Box().Style(s.Width(7), s.Height(7), s.Background(cardStripe(v)))
-				ui.Text(v.Username).Style(
-					s.FontSize(12), s.FontWeight(s.Bold), s.Grow(1), s.SingleLine(true),
-				)
+				ui.Row().Style(s.Grow(1), s.Gap(6), s.Align(s.Center), s.Overflow(s.ClipX)).Children(func() {
+					ui.Text(v.Username).Style(
+						s.FontSize(12), s.FontWeight(s.Bold), s.SingleLine(true),
+					)
+					a.notifyBadges(v.EntityID)
+					ui.Spacer()
+				})
 				a.buffBadges(v.EntityID, v.Buffs)
 				ui.Text(regionText(v.Region, v.RegionName)).Style(mutedStyle, s.NoWrap(true))
 			})

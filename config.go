@@ -40,16 +40,17 @@ type NotificationPrefs struct {
 
 // PanelPrefs is the overlay's appearance and behavior.
 type PanelPrefs struct {
-	Opacity        float64 `json:"opacity"`
-	AlwaysOnTop    bool    `json:"always_on_top"`
-	Locked         bool    `json:"locked"`
-	Positioned     bool    `json:"positioned"`
-	Health         bool    `json:"health"`
-	HideOffline    bool    `json:"hide_offline"`
-	Ping           bool    `json:"ping"`
-	ShowCurrent    bool    `json:"show_current"`
-	ShowPassive    bool    `json:"show_passive"`
-	ShowPlaceables bool    `json:"show_placeables"`
+	Opacity          float64 `json:"opacity"`
+	AlwaysOnTop      bool    `json:"always_on_top"`
+	Locked           bool    `json:"locked"`
+	Positioned       bool    `json:"positioned"`
+	Health           bool    `json:"health"`
+	HideOffline      bool    `json:"hide_offline"`
+	Ping             bool    `json:"ping"`
+	ShowCurrent      bool    `json:"show_current"`
+	ShowPassive      bool    `json:"show_passive"`
+	ShowPlaceables   bool    `json:"show_placeables"`
+	ShowNotifyBadges bool    `json:"show_notify_badges"`
 }
 
 func defaultConfig() Config {
@@ -58,6 +59,7 @@ func defaultConfig() Config {
 		Panel: PanelPrefs{
 			Opacity: 0.82, AlwaysOnTop: true, Health: true,
 			ShowCurrent: true, ShowPassive: true, ShowPlaceables: true,
+			ShowNotifyBadges: true,
 		},
 		GameLocale: "en",
 	}

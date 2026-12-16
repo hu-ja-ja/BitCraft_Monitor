@@ -18,26 +18,27 @@ import (
 const settingsControlWidth = 210
 
 type prefs struct {
-	opacity        float64
-	alwaysOnTop    bool
-	locked         bool
-	showHealth     bool
-	hideOffline    bool
-	showPing       bool
-	showCurrent    bool
-	showPassive    bool
-	showPlaceables bool
-	locale         string
-	gameLocale     string
-	stamina        bool
-	staminaMinUse  float64
-	health         bool
-	healthMinLoss  float64
-	passive        bool
-	placeable      bool
-	active         bool
-	travel         bool
-	focusGame      bool
+	opacity          float64
+	alwaysOnTop      bool
+	locked           bool
+	showHealth       bool
+	hideOffline      bool
+	showPing         bool
+	showCurrent      bool
+	showPassive      bool
+	showPlaceables   bool
+	showNotifyBadges bool
+	locale           string
+	gameLocale       string
+	stamina          bool
+	staminaMinUse    float64
+	health           bool
+	healthMinLoss    float64
+	passive          bool
+	placeable        bool
+	active           bool
+	travel           bool
+	focusGame        bool
 }
 
 // settingsAccount is the subset of an account a Settings row displays.
@@ -83,26 +84,27 @@ func (a *App) settingsView() {
 
 	ui.Watch(func() prefs {
 		return prefs{
-			opacity:        a.opacity.Get(),
-			alwaysOnTop:    a.alwaysOnTop.Get(),
-			locked:         a.locked.Get(),
-			showHealth:     a.showHealth.Get(),
-			hideOffline:    a.hideOffline.Get(),
-			showPing:       a.showPing.Get(),
-			showCurrent:    a.showCurrent.Get(),
-			showPassive:    a.showPassive.Get(),
-			showPlaceables: a.showPlaceables.Get(),
-			locale:         a.locale.Get(),
-			gameLocale:     a.gameLocale.Get(),
-			stamina:        a.notifyStamina.Get(),
-			staminaMinUse:  a.notifyStaminaMinUse.Get(),
-			health:         a.notifyHealth.Get(),
-			healthMinLoss:  a.notifyHealthMinLoss.Get(),
-			passive:        a.notifyPassive.Get(),
-			placeable:      a.notifyPlaceable.Get(),
-			active:         a.notifyActive.Get(),
-			travel:         a.notifyTravel.Get(),
-			focusGame:      a.notifyFocus.Get(),
+			opacity:          a.opacity.Get(),
+			alwaysOnTop:      a.alwaysOnTop.Get(),
+			locked:           a.locked.Get(),
+			showHealth:       a.showHealth.Get(),
+			hideOffline:      a.hideOffline.Get(),
+			showPing:         a.showPing.Get(),
+			showCurrent:      a.showCurrent.Get(),
+			showPassive:      a.showPassive.Get(),
+			showPlaceables:   a.showPlaceables.Get(),
+			showNotifyBadges: a.showNotifyBadges.Get(),
+			locale:           a.locale.Get(),
+			gameLocale:       a.gameLocale.Get(),
+			stamina:          a.notifyStamina.Get(),
+			staminaMinUse:    a.notifyStaminaMinUse.Get(),
+			health:           a.notifyHealth.Get(),
+			healthMinLoss:    a.notifyHealthMinLoss.Get(),
+			passive:          a.notifyPassive.Get(),
+			placeable:        a.notifyPlaceable.Get(),
+			active:           a.notifyActive.Get(),
+			travel:           a.notifyTravel.Get(),
+			focusGame:        a.notifyFocus.Get(),
 		}
 	}, func(p, prev prefs) {
 		if prev == (prefs{}) {
@@ -447,6 +449,7 @@ func (a *App) appearanceTab() {
 			switchRow(locales.ShowCurrentAction, a.showCurrent)
 			switchRow(locales.ShowPassiveCrafts, a.showPassive)
 			switchRow(locales.ShowPlaceables, a.showPlaceables)
+			switchRow(locales.ShowNotifyBadges, a.showNotifyBadges)
 		})
 
 		settingsGroup(locales.LanguageSection(), func() {

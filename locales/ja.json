@@ -112,6 +112,7 @@
   "showCurrentAction": "現在の作業を表示",
   "showPassiveCrafts": "パッシブクラフトを表示",
   "showPlaceables": "設置物を表示",
+  "showNotifyBadges": "プレイヤーカードに通知を表示",
   "resetPositionAction": "位置をリセット",
   "languageLabel": "言語",
   "gameDataLanguageLabel": "ゲームデータの言語",

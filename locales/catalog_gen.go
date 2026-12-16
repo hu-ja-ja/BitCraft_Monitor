@@ -1378,6 +1378,18 @@ func (msgs Messages) ShowPlaceables() string {
 	return Catalog.Format(msgs.locale, "showPlaceables", nil)
 }
 
+// ShowNotifyBadges says "Show notifications on player cards"
+// in the language the app shows.
+func ShowNotifyBadges() string {
+	return i18n.Say(func(l string) string { return In(l).ShowNotifyBadges() })
+}
+
+// ShowNotifyBadges says "Show notifications on player cards"
+// in the language of msgs.
+func (msgs Messages) ShowNotifyBadges() string {
+	return Catalog.Format(msgs.locale, "showNotifyBadges", nil)
+}
+
 // ResetPositionAction says "Reset position"
 // in the language the app shows.
 func ResetPositionAction() string {
