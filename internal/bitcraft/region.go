@@ -3,7 +3,6 @@ package bitcraft
 import (
 	"context"
 	"slices"
-	"sort"
 	"strconv"
 	"sync"
 	"time"
@@ -181,10 +180,10 @@ func (r *Region) Store() *Store {
 }
 
 func sameIDs(a, b []uint64) bool {
-	aa := append([]uint64(nil), a...)
-	bb := append([]uint64(nil), b...)
-	sort.Slice(aa, func(i, j int) bool { return aa[i] < aa[j] })
-	sort.Slice(bb, func(i, j int) bool { return bb[i] < bb[j] })
+	aa := slices.Clone(a)
+	bb := slices.Clone(b)
+	slices.Sort(aa)
+	slices.Sort(bb)
 	return slices.Equal(aa, bb)
 }
 

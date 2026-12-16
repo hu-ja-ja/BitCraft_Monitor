@@ -14,21 +14,7 @@ func (r *Region) onSnapshot(b relay.Batch) {
 		r.store.Replace(b)
 		r.synced = true
 		r.live = true
-		nextB := r.buildingIDsLocked()
-		nextP := r.placeableIDsLocked()
-		nextR := r.resourceIDsLocked()
-		nextE := r.enemyIDsLocked()
-		nextS := r.projectSiteIDsLocked()
-		nextT := r.terraformIDsLocked()
-		changed := !slices.Equal(nextB, r.buildings) || !slices.Equal(nextP, r.placeables) || !slices.Equal(nextR, r.resources) || !slices.Equal(nextE, r.enemies) ||
-			!slices.Equal(nextS, r.sites) || !slices.Equal(nextT, r.terraforms)
-		r.buildings = nextB
-		r.placeables = nextP
-		r.resources = nextR
-		r.enemies = nextE
-		r.sites = nextS
-		r.terraforms = nextT
-		return changed
+		return r.refreshDerivedLocked()
 	}()
 	counts := map[string]int{}
 	for _, t := range b.Tables {
@@ -103,6 +89,28 @@ func hasAssetTable(b relay.Batch) bool {
 	return false
 }
 
+// refreshDerivedLocked recomputes the derived subscription ids from the
+// store, stores them, and reports whether any changed. It must be called
+// with r.mu held; it reads the store, which has its own lock, so this order
+// is the only one used.
+func (r *Region) refreshDerivedLocked() bool {
+	nextB := r.buildingIDsLocked()
+	nextP := r.placeableIDsLocked()
+	nextR := r.resourceIDsLocked()
+	nextE := r.enemyIDsLocked()
+	nextS := r.projectSiteIDsLocked()
+	nextT := r.terraformIDsLocked()
+	changed := !slices.Equal(nextB, r.buildings) || !slices.Equal(nextP, r.placeables) || !slices.Equal(nextR, r.resources) || !slices.Equal(nextE, r.enemies) ||
+		!slices.Equal(nextS, r.sites) || !slices.Equal(nextT, r.terraforms)
+	r.buildings = nextB
+	r.placeables = nextP
+	r.resources = nextR
+	r.enemies = nextE
+	r.sites = nextS
+	r.terraforms = nextT
+	return changed
+}
+
 // checkDynamic resubscribes when the buildings or gathering targets the app
 // needs to name or measure change. It reports whether such a resubscribe was
 // triggered.
@@ -110,21 +118,7 @@ func (r *Region) checkDynamic() bool {
 	changed := func() bool {
 		r.mu.Lock()
 		defer r.mu.Unlock()
-		nextB := r.buildingIDsLocked()
-		nextP := r.placeableIDsLocked()
-		nextR := r.resourceIDsLocked()
-		nextE := r.enemyIDsLocked()
-		nextS := r.projectSiteIDsLocked()
-		nextT := r.terraformIDsLocked()
-		changed := !slices.Equal(nextB, r.buildings) || !slices.Equal(nextP, r.placeables) || !slices.Equal(nextR, r.resources) || !slices.Equal(nextE, r.enemies) ||
-			!slices.Equal(nextS, r.sites) || !slices.Equal(nextT, r.terraforms)
-		r.buildings = nextB
-		r.placeables = nextP
-		r.resources = nextR
-		r.enemies = nextE
-		r.sites = nextS
-		r.terraforms = nextT
-		return changed
+		return r.refreshDerivedLocked()
 	}()
 	if changed {
 		r.scheduleReload()

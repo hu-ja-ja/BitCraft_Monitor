@@ -1,7 +1,7 @@
 package bitcraft
 
 import (
-	"sort"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -15,7 +15,7 @@ func (r *Region) accountIDs() []uint64 {
 	for _, a := range r.accounts {
 		ids = append(ids, a.EntityID)
 	}
-	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	slices.Sort(ids)
 	return ids
 }
 
@@ -29,7 +29,7 @@ func (r *Region) liveAccountIDs() []uint64 {
 			ids = append(ids, a.EntityID)
 		}
 	}
-	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	slices.Sort(ids)
 	return ids
 }
 
@@ -40,6 +40,15 @@ func (r *Region) accountSet() map[uint64]bool {
 		out[id] = true
 	}
 	return out
+}
+
+// trackedLocked must be called with r.mu held.
+func (r *Region) trackedLocked() map[uint64]bool {
+	tracked := make(map[uint64]bool, len(r.accounts))
+	for _, a := range r.accounts {
+		tracked[a.EntityID] = true
+	}
+	return tracked
 }
 
 func (r *Region) queries() []string {
@@ -104,8 +113,29 @@ func idCondition(column string, ids []uint64) string {
 	return b.String()
 }
 
+// sortedIDs returns the collected ids in ascending order.
+func sortedIDs(seen map[uint64]bool) []uint64 {
+	ids := make([]uint64, 0, len(seen))
+	for id := range seen {
+		ids = append(ids, id)
+	}
+	slices.Sort(ids)
+	return ids
+}
+
 func (r *Region) buildingIDs() []uint64 {
-	tracked := r.accountSet()
+	return r.buildingIDsFor(r.accountSet())
+}
+
+// buildingIDsLocked must be called with r.mu held; it reads the store, which
+// has its own lock, so this order is the only one used.
+func (r *Region) buildingIDsLocked() []uint64 {
+	return r.buildingIDsFor(r.trackedLocked())
+}
+
+// buildingIDsFor is the buildings behind passive crafts and craft actions of
+// the tracked accounts.
+func (r *Region) buildingIDsFor(tracked map[uint64]bool) []uint64 {
 	seen := map[uint64]bool{}
 	for _, row := range r.store.Rows("passive_craft_state") {
 		owner, ok := relay.ToUint64(row["owner_entity_id"])
@@ -116,37 +146,28 @@ func (r *Region) buildingIDs() []uint64 {
 			seen[id] = true
 		}
 	}
-	for _, row := range r.store.Rows("player_action_state") {
-		owner, ok := relay.ToUint64(row["entity_id"])
-		if !ok || !tracked[owner] {
-			continue
-		}
-		action, _ := relay.EnumIndex(row["action_type"])
-		if action != 20 { // craft
-			continue
-		}
-		if target, ok := optionValue(row["target"]); ok {
-			if id, ok := relay.ToUint64(target); ok {
-				seen[id] = true
-			}
-		}
+	for _, id := range r.actionTargetIDs(ActionCraft, tracked) {
+		seen[id] = true
 	}
-	ids := make([]uint64, 0, len(seen))
-	for id := range seen {
-		ids = append(ids, id)
-	}
-	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
-	return ids
+	return sortedIDs(seen)
 }
 
 // projectSiteIDs is the construction site each tracked player is building.
 func (r *Region) projectSiteIDs() []uint64 {
-	return r.actionTargetIDs(7, r.accountSet())
+	return r.actionTargetIDs(ActionBuild, r.accountSet())
 }
 
 // terraformIDs is the terrain column each tracked player is reshaping.
 func (r *Region) terraformIDs() []uint64 {
-	return r.actionTargetIDs(12, r.accountSet())
+	return r.actionTargetIDs(ActionTerraform, r.accountSet())
+}
+
+func (r *Region) projectSiteIDsLocked() []uint64 {
+	return r.actionTargetIDs(ActionBuild, r.trackedLocked())
+}
+
+func (r *Region) terraformIDsLocked() []uint64 {
+	return r.actionTargetIDs(ActionTerraform, r.trackedLocked())
 }
 
 // actionTargetIDs returns the targets of one player action type.
@@ -167,12 +188,7 @@ func (r *Region) actionTargetIDs(actionType int, tracked map[uint64]bool) []uint
 			}
 		}
 	}
-	ids := make([]uint64, 0, len(seen))
-	for id := range seen {
-		ids = append(ids, id)
-	}
-	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
-	return ids
+	return sortedIDs(seen)
 }
 
 // placeableIDs is the placed objects owned by the tracked accounts.
@@ -182,11 +198,7 @@ func (r *Region) placeableIDs() []uint64 {
 
 // placeableIDsLocked must be called with r.mu held.
 func (r *Region) placeableIDsLocked() []uint64 {
-	tracked := make(map[uint64]bool, len(r.accounts))
-	for _, a := range r.accounts {
-		tracked[a.EntityID] = true
-	}
-	return r.placeableIDsFor(tracked)
+	return r.placeableIDsFor(r.trackedLocked())
 }
 
 func (r *Region) placeableIDsFor(tracked map[uint64]bool) []uint64 {
@@ -200,12 +212,7 @@ func (r *Region) placeableIDsFor(tracked map[uint64]bool) []uint64 {
 			seen[id] = true
 		}
 	}
-	ids := make([]uint64, 0, len(seen))
-	for id := range seen {
-		ids = append(ids, id)
-	}
-	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
-	return ids
+	return sortedIDs(seen)
 }
 
 // resourceIDs is the gathering object the tracked players are currently
@@ -224,116 +231,9 @@ func (r *Region) enemyIDs() []uint64 {
 }
 
 func (r *Region) resourceIDsLocked() []uint64 {
-	tracked := make(map[uint64]bool, len(r.accounts))
-	for _, a := range r.accounts {
-		tracked[a.EntityID] = true
-	}
-	seen := map[uint64]bool{}
-	for _, row := range r.store.Rows("player_action_state") {
-		owner, ok := relay.ToUint64(row["entity_id"])
-		if !ok || !tracked[owner] {
-			continue
-		}
-		action, _ := relay.EnumIndex(row["action_type"])
-		if action != 4 { // extract
-			continue
-		}
-		if target, ok := optionValue(row["target"]); ok {
-			if id, ok := relay.ToUint64(target); ok {
-				seen[id] = true
-			}
-		}
-	}
-	ids := make([]uint64, 0, len(seen))
-	for id := range seen {
-		ids = append(ids, id)
-	}
-	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
-	return ids
-}
-
-func (r *Region) projectSiteIDsLocked() []uint64 {
-	return r.actionTargetIDs(7, r.trackedLocked())
-}
-
-func (r *Region) terraformIDsLocked() []uint64 {
-	return r.actionTargetIDs(12, r.trackedLocked())
-}
-
-// trackedLocked must be called with r.mu held.
-func (r *Region) trackedLocked() map[uint64]bool {
-	tracked := make(map[uint64]bool, len(r.accounts))
-	for _, a := range r.accounts {
-		tracked[a.EntityID] = true
-	}
-	return tracked
+	return r.actionTargetIDs(ActionExtract, r.trackedLocked())
 }
 
 func (r *Region) enemyIDsLocked() []uint64 {
-	tracked := make(map[uint64]bool, len(r.accounts))
-	for _, a := range r.accounts {
-		tracked[a.EntityID] = true
-	}
-	seen := map[uint64]bool{}
-	for _, row := range r.store.Rows("player_action_state") {
-		owner, ok := relay.ToUint64(row["entity_id"])
-		if !ok || !tracked[owner] {
-			continue
-		}
-		action, _ := relay.EnumIndex(row["action_type"])
-		if action != 1 { // attack
-			continue
-		}
-		if target, ok := optionValue(row["target"]); ok {
-			if id, ok := relay.ToUint64(target); ok {
-				seen[id] = true
-			}
-		}
-	}
-	ids := make([]uint64, 0, len(seen))
-	for id := range seen {
-		ids = append(ids, id)
-	}
-	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
-	return ids
-}
-
-// buildingIDsLocked must be called with r.mu held; it reads the store, which
-// has its own lock, so this order is the only one used.
-func (r *Region) buildingIDsLocked() []uint64 {
-	tracked := make(map[uint64]bool, len(r.accounts))
-	for _, a := range r.accounts {
-		tracked[a.EntityID] = true
-	}
-	seen := map[uint64]bool{}
-	for _, row := range r.store.Rows("passive_craft_state") {
-		owner, ok := relay.ToUint64(row["owner_entity_id"])
-		if !ok || !tracked[owner] {
-			continue
-		}
-		if id, ok := relay.ToUint64(row["building_entity_id"]); ok {
-			seen[id] = true
-		}
-	}
-	for _, row := range r.store.Rows("player_action_state") {
-		owner, ok := relay.ToUint64(row["entity_id"])
-		if !ok || !tracked[owner] {
-			continue
-		}
-		action, _ := relay.EnumIndex(row["action_type"])
-		if action != 20 { // craft
-			continue
-		}
-		if target, ok := optionValue(row["target"]); ok {
-			if id, ok := relay.ToUint64(target); ok {
-				seen[id] = true
-			}
-		}
-	}
-	ids := make([]uint64, 0, len(seen))
-	for id := range seen {
-		ids = append(ids, id)
-	}
-	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
-	return ids
+	return r.actionTargetIDs(ActionAttack, r.trackedLocked())
 }
