@@ -11,6 +11,20 @@ import (
 	"github.com/hu-ja-ja/BitCraft_Monitor/internal/relay"
 )
 
+// Fetch selects the optional table groups every region subscribes to.
+// Health, Current, Passive and Placeables cover both their display switches
+// and the notifications that read the same rows.
+type Fetch struct {
+	Health     bool
+	Current    bool
+	Passive    bool
+	Placeables bool
+}
+
+func allFetch() Fetch {
+	return Fetch{Health: true, Current: true, Passive: true, Placeables: true}
+}
+
 // StaticState reports whether game data is available.
 type StaticState int
 
@@ -62,6 +76,8 @@ type Hub struct {
 
 	persist func([]Account)
 	notify  func([]Event)
+
+	fetch atomic.Pointer[Fetch]
 }
 
 // NewHub makes a hub.
@@ -85,6 +101,49 @@ func (h *Hub) SetPersist(fn func([]Account)) { h.persist = fn }
 
 // SetNotify installs the notification sink.
 func (h *Hub) SetNotify(fn func([]Event)) { h.notify = fn }
+
+// fetchOptions returns the active fetch selection, or every group before
+// SetFetch is called.
+func (h *Hub) fetchOptions() Fetch {
+	if h == nil {
+		return allFetch()
+	}
+	if f := h.fetch.Load(); f != nil {
+		return *f
+	}
+	return allFetch()
+}
+
+// SetFetch changes which optional tables regions subscribe to. Running
+// regions resubscribe with the new queries; asset regions are dropped or
+// resumed with Passive and Placeables, while Account.AssetRegions is kept.
+func (h *Hub) SetFetch(f Fetch) {
+	if h.fetchOptions() == f {
+		return
+	}
+	h.fetch.Store(&f)
+	if h.ctx == nil || h.ctx.Err() != nil {
+		return
+	}
+	h.mu.Lock()
+	existing := make(map[*Region]bool, len(h.regions))
+	for _, reg := range h.regions {
+		existing[reg] = true
+	}
+	h.mu.Unlock()
+	h.syncRegions()
+	h.mu.Lock()
+	var reload []*Region
+	for _, reg := range h.regions {
+		if existing[reg] {
+			reload = append(reload, reg)
+		}
+	}
+	h.mu.Unlock()
+	for _, reg := range reload {
+		reg.scheduleReloadSoon()
+	}
+}
 
 // SetPingInterval sets how often live connections ping the relay.
 func (h *Hub) SetPingInterval(d time.Duration) {

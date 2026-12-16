@@ -8,6 +8,10 @@ import (
 	"github.com/hu-ja-ja/BitCraft_Monitor/internal/relay"
 )
 
+func (r *Region) fetch() Fetch {
+	return r.hub.fetchOptions()
+}
+
 func (r *Region) accountIDs() []uint64 {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -52,6 +56,7 @@ func (r *Region) trackedLocked() map[uint64]bool {
 }
 
 func (r *Region) queries() []string {
+	f := r.fetch()
 	ids := r.accountIDs()
 	if len(ids) == 0 {
 		return nil
@@ -61,41 +66,51 @@ func (r *Region) queries() []string {
 		q = append(q,
 			"SELECT * FROM player_state WHERE "+idCondition("entity_id", live),
 			"SELECT * FROM stamina_state WHERE "+idCondition("entity_id", live),
-			"SELECT * FROM health_state WHERE "+idCondition("entity_id", live),
 			"SELECT * FROM mobile_entity_state WHERE "+idCondition("entity_id", live),
 			"SELECT * FROM character_stats_state WHERE "+idCondition("entity_id", live),
+			// Travel reads move rows from player_action_state even when the
+			// current action display is off.
 			"SELECT * FROM player_action_state WHERE "+idCondition("entity_id", live),
 			"SELECT * FROM mounting_state WHERE "+idCondition("entity_id", live),
 			"SELECT * FROM active_buff_state WHERE "+idCondition("entity_id", live),
 		)
+		if f.Health {
+			q = append(q, "SELECT * FROM health_state WHERE "+idCondition("entity_id", live))
+		}
 	}
-	q = append(q,
-		"SELECT * FROM passive_craft_state WHERE "+idCondition("owner_entity_id", ids),
-		"SELECT * FROM placeable_state WHERE "+idCondition("owner_entity_id", ids),
-	)
-	if b := r.buildingIDs(); len(b) > 0 {
-		q = append(q,
-			"SELECT * FROM building_state WHERE "+idCondition("entity_id", b),
-			"SELECT * FROM progressive_action_state WHERE "+idCondition("building_entity_id", b),
-		)
+	if f.Passive {
+		q = append(q, "SELECT * FROM passive_craft_state WHERE "+idCondition("owner_entity_id", ids))
 	}
-	if s := r.projectSiteIDs(); len(s) > 0 {
-		q = append(q, "SELECT * FROM project_site_state WHERE "+idCondition("entity_id", s))
+	if f.Placeables {
+		q = append(q, "SELECT * FROM placeable_state WHERE "+idCondition("owner_entity_id", ids))
+		if p := r.placeableIDs(); len(p) > 0 {
+			q = append(q, "SELECT * FROM placeable_growth_timer WHERE "+idCondition("entity_id", p))
+		}
 	}
-	if t := r.terraformIDs(); len(t) > 0 {
-		q = append(q, "SELECT * FROM terraform_progress_state WHERE "+idCondition("entity_id", t))
+	if f.Passive || f.Current {
+		if b := r.buildingIDs(); len(b) > 0 {
+			q = append(q, "SELECT * FROM building_state WHERE "+idCondition("entity_id", b))
+			if f.Current {
+				q = append(q, "SELECT * FROM progressive_action_state WHERE "+idCondition("building_entity_id", b))
+			}
+		}
 	}
-	if p := r.placeableIDs(); len(p) > 0 {
-		q = append(q, "SELECT * FROM placeable_growth_timer WHERE "+idCondition("entity_id", p))
-	}
-	if res := r.resourceIDs(); len(res) > 0 {
-		q = append(q,
-			"SELECT * FROM resource_health_state WHERE "+idCondition("entity_id", res),
-			"SELECT * FROM resource_state WHERE "+idCondition("entity_id", res),
-		)
-	}
-	if e := r.enemyIDs(); len(e) > 0 {
-		q = append(q, "SELECT * FROM enemy_state WHERE "+idCondition("entity_id", e))
+	if f.Current {
+		if s := r.projectSiteIDs(); len(s) > 0 {
+			q = append(q, "SELECT * FROM project_site_state WHERE "+idCondition("entity_id", s))
+		}
+		if t := r.terraformIDs(); len(t) > 0 {
+			q = append(q, "SELECT * FROM terraform_progress_state WHERE "+idCondition("entity_id", t))
+		}
+		if res := r.resourceIDs(); len(res) > 0 {
+			q = append(q,
+				"SELECT * FROM resource_health_state WHERE "+idCondition("entity_id", res),
+				"SELECT * FROM resource_state WHERE "+idCondition("entity_id", res),
+			)
+		}
+		if e := r.enemyIDs(); len(e) > 0 {
+			q = append(q, "SELECT * FROM enemy_state WHERE "+idCondition("entity_id", e))
+		}
 	}
 	return q
 }
@@ -136,18 +151,23 @@ func (r *Region) buildingIDsLocked() []uint64 {
 // buildingIDsFor is the buildings behind passive crafts and craft actions of
 // the tracked accounts.
 func (r *Region) buildingIDsFor(tracked map[uint64]bool) []uint64 {
+	f := r.fetch()
 	seen := map[uint64]bool{}
-	for _, row := range r.store.Rows("passive_craft_state") {
-		owner, ok := relay.ToUint64(row["owner_entity_id"])
-		if !ok || !tracked[owner] {
-			continue
-		}
-		if id, ok := relay.ToUint64(row["building_entity_id"]); ok {
-			seen[id] = true
+	if f.Passive {
+		for _, row := range r.store.Rows("passive_craft_state") {
+			owner, ok := relay.ToUint64(row["owner_entity_id"])
+			if !ok || !tracked[owner] {
+				continue
+			}
+			if id, ok := relay.ToUint64(row["building_entity_id"]); ok {
+				seen[id] = true
+			}
 		}
 	}
-	for _, id := range r.actionTargetIDs(ActionCraft, tracked) {
-		seen[id] = true
+	if f.Current {
+		for _, id := range r.actionTargetIDs(ActionCraft, tracked) {
+			seen[id] = true
+		}
 	}
 	return sortedIDs(seen)
 }

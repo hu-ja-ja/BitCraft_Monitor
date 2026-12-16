@@ -8,6 +8,33 @@ import (
 	"github.com/hu-ja-ja/BitCraft_Monitor/internal/bitcraft"
 )
 
+func TestRefreshFetchClearsHealthAlertsOnlyWithoutHealth(t *testing.T) {
+	newApp := func(showHealth, notifyHealth bool) *App {
+		a := &App{
+			showHealth:      ui.NewSignal(showHealth),
+			notifyHealth:    ui.NewSignal(notifyHealth),
+			showCurrent:     ui.NewSignal(true),
+			notifyActive:    ui.NewSignal(true),
+			showPassive:     ui.NewSignal(true),
+			notifyPassive:   ui.NewSignal(true),
+			showPlaceables:  ui.NewSignal(true),
+			notifyPlaceable: ui.NewSignal(true),
+			healthAlerted:   map[uint64]bool{7: true},
+		}
+		return a
+	}
+	a := newApp(false, true)
+	a.refreshFetch()
+	if !a.healthAlerted[7] {
+		t.Fatal("health alert cleared while health notifications still need health_state")
+	}
+	a = newApp(false, false)
+	a.refreshFetch()
+	if len(a.healthAlerted) != 0 {
+		t.Fatalf("health alerts = %v, want cleared when health fetch stops", a.healthAlerted)
+	}
+}
+
 func TestTravelDue(t *testing.T) {
 	now := time.Now()
 	account := func(travel *bitcraft.Travel) bitcraft.AccountView {

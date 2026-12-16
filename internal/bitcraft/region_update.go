@@ -98,12 +98,20 @@ func hasAssetTable(b relay.Batch) bool {
 // with r.mu held; it reads the store, which has its own lock, so this order
 // is the only one used.
 func (r *Region) refreshDerivedLocked() bool {
-	nextB := r.buildingIDsLocked()
-	nextP := r.placeableIDsLocked()
-	nextR := r.resourceIDsLocked()
-	nextE := r.enemyIDsLocked()
-	nextS := r.projectSiteIDsLocked()
-	nextT := r.terraformIDsLocked()
+	f := r.fetch()
+	var nextB, nextP, nextR, nextE, nextS, nextT []uint64
+	if f.Passive || f.Current {
+		nextB = r.buildingIDsLocked()
+	}
+	if f.Placeables {
+		nextP = r.placeableIDsLocked()
+	}
+	if f.Current {
+		nextR = r.resourceIDsLocked()
+		nextE = r.enemyIDsLocked()
+		nextS = r.projectSiteIDsLocked()
+		nextT = r.terraformIDsLocked()
+	}
 	changed := !slices.Equal(nextB, r.buildings) || !slices.Equal(nextP, r.placeables) || !slices.Equal(nextR, r.resources) || !slices.Equal(nextE, r.enemies) ||
 		!slices.Equal(nextS, r.sites) || !slices.Equal(nextT, r.terraforms)
 	r.buildings = nextB
@@ -163,14 +171,32 @@ func (r *Region) reloadPending() bool {
 
 func (r *Region) scheduleReload() {
 	r.reloadMu.Lock()
+	wait := reloadWait(r.lastReload, time.Now())
 	if r.reloading {
 		r.reloadMu.Unlock()
 		return
 	}
 	r.reloading = true
-	wait := reloadWait(r.lastReload, time.Now())
 	r.reloadMu.Unlock()
+	r.reloadAfter(wait, true)
+}
 
+// scheduleReloadSoon applies a changed query set after only the debounce,
+// not the reloadGap meant to pace dynamic target changes. It leaves the next
+// derived-ID reload unpaced too, so rows found by this snapshot can ask for
+// their building or timer rows without waiting out the gap.
+func (r *Region) scheduleReloadSoon() {
+	r.reloadMu.Lock()
+	if r.reloading {
+		r.reloadMu.Unlock()
+		return
+	}
+	r.reloading = true
+	r.reloadMu.Unlock()
+	r.reloadAfter(reloadDebounce, false)
+}
+
+func (r *Region) reloadAfter(wait time.Duration, pace bool) {
 	time.AfterFunc(wait, func() {
 		if r.ctx.Err() != nil {
 			r.reloadMu.Lock()
@@ -185,7 +211,11 @@ func (r *Region) scheduleReload() {
 		r.reloadMu.Lock()
 		r.reloading = false
 		if client != nil {
-			r.lastReload = time.Now()
+			if pace {
+				r.lastReload = time.Now()
+			} else {
+				r.lastReload = time.Time{}
+			}
 		}
 		r.reloadMu.Unlock()
 		if client != nil {

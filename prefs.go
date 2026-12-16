@@ -4,6 +4,7 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"github.com/hu-ja-ja/BitCraft_Monitor/internal/bitcraft"
 )
 
 // persistPrefsSoon coalesces the writes of a slider drag; stop flushes the
@@ -80,6 +81,28 @@ func (a *App) applyPrefs(p, prev prefs) {
 	visible := visibleAccounts(a.snap.Peek().Accounts, p.hideOffline)
 	a.visible.Set(visible)
 	a.applyHeight(visible, p.showHealth, p.showPassive, p.showPlaceables)
+	a.refreshFetch()
+}
+
+// refreshFetch keeps relay subscriptions limited to what the display
+// switches and notifications need.
+func (a *App) refreshFetch() {
+	f := bitcraft.Fetch{
+		Health:     a.showHealth.Peek() || a.notifyHealth.Peek(),
+		Current:    a.showCurrent.Peek() || a.notifyActive.Peek(),
+		Passive:    a.showPassive.Peek() || a.notifyPassive.Peek(),
+		Placeables: a.showPlaceables.Peek() || a.notifyPlaceable.Peek(),
+	}
+	if a.hub != nil {
+		a.hub.SetFetch(f)
+	}
+	// Health rows stop arriving while both switches are off, so an old alert
+	// flag cannot be re-armed by a full-heal event that never came.
+	if !f.Health {
+		a.healthMu.Lock()
+		clear(a.healthAlerted)
+		a.healthMu.Unlock()
+	}
 }
 
 func (a *App) setPingInterval() {

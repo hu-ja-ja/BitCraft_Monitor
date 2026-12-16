@@ -89,7 +89,8 @@ func (h *Hub) applyAccountRegion(id uint64, region int, fromGlobal bool) bool {
 		if old > 0 && old != region {
 			keep := true
 			if reg := h.regions[old]; reg != nil {
-				keep = !reg.Synced() || hasActiveAssets(reg.Store(), id)
+				f := h.fetchOptions()
+				keep = !reg.Synced() || !f.Passive || !f.Placeables || hasActiveAssets(reg.Store(), id)
 			}
 			if keep {
 				acc.AssetRegions = appendUniqueInt(acc.AssetRegions, old)
@@ -115,6 +116,11 @@ func (h *Hub) updateAccountRegion(id uint64, region int) {
 // account is back in that region. Callers only call it against a synced
 // store whose derived rows have been asked for.
 func (h *Hub) pruneAssetRegions(region int, st *Store) {
+	// A hidden group is no longer subscribed, so its empty store says
+	// nothing about owned assets; keep the regions until both are back.
+	if f := h.fetchOptions(); !f.Passive || !f.Placeables {
+		return
+	}
 	if st == nil || region <= 0 {
 		return
 	}
@@ -232,6 +238,7 @@ func (h *Hub) profileLoop() {
 }
 
 func (h *Hub) syncRegions() {
+	f := h.fetchOptions()
 	type update struct {
 		reg      *Region
 		accounts []Account
@@ -250,6 +257,9 @@ func (h *Hub) syncRegions() {
 			liveByRegion[a.Region] = m
 		}
 		m[a.EntityID] = true
+		if !f.Passive && !f.Placeables {
+			continue
+		}
 		for _, ar := range a.AssetRegions {
 			if ar <= 0 || ar == a.Region {
 				continue
