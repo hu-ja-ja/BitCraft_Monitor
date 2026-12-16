@@ -30,6 +30,13 @@ func (a *App) onEvents(events []bitcraft.Event) {
 			a.notify("bc/stamina/"+strconv.FormatUint(e.AccountID, 10),
 				locales.NotifyStaminaTitle(),
 				locales.NotifyStaminaBody(name, fmtNum(e.Value), fmtNum(e.Max)), e.AccountID)
+		case bitcraft.EventHealthChanged:
+			if !a.healthAlertDue(e, cfg.Notifications.Health, cfg.Notifications.HealthMinLoss) {
+				continue
+			}
+			a.notify("bc/health/"+strconv.FormatUint(e.AccountID, 10),
+				locales.NotifyHealthTitle(),
+				locales.NotifyHealthBody(name, fmtNum(e.Max-e.Value), fmtNum(e.Value), fmtNum(e.Max)), e.AccountID)
 		case bitcraft.EventPassiveDone:
 			if !cfg.Notifications.Passive {
 				continue
@@ -122,6 +129,29 @@ func (a *App) onEvents(events []bitcraft.Event) {
 // minimum-use percentage. Zero always notifies.
 func staminaNotifyDue(used, max, minUse float64) bool {
 	return max <= 0 || used*100 >= minUse*max
+}
+
+// healthAlertDue updates the per-account alert state and reports whether this
+// health change should notify. It notifies once when HP reaches the configured
+// percentage below max and re-arms when HP is full again.
+func (a *App) healthAlertDue(e bitcraft.Event, enabled bool, minLoss float64) bool {
+	if e.Max <= 0 {
+		return false
+	}
+	a.healthMu.Lock()
+	defer a.healthMu.Unlock()
+	// Full HP before or after this change ends the current alert episode.
+	if e.Value+e.Loss >= e.Max || e.Value >= e.Max {
+		delete(a.healthAlerted, e.AccountID)
+	}
+	if !enabled || e.Loss <= 0 || a.healthAlerted[e.AccountID] {
+		return false
+	}
+	if (e.Max-e.Value)*100 < minLoss*e.Max {
+		return false
+	}
+	a.healthAlerted[e.AccountID] = true
+	return true
 }
 
 func (a *App) notify(id, title, body string, accountID uint64) {

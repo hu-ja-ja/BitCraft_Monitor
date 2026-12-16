@@ -29,6 +29,8 @@ type Config struct {
 type NotificationPrefs struct {
 	Stamina       bool    `json:"stamina"`
 	StaminaMinUse float64 `json:"stamina_min_use"`
+	Health        bool    `json:"health"`
+	HealthMinLoss float64 `json:"health_min_loss"`
 	Passive       bool    `json:"passive"`
 	Placeable     bool    `json:"placeable"`
 	Active        bool    `json:"active"`
@@ -49,7 +51,7 @@ type PanelPrefs struct {
 
 func defaultConfig() Config {
 	return Config{
-		Notifications: NotificationPrefs{Stamina: true, Passive: true, Placeable: true, Active: true, Travel: true, FocusGame: true},
+		Notifications: NotificationPrefs{Stamina: true, Health: true, HealthMinLoss: 1, Passive: true, Placeable: true, Active: true, Travel: true, FocusGame: true},
 		Panel:         PanelPrefs{Opacity: 0.82, AlwaysOnTop: true, Health: true},
 		GameLocale:    "en",
 	}
@@ -101,7 +103,23 @@ func loadSettings(path string, log *slog.Logger) *settingsStore {
 		s.cfg.Panel.Opacity = 1
 	}
 	s.cfg.Notifications.StaminaMinUse = clampStaminaMinUse(s.cfg.Notifications.StaminaMinUse)
+	s.cfg.Notifications.HealthMinLoss = clampHealthMinLoss(s.cfg.Notifications.HealthMinLoss)
 	return s
+}
+
+// clampHealthMinLoss keeps the HP notification line a whole percentage from
+// 0 to 100.
+func clampHealthMinLoss(v float64) float64 {
+	return min(max(math.Round(v), 0), 100)
+}
+
+// parseHealthMinLoss reads a typed percentage. Non-numbers report false.
+func parseHealthMinLoss(s string) (float64, bool) {
+	v, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
+	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
+		return 0, false
+	}
+	return clampHealthMinLoss(v), true
 }
 
 // clampStaminaMinUse keeps the stamina notification threshold a whole

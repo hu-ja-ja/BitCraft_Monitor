@@ -125,6 +125,62 @@ func TestSettingsStaminaMinUse(t *testing.T) {
 	}
 }
 
+func TestParseHealthMinLoss(t *testing.T) {
+	cases := []struct {
+		in   string
+		want float64
+		ok   bool
+	}{
+		{"1", 1, true},
+		{" 12.6 ", 13, true},
+		{"150", 100, true},
+		{"-5", 0, true},
+		{"0", 0, true},
+		{"", 0, false},
+		{"abc", 0, false},
+		{"NaN", 0, false},
+		{"Inf", 0, false},
+	}
+	for _, tc := range cases {
+		if got, ok := parseHealthMinLoss(tc.in); ok != tc.ok || got != tc.want {
+			t.Errorf("parseHealthMinLoss(%q) = %v, %v, want %v, %v", tc.in, got, ok, tc.want, tc.ok)
+		}
+	}
+}
+
+func TestSettingsHealth(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	load := func(raw string) Config {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(raw), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return loadSettings(path, testLogger()).Get()
+	}
+	c := load(`{"notifications":{"stamina":true}}`)
+	if !c.Notifications.Health || c.Notifications.HealthMinLoss != 1 {
+		t.Fatalf("missing health = %+v, want enabled with min loss 1", c.Notifications)
+	}
+	if got := load(`{"notifications":{"health_min_loss":150}}`).Notifications.HealthMinLoss; got != 100 {
+		t.Fatalf("high min loss = %v, want 100", got)
+	}
+	if got := load(`{"notifications":{"health_min_loss":-5}}`).Notifications.HealthMinLoss; got != 0 {
+		t.Fatalf("low min loss = %v, want 0", got)
+	}
+	if got := load(`{"notifications":{"health_min_loss":12.6}}`).Notifications.HealthMinLoss; got != 13 {
+		t.Fatalf("fractional min loss = %v, want 13", got)
+	}
+	s := loadSettings(path, testLogger())
+	s.Update(func(c *Config) {
+		c.Notifications.Health = false
+		c.Notifications.HealthMinLoss = 25
+	})
+	c = loadSettings(path, testLogger()).Get()
+	if c.Notifications.Health || c.Notifications.HealthMinLoss != 25 {
+		t.Fatalf("round trip health = %+v", c.Notifications)
+	}
+}
+
 // Configs saved before notification-click focusing existed have no
 // focus_game or window_key fields: focus stays on, window key empty. An
 // explicit false must survive a round trip.

@@ -19,6 +19,7 @@ const (
 	EventTravelDone
 	EventBuildDone
 	EventTerraformDone
+	EventHealthChanged
 )
 
 // Event is a notification candidate.
@@ -34,6 +35,8 @@ type Event struct {
 	Value        float64
 	Max          float64
 	Used         float64
+	// Loss is the previous HP minus the current HP; negative on healing.
+	Loss float64
 }
 
 type passiveCandidate struct {
@@ -92,6 +95,8 @@ func DetectEvents(changes []Change, st *Store, static *Static, tracked map[uint6
 			d.terraform(ch)
 		case "resource_health_state":
 			d.resourceHealth(ch)
+		case "health_state":
+			d.health(ch)
 		}
 	}
 	for _, c := range d.passive {
@@ -150,6 +155,28 @@ func (d *detector) stamina(ch Change) {
 	if used, full := d.st.staminaRefill(ch.Key, before, after, max); full {
 		d.events = append(d.events, Event{Kind: EventStaminaFull, AccountID: ch.Key, Value: after, Max: max, Used: used})
 	}
+}
+
+func (d *detector) health(ch Change) {
+	if !d.tracked[ch.Key] || ch.Before == nil || ch.After == nil {
+		return
+	}
+	before, ok1 := relay.ToFloat64(ch.Before["health"])
+	after, ok2 := relay.ToFloat64(ch.After["health"])
+	if !ok1 || !ok2 || before == after {
+		return
+	}
+	max := maxHealth(d.st, ch.Key)
+	if max <= 0 {
+		return
+	}
+	d.events = append(d.events, Event{
+		Kind:      EventHealthChanged,
+		AccountID: ch.Key,
+		Value:     after,
+		Max:       max,
+		Loss:      before - after,
+	})
 }
 
 func (d *detector) passiveCraft(ch Change) {

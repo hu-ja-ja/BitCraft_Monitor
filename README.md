@@ -67,6 +67,7 @@ the data is available, the overlay displays IDs instead of names.
 
 ### Notifications
 
+- Get notified when HP drops by a set share of max HP.
 - Get notified when stamina is full.
 - Get notified when a passive craft finishes.
 - Get notified when a craft finishes.
@@ -116,8 +117,8 @@ Health and stamina values overlap, but BitCraft Monitor shows them continuously.
   panel without opening a browser. When locked, clicks pass through to the game
   underneath.
 - Get notified when crafting or building finishes, a gathering node is depleted,
-  stamina is full, or travel ends, and click a notification to bring the
-  corresponding game window to the foreground.
+  stamina is full, HP drops, or travel ends, and click a notification to bring
+  the corresponding game window to the foreground.
 - See current activity such as crafting progress, building and terraforming,
   gathering node health and remaining buff time.
 

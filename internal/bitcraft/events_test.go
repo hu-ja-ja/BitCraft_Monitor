@@ -32,6 +32,9 @@ func seed(t *testing.T) *Store {
 		{Table: "stamina_state", Inserts: []relay.Row{
 			row("entity_id", 7, "stamina", json.Number("349")),
 		}},
+		{Table: "health_state", Inserts: []relay.Row{
+			row("entity_id", 7, "health", json.Number("150")),
+		}},
 		{Table: "building_state", Inserts: []relay.Row{
 			row("entity_id", 900, "building_description_id", 123),
 		}},
@@ -152,6 +155,50 @@ func TestReconnectResetsStaminaCycle(t *testing.T) {
 	reg.onUpdate(relay.Batch{Tables: []relay.TableUpdate{stamina("350")}})
 	if len(events) != 1 || events[0].Kind != EventStaminaFull || events[0].Used != 50 {
 		t.Fatalf("events after reconnect = %+v, want Used 50", events)
+	}
+}
+
+func TestHealthChanged(t *testing.T) {
+	s := seed(t)
+	tracked := map[uint64]bool{7: true}
+	step := func(raw string, who map[uint64]bool) *Event {
+		t.Helper()
+		changes := s.Apply(relay.Batch{Tables: []relay.TableUpdate{{
+			Table:   "health_state",
+			Deletes: []uint64{7},
+			Inserts: []relay.Row{row("entity_id", 7, "health", json.Number(raw))},
+		}}})
+		ev := DetectEvents(changes, s, testStatic(), who, time.Now())
+		if len(ev) == 0 {
+			return nil
+		}
+		if len(ev) != 1 {
+			t.Fatalf("events = %+v", ev)
+		}
+		return &ev[0]
+	}
+	if ev := step("140", tracked); ev == nil || ev.Kind != EventHealthChanged || ev.AccountID != 7 || ev.Value != 140 || ev.Max != 150 || ev.Loss != 10 {
+		t.Fatalf("drop = %+v", ev)
+	}
+	if ev := step("150", tracked); ev == nil || ev.Kind != EventHealthChanged || ev.Value != 150 || ev.Loss != -10 {
+		t.Fatalf("heal = %+v", ev)
+	}
+	if ev := step("150", tracked); ev != nil {
+		t.Fatalf("unchanged = %+v", ev)
+	}
+	if ev := step("140", map[uint64]bool{}); ev != nil {
+		t.Fatalf("untracked = %+v", ev)
+	}
+	del := s.Apply(relay.Batch{Tables: []relay.TableUpdate{{Table: "health_state", Deletes: []uint64{7}}}})
+	if ev := DetectEvents(del, s, testStatic(), tracked, time.Now()); len(ev) != 0 {
+		t.Fatalf("delete = %+v", ev)
+	}
+	empty := NewStore()
+	insert := empty.Apply(relay.Batch{Tables: []relay.TableUpdate{{Table: "health_state", Inserts: []relay.Row{
+		row("entity_id", 7, "health", json.Number("100")),
+	}}}})
+	if ev := DetectEvents(insert, empty, testStatic(), tracked, time.Now()); len(ev) != 0 {
+		t.Fatalf("insert = %+v", ev)
 	}
 }
 

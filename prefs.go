@@ -35,6 +35,8 @@ func (a *App) persistPrefs() {
 		c.Notifications = NotificationPrefs{
 			Stamina:       a.notifyStamina.Peek(),
 			StaminaMinUse: clampStaminaMinUse(a.notifyStaminaMinUse.Peek()),
+			Health:        a.notifyHealth.Peek(),
+			HealthMinLoss: clampHealthMinLoss(a.notifyHealthMinLoss.Peek()),
 			Passive:       a.notifyPassive.Peek(),
 			Placeable:     a.notifyPlaceable.Peek(),
 			Active:        a.notifyActive.Peek(),

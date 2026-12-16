@@ -76,6 +76,62 @@ func TestStaminaNotifyDue(t *testing.T) {
 	}
 }
 
+func TestHealthAlertDue(t *testing.T) {
+	fresh := func() *App { return &App{healthAlerted: map[uint64]bool{}} }
+	change := func(before, after, max float64) bitcraft.Event {
+		return bitcraft.Event{Kind: bitcraft.EventHealthChanged, AccountID: 7, Value: after, Max: max, Loss: before - after}
+	}
+	a := fresh()
+	if a.healthAlertDue(change(150, 149, 150), true, 1) {
+		t.Fatal("0.67% drop notified at 1%")
+	}
+	if !a.healthAlertDue(change(149, 148, 150), true, 1) {
+		t.Fatal("drop past 1% line not notified")
+	}
+	if a.healthAlertDue(change(148, 100, 150), true, 1) {
+		t.Fatal("drop after alert notified before full heal")
+	}
+	if a.healthAlertDue(change(100, 140, 150), true, 1) {
+		t.Fatal("partial heal notified")
+	}
+	if a.healthAlertDue(change(140, 120, 150), true, 1) {
+		t.Fatal("drop after partial heal notified")
+	}
+	if a.healthAlertDue(change(120, 150, 150), true, 1) {
+		t.Fatal("full heal notified")
+	}
+	if !a.healthAlertDue(change(150, 135, 150), true, 1) {
+		t.Fatal("drop after full heal not notified")
+	}
+	// A drop from full re-arms even when the full state came from a snapshot.
+	if !a.healthAlertDue(change(150, 135, 150), true, 1) {
+		t.Fatal("drop from full after reconnect not notified")
+	}
+
+	b := fresh()
+	if b.healthAlertDue(change(150, 100, 150), false, 1) {
+		t.Fatal("disabled notified")
+	}
+	if !b.healthAlertDue(change(100, 99, 150), true, 1) {
+		t.Fatal("drop after enabling not notified")
+	}
+
+	c := fresh()
+	if c.healthAlertDue(change(100, 95, 100), true, 10) {
+		t.Fatal("5% drop notified at 10%")
+	}
+	if !c.healthAlertDue(change(95, 90, 100), true, 10) {
+		t.Fatal("10% drop not notified")
+	}
+	if c.healthAlertDue(change(90, 80, 100), true, 10) {
+		t.Fatal("drop after alert notified")
+	}
+
+	if fresh().healthAlertDue(change(100, 90, 0), true, 1) {
+		t.Fatal("unknown max notified")
+	}
+}
+
 func TestTravelEnded(t *testing.T) {
 	now := time.Now()
 	if travelEnded(nil, now) {

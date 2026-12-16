@@ -28,6 +28,8 @@ type prefs struct {
 	gameLocale    string
 	stamina       bool
 	staminaMinUse float64
+	health        bool
+	healthMinLoss float64
 	passive       bool
 	placeable     bool
 	active        bool
@@ -88,6 +90,8 @@ func (a *App) settingsView() {
 			gameLocale:    a.gameLocale.Get(),
 			stamina:       a.notifyStamina.Get(),
 			staminaMinUse: a.notifyStaminaMinUse.Get(),
+			health:        a.notifyHealth.Get(),
+			healthMinLoss: a.notifyHealthMinLoss.Get(),
 			passive:       a.notifyPassive.Get(),
 			placeable:     a.notifyPlaceable.Get(),
 			active:        a.notifyActive.Get(),
@@ -321,55 +325,23 @@ func windowKeyHelpExample(label, value string) {
 }
 
 func (a *App) notificationsTab() {
-	minUse := ui.NewSignal(strconv.Itoa(int(a.notifyStaminaMinUse.Peek())))
-	applyMinUse := func() {
-		if v, ok := parseStaminaMinUse(minUse.Peek()); ok {
-			a.notifyStaminaMinUse.Set(v)
-		}
-	}
-	commitMinUse := func() {
-		v, ok := parseStaminaMinUse(minUse.Peek())
-		if !ok {
-			v = a.notifyStaminaMinUse.Peek()
-		}
-		a.notifyStaminaMinUse.Set(v)
-		minUse.Set(strconv.Itoa(int(v)))
-	}
-	stepMinUse := func(delta int) {
-		v, ok := parseStaminaMinUse(minUse.Peek())
-		if !ok {
-			v = a.notifyStaminaMinUse.Peek()
-		}
-		v = clampStaminaMinUse(v + float64(delta))
-		a.notifyStaminaMinUse.Set(v)
-		minUse.Set(strconv.Itoa(int(v)))
-	}
 	settingsScroll(func() {
 		settingsGroup(locales.NotificationsSection(), func() {
+			ui.Row().Style(settingRowStyle).Children(func() {
+				ui.Text(locales.NotifyHealth).Style(s.Grow(1))
+				ui.Text(locales.NotifyHealthMinLoss).Style(mutedStyle, s.NoWrap(true))
+				ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+					percentField(locales.NotifyHealthMinLoss(), a.notifyHealthMinLoss, parseHealthMinLoss)
+					ui.Text("%").Style(mutedStyle, s.NoWrap(true))
+				})
+				squareSwitch(a.notifyHealth).Label(locales.NotifyHealth())
+			})
+			ui.Text(locales.NotifyHealthMinLossHint).Style(mutedStyle)
 			ui.Row().Style(settingRowStyle).Children(func() {
 				ui.Text(locales.NotifyStamina).Style(s.Grow(1))
 				ui.Text(locales.NotifyStaminaMinUse).Style(mutedStyle, s.NoWrap(true))
 				ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
-					ui.TextInput(minUse).
-						OnTextKey(func(k ui.TextKey) bool {
-							if k.Mods != 0 {
-								return false
-							}
-							switch k.Key {
-							case ui.KeyUp:
-								stepMinUse(1)
-							case ui.KeyDown:
-								stepMinUse(-1)
-							default:
-								return false
-							}
-							return true
-						}).
-						OnSubmit(commitMinUse).
-						OnChange(applyMinUse).
-						Label(locales.NotifyStaminaMinUse()).
-						Style(s.Width(48), s.MinWidth(0), s.Padding(6, 8), s.Radius(0)).
-						OnFocusLeave(commitMinUse)
+					percentField(locales.NotifyStaminaMinUse(), a.notifyStaminaMinUse, parseStaminaMinUse)
 					ui.Text("%").Style(mutedStyle, s.NoWrap(true))
 				})
 				squareSwitch(a.notifyStamina).Label(locales.NotifyStamina())
@@ -389,6 +361,52 @@ func (a *App) notificationsTab() {
 			})
 		})
 	})
+}
+
+// percentField is a whole-percentage input bound to value through parse, with
+// the arrow keys stepping by one and invalid text reverting on commit.
+func percentField(label string, value *ui.Signal[float64], parse func(string) (float64, bool)) ui.Element {
+	text := ui.NewSignal(strconv.Itoa(int(value.Peek())))
+	commit := func() {
+		v, ok := parse(text.Peek())
+		if !ok {
+			v = value.Peek()
+		}
+		value.Set(v)
+		text.Set(strconv.Itoa(int(v)))
+	}
+	step := func(delta int) {
+		v, ok := parse(strconv.Itoa(int(value.Peek()) + delta))
+		if !ok {
+			return
+		}
+		value.Set(v)
+		text.Set(strconv.Itoa(int(v)))
+	}
+	return ui.TextInput(text).
+		OnTextKey(func(k ui.TextKey) bool {
+			if k.Mods != 0 {
+				return false
+			}
+			switch k.Key {
+			case ui.KeyUp:
+				step(1)
+			case ui.KeyDown:
+				step(-1)
+			default:
+				return false
+			}
+			return true
+		}).
+		OnSubmit(commit).
+		OnChange(func() {
+			if v, ok := parse(text.Peek()); ok {
+				value.Set(v)
+			}
+		}).
+		Label(label).
+		Style(s.Width(48), s.MinWidth(0), s.Padding(6, 8), s.Radius(0)).
+		OnFocusLeave(commit)
 }
 
 func (a *App) appearanceTab() {

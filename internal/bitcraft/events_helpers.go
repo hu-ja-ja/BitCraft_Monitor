@@ -56,16 +56,24 @@ func ownerOf(ch Change) uint64 {
 	return 0
 }
 
+func maxHealth(st *Store, account uint64) float64 {
+	return statMax(st, account, 0)
+}
+
 func maxStamina(st *Store, account uint64) float64 {
+	return statMax(st, account, 1)
+}
+
+func statMax(st *Store, account uint64, index int) float64 {
 	row, ok := st.Row("character_stats_state", account)
 	if !ok {
 		return 0
 	}
 	values, ok := row["values"].([]any)
-	if !ok || len(values) < 2 {
+	if !ok || len(values) <= index {
 		return 0
 	}
-	max, _ := relay.ToFloat64(values[1])
+	max, _ := relay.ToFloat64(values[index])
 	return max
 }
 

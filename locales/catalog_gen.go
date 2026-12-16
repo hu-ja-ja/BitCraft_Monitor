@@ -598,6 +598,30 @@ func (msgs Messages) NotifyStaminaBody(name string, value string, max string) st
 	return Catalog.Format(msgs.locale, "notifyStaminaBody", map[string]any{"name": name, "value": value, "max": max})
 }
 
+// NotifyHealthTitle says "HP decreased"
+// in the language the app shows.
+func NotifyHealthTitle() string {
+	return i18n.Say(func(l string) string { return In(l).NotifyHealthTitle() })
+}
+
+// NotifyHealthTitle says "HP decreased"
+// in the language of msgs.
+func (msgs Messages) NotifyHealthTitle() string {
+	return Catalog.Format(msgs.locale, "notifyHealthTitle", nil)
+}
+
+// NotifyHealthBody says "{name}: HP dropped by {loss} ({value}/{max})"
+// in the language the app shows.
+func NotifyHealthBody(name string, loss string, value string, max string) string {
+	return i18n.Say(func(l string) string { return In(l).NotifyHealthBody(name, loss, value, max) })
+}
+
+// NotifyHealthBody says "{name}: HP dropped by {loss} ({value}/{max})"
+// in the language of msgs.
+func (msgs Messages) NotifyHealthBody(name string, loss string, value string, max string) string {
+	return Catalog.Format(msgs.locale, "notifyHealthBody", map[string]any{"name": name, "loss": loss, "value": value, "max": max})
+}
+
 // NotifyPassiveTitle says "Crafting finished"
 // in the language the app shows.
 func NotifyPassiveTitle() string {
@@ -992,6 +1016,42 @@ func NotifyStaminaMinUseHint() string {
 // in the language of msgs.
 func (msgs Messages) NotifyStaminaMinUseHint() string {
 	return Catalog.Format(msgs.locale, "notifyStaminaMinUseHint", nil)
+}
+
+// NotifyHealth says "HP decreased"
+// in the language the app shows.
+func NotifyHealth() string {
+	return i18n.Say(func(l string) string { return In(l).NotifyHealth() })
+}
+
+// NotifyHealth says "HP decreased"
+// in the language of msgs.
+func (msgs Messages) NotifyHealth() string {
+	return Catalog.Format(msgs.locale, "notifyHealth", nil)
+}
+
+// NotifyHealthMinLoss says "Min loss"
+// in the language the app shows.
+func NotifyHealthMinLoss() string {
+	return i18n.Say(func(l string) string { return In(l).NotifyHealthMinLoss() })
+}
+
+// NotifyHealthMinLoss says "Min loss"
+// in the language of msgs.
+func (msgs Messages) NotifyHealthMinLoss() string {
+	return Catalog.Format(msgs.locale, "notifyHealthMinLoss", nil)
+}
+
+// NotifyHealthMinLossHint says "Notify once when HP drops by at least this share of max HP; resets when HP is back to full (0% always notifies)."
+// in the language the app shows.
+func NotifyHealthMinLossHint() string {
+	return i18n.Say(func(l string) string { return In(l).NotifyHealthMinLossHint() })
+}
+
+// NotifyHealthMinLossHint says "Notify once when HP drops by at least this share of max HP; resets when HP is back to full (0% always notifies)."
+// in the language of msgs.
+func (msgs Messages) NotifyHealthMinLossHint() string {
+	return Catalog.Format(msgs.locale, "notifyHealthMinLossHint", nil)
 }
 
 // NotifyPassive says "Passive crafts finished"

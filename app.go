@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -51,6 +52,8 @@ type App struct {
 
 	notifyStamina       *ui.Signal[bool]
 	notifyStaminaMinUse *ui.Signal[float64]
+	notifyHealth        *ui.Signal[bool]
+	notifyHealthMinLoss *ui.Signal[float64]
 	notifyPassive       *ui.Signal[bool]
 	notifyPlaceable     *ui.Signal[bool]
 	notifyActive        *ui.Signal[bool]
@@ -90,6 +93,8 @@ type App struct {
 	searchPending string
 
 	travelPending map[uint64]time.Time
+	healthMu      sync.Mutex
+	healthAlerted map[uint64]bool
 }
 
 func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
@@ -130,6 +135,8 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 
 		notifyStamina:       ui.NewSignal(c.Notifications.Stamina),
 		notifyStaminaMinUse: ui.NewSignal(c.Notifications.StaminaMinUse),
+		notifyHealth:        ui.NewSignal(c.Notifications.Health),
+		notifyHealthMinLoss: ui.NewSignal(c.Notifications.HealthMinLoss),
 		notifyPassive:       ui.NewSignal(c.Notifications.Passive),
 		notifyPlaceable:     ui.NewSignal(c.Notifications.Placeable),
 		notifyActive:        ui.NewSignal(c.Notifications.Active),
@@ -144,6 +151,7 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 		searched:      ui.NewSignal(false),
 		cardEls:       map[uint64]ui.Element{},
 		travelPending: map[uint64]time.Time{},
+		healthAlerted: map[uint64]bool{},
 	}
 	a.api = bitcraft.NewAPI(log)
 	a.hub = bitcraft.NewHub(a.api, log, cacheDir)
