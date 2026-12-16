@@ -222,8 +222,19 @@ func buffTime(d time.Duration) string {
 		return "0:00"
 	}
 	sec := int(d.Round(time.Second).Seconds())
+	if sec >= 86400 {
+		days := sec / 86400
+		if hours := (sec % 86400) / 3600; hours > 0 {
+			return fmt.Sprintf("%dd%dh", days, hours)
+		}
+		return fmt.Sprintf("%dd", days)
+	}
 	if sec >= 3600 {
-		return fmt.Sprintf("%d:%02d", sec/3600, (sec%3600)/60)
+		hours := sec / 3600
+		if mins := (sec % 3600) / 60; mins > 0 {
+			return fmt.Sprintf("%dh%dm", hours, mins)
+		}
+		return fmt.Sprintf("%dh", hours)
 	}
 	if sec >= 60 {
 		return fmt.Sprintf("%d:%02d", sec/60, sec%60)

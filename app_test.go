@@ -139,6 +139,28 @@ func TestStatValue(t *testing.T) {
 	}
 }
 
+func TestBuffTime(t *testing.T) {
+	cases := []struct {
+		d    time.Duration
+		want string
+	}{
+		{0, "0:00"},
+		{59 * time.Second, "0:59"},
+		{60 * time.Second, "1:00"},
+		{59*time.Minute + 59*time.Second, "59:59"},
+		{time.Hour, "1h"},
+		{90 * time.Minute, "1h30m"},
+		{24 * time.Hour, "1d"},
+		{26 * time.Hour, "1d2h"},
+		{23*time.Hour + 59*time.Minute + 59*time.Second, "23h59m"},
+	}
+	for _, tc := range cases {
+		if got := buffTime(tc.d); got != tc.want {
+			t.Errorf("buffTime(%v) = %q, want %q", tc.d, got, tc.want)
+		}
+	}
+}
+
 func TestKeepBuffTip(t *testing.T) {
 	a := &App{buffTip: ui.NewSignalFunc(buffTip{Name: "Haste", Owner: 7, Buffs: []int{5}}, nil)}
 	a.keepBuffTip([]bitcraft.AccountView{{EntityID: 7, Buffs: []bitcraft.ActiveBuff{{ID: 5}, {ID: 6}}}})
