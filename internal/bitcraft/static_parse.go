@@ -1,0 +1,192 @@
+package bitcraft
+
+import (
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/hu-ja-ja/BitCraft_Monitor/internal/relay"
+)
+
+// ParseStatic trims a static desc snapshot.
+func ParseStatic(b relay.Batch) *Static {
+	s := newStatic()
+	s.FetchedAt = time.Now().UTC()
+	for _, t := range b.Tables {
+		for _, row := range t.Inserts {
+			switch t.Table {
+			case "crafting_recipe_desc":
+				id, ok := relay.ToInt(row["id"])
+				if !ok {
+					continue
+				}
+				secs, _ := relay.ToFloat64(row["time_requirement"])
+				name, _ := row["name"].(string)
+				actions, _ := relay.ToInt(row["actions_required"])
+				s.Recipes[id] = Recipe{
+					ID:      id,
+					Name:    name,
+					Time:    secs,
+					Actions: actions,
+					Outputs: parseStacks(row["crafted_item_stacks"]),
+					Inputs:  parseStacks(row["consumed_item_stacks"]),
+				}
+			case "item_desc":
+				id, ok := relay.ToInt(row["id"])
+				if !ok {
+					continue
+				}
+				if name, ok := row["name"].(string); ok {
+					s.Items[id] = name
+				}
+			case "cargo_desc":
+				id, ok := relay.ToInt(row["id"])
+				if !ok {
+					continue
+				}
+				if name, ok := row["name"].(string); ok {
+					s.Cargo[id] = name
+				}
+			case "building_desc":
+				id, ok := relay.ToInt(row["id"])
+				if !ok {
+					continue
+				}
+				if name, ok := row["name"].(string); ok {
+					s.Buildings[id] = name
+				}
+			case "placeable_desc":
+				id, ok := relay.ToInt(row["id"])
+				if !ok {
+					continue
+				}
+				if name, ok := row["name"].(string); ok {
+					s.Placeables[id] = name
+				}
+			case "resource_desc":
+				id, ok := relay.ToInt(row["id"])
+				if !ok {
+					continue
+				}
+				name, _ := row["name"].(string)
+				maxHealth, _ := relay.ToFloat64(row["max_health"])
+				s.Resources[id] = Resource{Name: name, MaxHealth: maxHealth}
+			case "buff_desc":
+				id, ok := relay.ToInt(row["id"])
+				if !ok {
+					continue
+				}
+				name, _ := row["description"].(string)
+				beneficial, _ := relay.ToBool(row["beneficial"])
+				icon, _ := row["icon_asset_name"].(string)
+				s.Buffs[id] = Buff{
+					Name:       name,
+					Beneficial: beneficial,
+					Icon:       parseIcon(icon),
+					Stats:      parseBuffStats(row["stats"]),
+				}
+			case "construction_recipe_desc":
+				id, ok := relay.ToInt(row["id"])
+				if !ok {
+					continue
+				}
+				name, _ := row["name"].(string)
+				actions, _ := relay.ToInt(row["actions_required"])
+				building, _ := relay.ToInt(row["building_description_id"])
+				s.Constructions[id] = Construction{Name: name, Actions: actions, BuildingID: building}
+			case "terraform_recipe_desc":
+				difference, ok := relay.ToInt(row["difference"])
+				if !ok {
+					continue
+				}
+				actions, _ := relay.ToInt(row["actions_count"])
+				s.Terraforms[difference] = actions
+			case "character_stat_desc":
+				id, ok := relay.ToInt(row["stat_type"])
+				if !ok {
+					continue
+				}
+				if name, ok := row["name"].(string); ok {
+					s.StatNames[id] = name
+				}
+			case "enemy_desc":
+				id, ok := relay.ToInt(row["enemy_type"])
+				if !ok {
+					continue
+				}
+				if name, ok := row["name"].(string); ok {
+					s.Enemies[id] = name
+				}
+			}
+		}
+	}
+	return s
+}
+
+// parseBuffStats reads the CsvStatEntry list: [[stat type, payload], value,
+// is percent].
+func parseBuffStats(v any) []BuffStat {
+	list, ok := v.([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]BuffStat, 0, len(list))
+	for _, raw := range list {
+		fields, ok := raw.([]any)
+		if !ok || len(fields) < 3 {
+			continue
+		}
+		typ, ok := relay.EnumIndex(fields[0])
+		if !ok {
+			typ, _ = relay.ToInt(fields[0])
+		}
+		value, ok := relay.ToFloat64(fields[1])
+		if !ok {
+			continue
+		}
+		pct, _ := relay.ToBool(fields[2])
+		out = append(out, BuffStat{Type: typ, Value: value, Percent: pct})
+	}
+	return out
+}
+
+func parseStacks(v any) []Stack {
+	arr, ok := v.([]any)
+	if !ok {
+		return nil
+	}
+	out := make([]Stack, 0, len(arr))
+	for _, raw := range arr {
+		fields, ok := raw.([]any)
+		if !ok || len(fields) < 3 {
+			continue
+		}
+		itemID, ok := relay.ToInt(fields[0])
+		if !ok {
+			continue
+		}
+		qty, _ := relay.ToInt(fields[1])
+		typ, _ := relay.EnumIndex(fields[2])
+		out = append(out, Stack{ItemType: typ, ItemID: itemID, Quantity: qty})
+	}
+	return out
+}
+
+// parseIcon reads the game's "\uXXXX" icon field. Some rows carry the bare
+// character instead.
+func parseIcon(s string) rune {
+	if s == "" {
+		return 0
+	}
+	if strings.HasPrefix(s, `\u`) && len(s) >= 6 {
+		n, err := strconv.ParseInt(s[2:], 16, 32)
+		if err == nil {
+			return rune(n)
+		}
+	}
+	r := []rune(s)
+	if len(r) == 1 {
+		return r[0]
+	}
+	return 0
+}
