@@ -4,7 +4,7 @@ English | [日本語](README.ja.md)
 
 An unofficial Windows overlay for monitoring your BitCraft accounts through
 the [BitCraftSync](https://relay.bitcraftsync.app) community relay. Track
-player activity, keep an eye on crafting and travel, and get notified when
+player activity, keep an eye on crafting, gathering and more, and get notified when
 something is done.
 
 BitCraft Monitor does not interact with the game client, simulate input, or
