@@ -11,15 +11,16 @@ import (
 
 // fetchMeta asks the relay for ports and region names without delaying the
 // first connection, which starts on the documented fallback ports. It reports
-// whether region names arrived, so the caller can retry a failed lookup.
+// whether both came from the relay, so the caller can retry sooner.
 func (h *Hub) fetchMeta() bool {
 	var (
-		wg    sync.WaitGroup
-		ports map[int]int
-		names map[int]string
+		wg      sync.WaitGroup
+		ports   map[int]int
+		portsOK bool
+		names   map[int]string
 	)
 	wg.Add(2)
-	go func() { defer wg.Done(); ports = h.api.Ports(h.ctx) }()
+	go func() { defer wg.Done(); ports, portsOK = h.api.Ports(h.ctx) }()
 	go func() { defer wg.Done(); names = h.api.RegionNames(h.ctx) }()
 	wg.Wait()
 
@@ -45,7 +46,7 @@ func (h *Hub) fetchMeta() bool {
 	if len(restart) > 0 {
 		h.syncRegions()
 	}
-	return len(names) > 0
+	return portsOK && len(names) > 0
 }
 
 // applyAccountRegion moves an account to a new current region. The region

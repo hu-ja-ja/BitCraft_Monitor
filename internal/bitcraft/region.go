@@ -128,12 +128,7 @@ func (r *Region) SetAccounts(accounts []Account, live map[uint64]bool) {
 	client := r.client
 	r.mu.Unlock()
 	if changed && client != nil {
-		// Count this subscription in the pacing gap, so the snapshot it
-		// brings does not trigger a second one a second later.
-		r.reloadMu.Lock()
-		r.lastReload = time.Now()
-		r.reloadMu.Unlock()
-		client.Reload()
+		r.scheduleReload()
 	}
 }
 

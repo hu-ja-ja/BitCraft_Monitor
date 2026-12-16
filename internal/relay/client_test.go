@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -100,5 +101,121 @@ func TestPingLoopMeasuresRoundTrip(t *testing.T) {
 	}
 	if got := c.PingMillis(); got < 1 {
 		t.Fatalf("ping = %d ms, want >= 1", got)
+	}
+}
+
+func TestStaleReloadIsSkippedAfterConnect(t *testing.T) {
+	subscribes := make(chan string, 8)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		for {
+			_, data, err := conn.Read(r.Context())
+			if err != nil {
+				return
+			}
+			subscribes <- string(data)
+			_ = conn.Write(r.Context(), websocket.MessageText, []byte(`{"InitialSubscription":{"database_update":{"tables":[]}}}`))
+		}
+	}))
+	defer srv.Close()
+
+	var query atomic.Value
+	query.Store("SELECT 1")
+	url := "ws" + strings.TrimPrefix(srv.URL, "http")
+	c := NewClient(1, url, nil, func() []string {
+		return []string{query.Load().(string)}
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	c.Reload()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	go c.Run(ctx)
+
+	select {
+	case <-subscribes:
+	case <-time.After(2 * time.Second):
+		t.Fatal("no initial subscribe")
+	}
+	select {
+	case second := <-subscribes:
+		t.Fatalf("unexpected duplicate subscribe: %s", second)
+	case <-time.After(150 * time.Millisecond):
+	}
+
+	query.Store("SELECT 2")
+	c.Reload()
+	select {
+	case second := <-subscribes:
+		if !strings.Contains(second, "SELECT 2") {
+			t.Fatalf("resubscribe = %s, want updated query", second)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("no resubscribe after Reload")
+	}
+}
+
+func TestInitialSubscriptionTimeout(t *testing.T) {
+	old := subscribeTimeout
+	subscribeTimeout = 100 * time.Millisecond
+	defer func() { subscribeTimeout = old }()
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		conn, err := websocket.Accept(w, r, nil)
+		if err != nil {
+			return
+		}
+		defer conn.CloseNow()
+		if _, _, err := conn.Read(r.Context()); err != nil {
+			return
+		}
+		for {
+			if _, _, err := conn.Read(r.Context()); err != nil {
+				return
+			}
+		}
+	}))
+	defer srv.Close()
+
+	url := "ws" + strings.TrimPrefix(srv.URL, "http")
+	c := NewClient(1, url, nil, func() []string {
+		return []string{"SELECT 1"}
+	}, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	start := time.Now()
+	liveFor, err := c.once(ctx)
+	if !errors.Is(err, errSubscribeTimeout) {
+		t.Fatalf("err = %v, want %v", err, errSubscribeTimeout)
+	}
+	if liveFor != 0 {
+		t.Fatalf("liveFor = %v, want 0", liveFor)
+	}
+	if elapsed := time.Since(start); elapsed > 2*time.Second {
+		t.Fatalf("timed out after %v", elapsed)
+	}
+}
+
+func TestReconnectBackoff(t *testing.T) {
+	d := reconnectMin
+	for _, want := range []time.Duration{5 * time.Second, 10 * time.Second, 20 * time.Second, 40 * time.Second, 60 * time.Second, 60 * time.Second} {
+		if d != want {
+			t.Fatalf("backoff = %v, want %v", d, want)
+		}
+		d = nextBackoff(d)
+	}
+	if got := reconnectBase(40*time.Second, 10*time.Second); got != 40*time.Second {
+		t.Fatalf("flapping reset = %v, want 40s", got)
+	}
+	if got := reconnectBase(40*time.Second, stableLive); got != reconnectMin {
+		t.Fatalf("stable reset = %v, want %v", got, reconnectMin)
+	}
+	for i := 0; i < 100; i++ {
+		got := jitter(reconnectMax)
+		if got < reconnectMax*4/5 || got > reconnectMax*6/5 {
+			t.Fatalf("jitter = %v, want within 20 percent of %v", got, reconnectMax)
+		}
 	}
 }

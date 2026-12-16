@@ -115,14 +115,15 @@ func (a *API) get(ctx context.Context, path string, out any) error {
 	return json.Unmarshal(body, out)
 }
 
-// Ports returns relay ports by region. It falls back to the documented
-// 3000+region scheme when the health endpoint is unavailable.
-func (a *API) Ports(ctx context.Context) map[int]int {
+// Ports returns relay ports by region and whether they came from the relay.
+// It falls back to the documented 3000+region scheme when the health endpoint
+// is unavailable, without caching that fallback so the next call retries.
+func (a *API) Ports(ctx context.Context) (map[int]int, bool) {
 	a.mu.Lock()
 	if a.health != nil && time.Since(a.healthAt) < 6*time.Hour {
 		out := maps.Clone(a.health)
 		a.mu.Unlock()
-		return out
+		return out, true
 	}
 	a.mu.Unlock()
 
@@ -143,16 +144,18 @@ func (a *API) Ports(ctx context.Context) map[int]int {
 		a.Log.Warn("relay health unavailable, using fallback ports", "err", err)
 	}
 	if len(ports) == 0 {
+		fallback := map[int]int{}
 		for _, region := range []int{7, 8, 9, 12, 13, 14, 17, 18, 19} {
-			ports[region] = 3000 + region
+			fallback[region] = 3000 + region
 		}
+		return fallback, false
 	}
 	a.mu.Lock()
 	a.health = ports
 	a.healthAt = time.Now()
 	out := maps.Clone(ports)
 	a.mu.Unlock()
-	return out
+	return out, true
 }
 
 // RegionNames returns the player-facing region names.

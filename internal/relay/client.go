@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"maps"
+	"math/rand/v2"
 	"net/http"
 	"slices"
 	"sync"
@@ -34,6 +35,9 @@ type Status struct {
 // errSubscriptionRejected ends the connection so Run reconnects with backoff
 // instead of sitting on a socket with no subscription.
 var errSubscriptionRejected = errors.New("subscription rejected")
+
+// errSubscribeTimeout ends a connection whose InitialSubscription never came.
+var errSubscribeTimeout = errors.New("subscription timed out")
 
 // Stats counts what a client asked of the relay, for the app's usage log.
 // Values are cumulative for the client's life.
@@ -63,6 +67,7 @@ type Client struct {
 	Stats Stats
 
 	reload    chan struct{}
+	reloadSeq atomic.Uint64
 	reqID     atomic.Uint64
 	write     sync.Mutex
 	pingMs    atomic.Int64
@@ -70,7 +75,18 @@ type Client struct {
 	pingWake  chan struct{}
 }
 
-const defaultPingInterval = 30 * time.Second
+const (
+	defaultPingInterval = 30 * time.Second
+	reconnectMin        = 5 * time.Second
+	reconnectMax        = 60 * time.Second
+	// stableLive is how long a subscription must stay live before its drop
+	// resets the reconnect backoff, so a flapping relay is not hammered.
+	stableLive = 30 * time.Second
+)
+
+// subscribeTimeout bounds the wait for an InitialSubscription. It is
+// generous so an overloaded relay can still deliver a large snapshot.
+var subscribeTimeout = 60 * time.Second
 
 // NewClient builds a client. Queries is called whenever a subscription is
 // (re)sent, so the query set may change over the client's life.
@@ -88,6 +104,7 @@ func NewClient(region int, url string, schema *Schema, queries func() []string, 
 
 // Reload asks the client to resend its subscription on the live connection.
 func (c *Client) Reload() {
+	c.reloadSeq.Add(1)
 	select {
 	case c.reload <- struct{}{}:
 	default:
@@ -121,33 +138,53 @@ func (c *Client) status(s Status) {
 
 // Run reconnects until ctx is done.
 func (c *Client) Run(ctx context.Context) {
-	delay := 5 * time.Second
+	base := reconnectMin
 	for {
-		live, err := c.once(ctx)
+		liveFor, err := c.once(ctx)
 		if ctx.Err() != nil {
 			return
 		}
-		if live {
-			delay = 5 * time.Second
-		}
+		base = reconnectBase(base, liveFor)
 		c.status(Status{State: StateReconnecting, Err: err})
 		select {
 		case <-ctx.Done():
 			return
-		case <-time.After(delay):
+		case <-time.After(jitter(base)):
 		}
-		if delay < 60*time.Second {
-			delay *= 2
-			if delay > 60*time.Second {
-				delay = 60 * time.Second
-			}
-		}
+		base = nextBackoff(base)
 	}
 }
 
-// once runs one connection. It reports whether a subscription snapshot was
-// received before the connection ended.
-func (c *Client) once(ctx context.Context) (bool, error) {
+// reconnectBase resets the backoff only after a connection stayed live long
+// enough to count as healthy, not merely after it delivered one snapshot.
+func reconnectBase(base, liveFor time.Duration) time.Duration {
+	if liveFor >= stableLive {
+		return reconnectMin
+	}
+	return base
+}
+
+func nextBackoff(d time.Duration) time.Duration {
+	if d < reconnectMin {
+		return reconnectMin
+	}
+	d *= 2
+	if d > reconnectMax {
+		return reconnectMax
+	}
+	return d
+}
+
+// jitter spreads reconnects by up to 20 percent either way, so clients and
+// regions do not all return to the relay at the same moment after an outage.
+func jitter(d time.Duration) time.Duration {
+	window := d * 2 / 5
+	return d - d/5 + time.Duration(rand.Int64N(int64(window)+1))
+}
+
+// once runs one connection. It reports how long the subscription was live
+// after its first snapshot.
+func (c *Client) once(ctx context.Context) (liveFor time.Duration, err error) {
 	c.Stats.dials.Add(1)
 	c.pingMs.Store(0)
 	c.status(Status{State: StateConnecting})
@@ -156,25 +193,42 @@ func (c *Client) once(ctx context.Context) (bool, error) {
 	opts := dialOptions()
 	conn, _, err := websocket.Dial(dialCtx, c.URL, &opts)
 	if err != nil {
-		return false, err
+		return 0, err
 	}
 	conn.SetReadLimit(64 << 20)
 	connCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	defer conn.Close(websocket.StatusNormalClosure, "bye")
+	defer func() {
+		if errors.Is(err, errSubscriptionRejected) || ctx.Err() != nil {
+			_ = conn.Close(websocket.StatusNormalClosure, "bye")
+			return
+		}
+		_ = conn.CloseNow()
+	}()
 
-	if err := c.sendSubscribe(connCtx, conn); err != nil {
-		return false, err
+	seq, err := c.sendSubscribe(connCtx, conn)
+	if err != nil {
+		return 0, err
 	}
 
-	go c.pingLoop(connCtx, conn)
-	go c.reloadLoop(connCtx, conn)
+	var timedOut atomic.Bool
+	timer := time.AfterFunc(subscribeTimeout, func() {
+		timedOut.Store(true)
+		cancel()
+	})
+	defer timer.Stop()
 
-	live := false
+	go c.pingLoop(connCtx, conn)
+	go c.reloadLoop(connCtx, conn, seq)
+
+	var liveSince time.Time
 	for {
 		typ, data, err := conn.Read(connCtx)
 		if err != nil {
-			return live, err
+			if liveSince.IsZero() && timedOut.Load() {
+				return 0, errSubscribeTimeout
+			}
+			return liveDuration(liveSince), err
 		}
 		c.Stats.bytes.Add(int64(len(data)))
 		if typ != websocket.MessageText {
@@ -184,38 +238,56 @@ func (c *Client) once(ctx context.Context) (bool, error) {
 		snapshot, err := c.handle(data)
 		if err != nil {
 			if errors.Is(err, errSubscriptionRejected) {
-				return live, err
+				return liveDuration(liveSince), err
 			}
 			c.Log.Warn("relay message", "region", c.Region, "err", err)
 			continue
 		}
 		if snapshot {
-			live = true
+			if liveSince.IsZero() {
+				liveSince = time.Now()
+				timer.Stop()
+			}
 			c.status(Status{State: StateLive})
 		}
 	}
 }
 
-func (c *Client) sendSubscribe(ctx context.Context, conn *websocket.Conn) error {
+func liveDuration(since time.Time) time.Duration {
+	if since.IsZero() {
+		return 0
+	}
+	return time.Since(since)
+}
+
+func (c *Client) sendSubscribe(ctx context.Context, conn *websocket.Conn) (uint64, error) {
+	// Capture the reload generation before reading the queries, so a Reload
+	// that lands during the read is sent again by reloadLoop.
+	seq := c.reloadSeq.Load()
 	queries := c.Queries()
 	if len(queries) == 0 {
-		return errors.New("no subscription queries")
+		return seq, errors.New("no subscription queries")
 	}
 	id := c.reqID.Add(1)
 	payload, err := subscribePayload(queries, id)
 	if err != nil {
-		return err
+		return seq, err
 	}
 	c.write.Lock()
 	defer c.write.Unlock()
 	if err := conn.Write(ctx, websocket.MessageText, payload); err != nil {
-		return err
+		return seq, err
 	}
 	c.Stats.subscribes.Add(1)
-	return nil
+	return seq, nil
 }
 
 func (c *Client) pingLoop(ctx context.Context, conn *websocket.Conn) {
+	// A wake queued while disconnected is stale: this loop pings first anyway.
+	select {
+	case <-c.pingWake:
+	default:
+	}
 	for {
 		pingCtx, cancel := context.WithTimeout(ctx, 10*time.Second)
 		start := time.Now()
@@ -223,7 +295,7 @@ func (c *Client) pingLoop(ctx context.Context, conn *websocket.Conn) {
 		cancel()
 		if err != nil {
 			c.pingMs.Store(0)
-			_ = conn.Close(websocket.StatusGoingAway, "ping failed")
+			_ = conn.CloseNow()
 			return
 		}
 		ms := time.Since(start).Milliseconds()
@@ -247,16 +319,23 @@ func (c *Client) pingLoop(ctx context.Context, conn *websocket.Conn) {
 	}
 }
 
-func (c *Client) reloadLoop(ctx context.Context, conn *websocket.Conn) {
+func (c *Client) reloadLoop(ctx context.Context, conn *websocket.Conn, sentSeq uint64) {
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-c.reload:
-			if err := c.sendSubscribe(ctx, conn); err != nil {
-				_ = conn.Close(websocket.StatusInternalError, "resubscribe failed")
+			// A token queued before this connection is stale: the initial
+			// subscribe already carried any change up to sentSeq.
+			if c.reloadSeq.Load() == sentSeq {
+				continue
+			}
+			seq, err := c.sendSubscribe(ctx, conn)
+			if err != nil {
+				_ = conn.CloseNow()
 				return
 			}
+			sentSeq = seq
 		}
 	}
 }
