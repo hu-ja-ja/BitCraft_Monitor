@@ -918,6 +918,24 @@ func (a *App) onEvents(events []bitcraft.Event) {
 			a.notify("bc/craft/"+strconv.FormatUint(e.AccountID, 10)+"/"+strconv.Itoa(e.RecipeID),
 				locales.NotifyActiveTitle(),
 				locales.NotifyActiveBody(name, action), e.AccountID)
+		case bitcraft.EventBuildDone:
+			if !cfg.Notifications.Active {
+				continue
+			}
+			action := actionLabel(7)
+			if e.BuildingName != "" {
+				action += " · " + e.BuildingName
+			}
+			a.notify("bc/build/"+strconv.FormatUint(e.AccountID, 10)+"/"+strconv.FormatUint(e.Building, 10),
+				locales.NotifyActiveTitle(),
+				locales.NotifyActiveBody(name, action), e.AccountID)
+		case bitcraft.EventTerraformDone:
+			if !cfg.Notifications.Active {
+				continue
+			}
+			a.notify("bc/terraform/"+strconv.FormatUint(e.AccountID, 10)+"/"+strconv.FormatUint(e.Building, 10),
+				locales.NotifyActiveTitle(),
+				locales.NotifyActiveBody(name, actionLabel(12)), e.AccountID)
 		case bitcraft.EventGatherDone:
 			if !cfg.Notifications.Active {
 				continue

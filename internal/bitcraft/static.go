@@ -37,6 +37,13 @@ type Resource struct {
 	MaxHealth float64 `json:"max_health"`
 }
 
+// Construction is one building construction recipe.
+type Construction struct {
+	Name       string `json:"name"`
+	Actions    int    `json:"actions"`
+	BuildingID int    `json:"building_id,omitempty"`
+}
+
 // BuffStat is one effect of a buff.
 type BuffStat struct {
 	Type    int     `json:"type"`
@@ -54,16 +61,18 @@ type Buff struct {
 
 // Static is the game data downloaded from the relay's desc tables.
 type Static struct {
-	FetchedAt  time.Time        `json:"fetched_at"`
-	Recipes    map[int]Recipe   `json:"recipes"`
-	Items      map[int]string   `json:"items"`
-	Cargo      map[int]string   `json:"cargo"`
-	Buildings  map[int]string   `json:"buildings"`
-	Placeables map[int]string   `json:"placeables"`
-	Resources  map[int]Resource `json:"resources"`
-	Buffs      map[int]Buff     `json:"buffs"`
-	Enemies    map[int]string   `json:"enemies"`
-	StatNames  map[int]string   `json:"stat_names"`
+	FetchedAt     time.Time            `json:"fetched_at"`
+	Recipes       map[int]Recipe       `json:"recipes"`
+	Items         map[int]string       `json:"items"`
+	Cargo         map[int]string       `json:"cargo"`
+	Buildings     map[int]string       `json:"buildings"`
+	Placeables    map[int]string       `json:"placeables"`
+	Resources     map[int]Resource     `json:"resources"`
+	Buffs         map[int]Buff         `json:"buffs"`
+	Enemies       map[int]string       `json:"enemies"`
+	StatNames     map[int]string       `json:"stat_names"`
+	Constructions map[int]Construction `json:"constructions"`
+	Terraforms    map[int]int          `json:"terraforms"`
 }
 
 // LoadStatic reads a cached static snapshot.
@@ -102,6 +111,12 @@ func LoadStatic(path string) (*Static, error) {
 	}
 	if s.StatNames == nil {
 		s.StatNames = map[int]string{}
+	}
+	if s.Constructions == nil {
+		s.Constructions = map[int]Construction{}
+	}
+	if s.Terraforms == nil {
+		s.Terraforms = map[int]int{}
 	}
 	return &s, nil
 }
@@ -198,6 +213,36 @@ func (s *Static) PlaceableName(id int) string {
 		return ""
 	}
 	return s.Placeables[id]
+}
+
+// Construction returns a building construction recipe.
+func (s *Static) Construction(id int) (Construction, bool) {
+	if s == nil {
+		return Construction{}, false
+	}
+	c, ok := s.Constructions[id]
+	return c, ok
+}
+
+// ConstructionName returns the built building's name, or the recipe name.
+func (s *Static) ConstructionName(id int) string {
+	c, ok := s.Construction(id)
+	if !ok {
+		return ""
+	}
+	if name := s.BuildingName(c.BuildingID); name != "" {
+		return name
+	}
+	return c.Name
+}
+
+// TerraformActions returns the work a height difference needs. The action's
+// recipe id is the difference, so changing the target height changes this.
+func (s *Static) TerraformActions(difference int) int {
+	if s == nil {
+		return 0
+	}
+	return s.Terraforms[difference]
 }
 
 // Resource returns a resource description.
@@ -299,22 +344,31 @@ func (s *Static) Localized(tr func(string) string) *Static {
 			out.StatNames[id] = tr(name)
 		}
 	}
+	if s.Constructions != nil {
+		out.Constructions = make(map[int]Construction, len(s.Constructions))
+		for id, c := range s.Constructions {
+			c.Name = tr(c.Name)
+			out.Constructions[id] = c
+		}
+	}
 	return &out
 }
 
 // ParseStatic trims a static desc snapshot.
 func ParseStatic(b relay.Batch) *Static {
 	s := &Static{
-		FetchedAt:  time.Now().UTC(),
-		Recipes:    map[int]Recipe{},
-		Items:      map[int]string{},
-		Cargo:      map[int]string{},
-		Buildings:  map[int]string{},
-		Placeables: map[int]string{},
-		Resources:  map[int]Resource{},
-		Buffs:      map[int]Buff{},
-		Enemies:    map[int]string{},
-		StatNames:  map[int]string{},
+		FetchedAt:     time.Now().UTC(),
+		Recipes:       map[int]Recipe{},
+		Items:         map[int]string{},
+		Cargo:         map[int]string{},
+		Buildings:     map[int]string{},
+		Placeables:    map[int]string{},
+		Resources:     map[int]Resource{},
+		Buffs:         map[int]Buff{},
+		Enemies:       map[int]string{},
+		StatNames:     map[int]string{},
+		Constructions: map[int]Construction{},
+		Terraforms:    map[int]int{},
 	}
 	for _, t := range b.Tables {
 		for _, row := range t.Inserts {
@@ -389,6 +443,22 @@ func ParseStatic(b relay.Batch) *Static {
 					Icon:       parseIcon(icon),
 					Stats:      parseBuffStats(row["stats"]),
 				}
+			case "construction_recipe_desc":
+				id, ok := relay.ToInt(row["id"])
+				if !ok {
+					continue
+				}
+				name, _ := row["name"].(string)
+				actions, _ := relay.ToInt(row["actions_required"])
+				building, _ := relay.ToInt(row["building_description_id"])
+				s.Constructions[id] = Construction{Name: name, Actions: actions, BuildingID: building}
+			case "terraform_recipe_desc":
+				difference, ok := relay.ToInt(row["difference"])
+				if !ok {
+					continue
+				}
+				actions, _ := relay.ToInt(row["actions_count"])
+				s.Terraforms[difference] = actions
 			case "character_stat_desc":
 				id, ok := relay.ToInt(row["stat_type"])
 				if !ok {
@@ -492,6 +562,8 @@ func FetchStatic(ctx context.Context, wsURL string, log *slog.Logger) (*Static, 
 		"SELECT * FROM buff_desc",
 		"SELECT * FROM enemy_desc",
 		"SELECT * FROM character_stat_desc",
+		"SELECT * FROM construction_recipe_desc",
+		"SELECT * FROM terraform_recipe_desc",
 	}
 	ctx, cancel := context.WithTimeout(ctx, 3*time.Minute)
 	defer cancel()
@@ -503,6 +575,6 @@ func FetchStatic(ctx context.Context, wsURL string, log *slog.Logger) (*Static, 
 	if len(s.Recipes) == 0 {
 		return nil, fmt.Errorf("static data: no recipes received")
 	}
-	log.Info("static data fetched", "recipes", len(s.Recipes), "items", len(s.Items), "buildings", len(s.Buildings), "placeables", len(s.Placeables), "resources", len(s.Resources), "buffs", len(s.Buffs), "enemies", len(s.Enemies), "stats", len(s.StatNames))
+	log.Info("static data fetched", "recipes", len(s.Recipes), "items", len(s.Items), "buildings", len(s.Buildings), "placeables", len(s.Placeables), "resources", len(s.Resources), "buffs", len(s.Buffs), "enemies", len(s.Enemies), "stats", len(s.StatNames), "constructions", len(s.Constructions), "terraforms", len(s.Terraforms))
 	return s, nil
 }

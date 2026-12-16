@@ -49,9 +49,9 @@ type Placeable struct {
 	Count       int // placeables of this kind merged into one entry
 }
 
-// CurrentAction is the crafting project or gathering node the player is
-// working on right now. Value/Max are the project's action count or the
-// resource's health.
+// CurrentAction is the job the player is working on right now. Value/Max
+// are the project's action count, the resource's health or the terraform
+// progress and required actions.
 type CurrentAction struct {
 	ActionType int
 	RecipeID   int
@@ -478,8 +478,8 @@ func buildingName(st *Store, static *Static, row relay.Row) string {
 
 // currentAction picks the base layer's action, or the upper body's when the
 // base is idle. An attack on the upper body wins over a move, since the game
-// runs the two together. Only crafting projects, gathering and attacks are
-// shown.
+// runs the two together. Crafting, gathering, attacks, building and
+// terraforming are shown.
 func currentAction(st *Store, static *Static, id uint64) *CurrentAction {
 	rows := st.RowsWhere("player_action_state", "entity_id", id)
 	if len(rows) == 0 {
@@ -508,13 +508,82 @@ func currentAction(st *Store, static *Static, id uint64) *CurrentAction {
 	switch actionType {
 	case 1: // attack
 		return attackAction(st, static, row)
-	case 20: // craft
-		return craftAction(st, static, id, row)
 	case 4: // extract
 		return gatherAction(st, static, row)
+	case 7: // build
+		return buildAction(st, static, row)
+	case 12: // terraform
+		return terraformAction(st, static, row)
+	case 20: // craft
+		return craftAction(st, static, id, row)
 	default:
 		return nil
 	}
+}
+
+func buildAction(st *Store, static *Static, row relay.Row) *CurrentAction {
+	action := &CurrentAction{ActionType: 7, RecipeID: -1}
+	target, ok := optionValue(row["target"])
+	if !ok {
+		return action
+	}
+	site, ok := relay.ToUint64(target)
+	if !ok {
+		return action
+	}
+	action.Target = site
+	action.HasTarget = true
+	recipe := 0
+	if v, ok := optionValue(row["recipe_id"]); ok {
+		recipe, _ = relay.ToInt(v)
+	}
+	progress := 0
+	if siteRow, ok := st.Row("project_site_state", site); ok {
+		if recipe == 0 {
+			recipe, _ = relay.ToInt(siteRow["construction_recipe_id"])
+		}
+		if p, ok := relay.ToInt(siteRow["progress"]); ok {
+			progress = p
+		}
+	}
+	if recipe == 0 {
+		return action
+	}
+	action.RecipeID = recipe
+	if c, ok := static.Construction(recipe); ok {
+		action.Name = static.ConstructionName(recipe)
+		action.Value = float64(progress)
+		action.Max = float64(c.Actions)
+	}
+	return action
+}
+
+func terraformAction(st *Store, static *Static, row relay.Row) *CurrentAction {
+	action := &CurrentAction{ActionType: 12, RecipeID: -1}
+	target, ok := optionValue(row["target"])
+	if !ok {
+		return action
+	}
+	site, ok := relay.ToUint64(target)
+	if !ok {
+		return action
+	}
+	v, ok := optionValue(row["recipe_id"])
+	if !ok {
+		return action
+	}
+	difference, ok := relay.ToInt(v)
+	if !ok {
+		return action
+	}
+	action.RecipeID = difference
+	action.Max = float64(static.TerraformActions(difference))
+	if siteRow, ok := st.Row("terraform_progress_state", site); ok {
+		if p, ok := relay.ToInt(siteRow["progress"]); ok {
+			action.Value = float64(max(p, 0))
+		}
+	}
+	return action
 }
 
 func attackAction(st *Store, static *Static, row relay.Row) *CurrentAction {

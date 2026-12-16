@@ -1,6 +1,7 @@
 package bitcraft
 
 import (
+	"math"
 	"time"
 
 	"github.com/hu-ja-ja/BitCraft_Monitor/internal/relay"
@@ -16,6 +17,8 @@ const (
 	EventCraftDone
 	EventGatherDone
 	EventTravelDone
+	EventBuildDone
+	EventTerraformDone
 )
 
 // Event is a notification candidate.
@@ -186,6 +189,70 @@ func DetectEvents(changes []Change, st *Store, static *Static, tracked map[uint6
 			}
 			st.MarkCompleted(ch.Key)
 
+		case "project_site_state":
+			row := ch.After
+			if row == nil {
+				row = ch.Before
+			}
+			if row == nil {
+				continue
+			}
+			recipeID, _ := relay.ToInt(row["construction_recipe_id"])
+			recipe, ok := static.Construction(recipeID)
+			if !ok || recipe.Actions <= 0 {
+				continue
+			}
+			progress, _ := relay.ToInt(row["progress"])
+			if progress < recipe.Actions {
+				continue
+			}
+			if ch.After == nil && st.Completed(ch.Key) {
+				continue
+			}
+			if ch.Before != nil {
+				old, _ := relay.ToInt(ch.Before["progress"])
+				if old >= recipe.Actions {
+					continue
+				}
+			}
+			name := static.ConstructionName(recipeID)
+			for account := range actionTargetAccounts(st, changes, 7, ch.Key, tracked) {
+				events = append(events, Event{
+					Kind:         EventBuildDone,
+					AccountID:    account,
+					RecipeID:     recipeID,
+					Building:     ch.Key,
+					BuildingName: name,
+				})
+			}
+			st.MarkCompleted(ch.Key)
+
+		case "terraform_progress_state":
+			if ch.Before == nil || ch.After == nil {
+				continue
+			}
+			final, _ := relay.ToInt(ch.After["final_height_target"])
+			next, _ := relay.ToInt(ch.After["next_height_target"])
+			progress, _ := relay.ToInt(ch.After["progress"])
+			oldFinal, _ := relay.ToInt(ch.Before["final_height_target"])
+			oldNext, _ := relay.ToInt(ch.Before["next_height_target"])
+			oldProgress, _ := relay.ToInt(ch.Before["progress"])
+			if oldFinal == math.MaxInt16 || oldProgress < 0 {
+				continue
+			}
+			// The game ends its terraform loop when the step that just
+			// finished was the final target.
+			if !(final == oldFinal && oldNext == final && oldNext != next && progress == 0) {
+				continue
+			}
+			for account := range actionTargetAccounts(st, changes, 12, ch.Key, tracked) {
+				events = append(events, Event{
+					Kind:      EventTerraformDone,
+					AccountID: account,
+					Building:  ch.Key,
+				})
+			}
+
 		case "resource_health_state":
 			before, ok1 := resourceHealth(ch.Before)
 			after, ok2 := resourceHealth(ch.After)
@@ -235,6 +302,43 @@ func DetectEvents(changes []Change, st *Store, static *Static, tracked map[uint6
 		})
 	}
 	return events
+}
+
+// actionTargetAccounts returns the tracked accounts whose action of the given
+// type targets the entity, including actions that end in this transaction.
+func actionTargetAccounts(st *Store, changes []Change, actionType int, target uint64, tracked map[uint64]bool) map[uint64]bool {
+	accounts := map[uint64]bool{}
+	include := func(row relay.Row) {
+		if row == nil {
+			return
+		}
+		action, _ := relay.EnumIndex(row["action_type"])
+		if action != actionType {
+			return
+		}
+		v, ok := optionValue(row["target"])
+		if !ok {
+			return
+		}
+		id, ok := relay.ToUint64(v)
+		if !ok || id != target {
+			return
+		}
+		owner, ok := relay.ToUint64(row["entity_id"])
+		if ok && tracked[owner] {
+			accounts[owner] = true
+		}
+	}
+	for _, row := range st.Rows("player_action_state") {
+		include(row)
+	}
+	for _, ch := range changes {
+		if ch.Table == "player_action_state" {
+			include(ch.Before)
+			include(ch.After)
+		}
+	}
+	return accounts
 }
 
 func ownerOf(ch Change) uint64 {

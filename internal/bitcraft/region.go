@@ -36,6 +36,8 @@ type Region struct {
 	placeables []uint64
 	resources  []uint64
 	enemies    []uint64
+	sites      []uint64
+	terraforms []uint64
 
 	reloadMu   sync.Mutex
 	reloading  bool
@@ -263,6 +265,12 @@ func (r *Region) queries() []string {
 			"SELECT * FROM progressive_action_state WHERE "+idCondition("building_entity_id", b),
 		)
 	}
+	if s := r.projectSiteIDs(); len(s) > 0 {
+		q = append(q, "SELECT * FROM project_site_state WHERE "+idCondition("entity_id", s))
+	}
+	if t := r.terraformIDs(); len(t) > 0 {
+		q = append(q, "SELECT * FROM terraform_progress_state WHERE "+idCondition("entity_id", t))
+	}
 	if p := r.placeableIDs(); len(p) > 0 {
 		q = append(q, "SELECT * FROM placeable_growth_timer WHERE "+idCondition("entity_id", p))
 	}
@@ -310,6 +318,42 @@ func (r *Region) buildingIDs() []uint64 {
 		}
 		action, _ := relay.EnumIndex(row["action_type"])
 		if action != 20 { // craft
+			continue
+		}
+		if target, ok := optionValue(row["target"]); ok {
+			if id, ok := relay.ToUint64(target); ok {
+				seen[id] = true
+			}
+		}
+	}
+	ids := make([]uint64, 0, len(seen))
+	for id := range seen {
+		ids = append(ids, id)
+	}
+	sort.Slice(ids, func(i, j int) bool { return ids[i] < ids[j] })
+	return ids
+}
+
+// projectSiteIDs is the construction site each tracked player is building.
+func (r *Region) projectSiteIDs() []uint64 {
+	return r.actionTargetIDs(7, r.accountSet())
+}
+
+// terraformIDs is the terrain column each tracked player is reshaping.
+func (r *Region) terraformIDs() []uint64 {
+	return r.actionTargetIDs(12, r.accountSet())
+}
+
+// actionTargetIDs returns the targets of one player action type.
+func (r *Region) actionTargetIDs(actionType int, tracked map[uint64]bool) []uint64 {
+	seen := map[uint64]bool{}
+	for _, row := range r.store.Rows("player_action_state") {
+		owner, ok := relay.ToUint64(row["entity_id"])
+		if !ok || !tracked[owner] {
+			continue
+		}
+		action, _ := relay.EnumIndex(row["action_type"])
+		if action != actionType {
 			continue
 		}
 		if target, ok := optionValue(row["target"]); ok {
@@ -403,6 +447,23 @@ func (r *Region) resourceIDsLocked() []uint64 {
 	return ids
 }
 
+func (r *Region) projectSiteIDsLocked() []uint64 {
+	return r.actionTargetIDs(7, r.trackedLocked())
+}
+
+func (r *Region) terraformIDsLocked() []uint64 {
+	return r.actionTargetIDs(12, r.trackedLocked())
+}
+
+// trackedLocked must be called with r.mu held.
+func (r *Region) trackedLocked() map[uint64]bool {
+	tracked := make(map[uint64]bool, len(r.accounts))
+	for _, a := range r.accounts {
+		tracked[a.EntityID] = true
+	}
+	return tracked
+}
+
 func (r *Region) enemyIDsLocked() []uint64 {
 	tracked := make(map[uint64]bool, len(r.accounts))
 	for _, a := range r.accounts {
@@ -443,11 +504,16 @@ func (r *Region) onSnapshot(b relay.Batch) {
 		nextP := r.placeableIDsLocked()
 		nextR := r.resourceIDsLocked()
 		nextE := r.enemyIDsLocked()
-		changed := !slices.Equal(nextB, r.buildings) || !slices.Equal(nextP, r.placeables) || !slices.Equal(nextR, r.resources) || !slices.Equal(nextE, r.enemies)
+		nextS := r.projectSiteIDsLocked()
+		nextT := r.terraformIDsLocked()
+		changed := !slices.Equal(nextB, r.buildings) || !slices.Equal(nextP, r.placeables) || !slices.Equal(nextR, r.resources) || !slices.Equal(nextE, r.enemies) ||
+			!slices.Equal(nextS, r.sites) || !slices.Equal(nextT, r.terraforms)
 		r.buildings = nextB
 		r.placeables = nextP
 		r.resources = nextR
 		r.enemies = nextE
+		r.sites = nextS
+		r.terraforms = nextT
 		return changed
 	}()
 	counts := map[string]int{}
@@ -534,11 +600,16 @@ func (r *Region) checkDynamic() bool {
 		nextP := r.placeableIDsLocked()
 		nextR := r.resourceIDsLocked()
 		nextE := r.enemyIDsLocked()
-		changed := !slices.Equal(nextB, r.buildings) || !slices.Equal(nextP, r.placeables) || !slices.Equal(nextR, r.resources) || !slices.Equal(nextE, r.enemies)
+		nextS := r.projectSiteIDsLocked()
+		nextT := r.terraformIDsLocked()
+		changed := !slices.Equal(nextB, r.buildings) || !slices.Equal(nextP, r.placeables) || !slices.Equal(nextR, r.resources) || !slices.Equal(nextE, r.enemies) ||
+			!slices.Equal(nextS, r.sites) || !slices.Equal(nextT, r.terraforms)
 		r.buildings = nextB
 		r.placeables = nextP
 		r.resources = nextR
 		r.enemies = nextE
+		r.sites = nextS
+		r.terraforms = nextT
 		return changed
 	}()
 	if changed {

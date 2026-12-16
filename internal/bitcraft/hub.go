@@ -502,7 +502,7 @@ func markStaticAttempt(cacheDir string, at time.Time) {
 // retries sooner than its 6-hour check.
 func (h *Hub) refreshStaticIfNeeded() (usable bool, wait time.Duration) {
 	s := h.staticBase()
-	if s != nil && len(s.Resources) > 0 && len(s.Buffs) > 0 && len(s.Enemies) > 0 && len(s.StatNames) > 0 && len(s.Placeables) > 0 && time.Since(s.FetchedAt) < 24*time.Hour {
+	if s != nil && len(s.Resources) > 0 && len(s.Buffs) > 0 && len(s.Enemies) > 0 && len(s.StatNames) > 0 && len(s.Placeables) > 0 && len(s.Constructions) > 0 && len(s.Terraforms) > 0 && time.Since(s.FetchedAt) < 24*time.Hour {
 		return true, 0
 	}
 	if since := time.Since(staticAttempt(h.cacheDir)); since < staticAttemptGap {
