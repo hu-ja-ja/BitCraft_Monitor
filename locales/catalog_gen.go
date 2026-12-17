@@ -1006,6 +1006,30 @@ func (msgs Messages) AccountCustomSettingsHint() string {
 	return Catalog.Format(msgs.locale, "accountCustomSettingsHint", nil)
 }
 
+// ReorderAccount says "Reorder {name}"
+// in the language the app shows.
+func ReorderAccount(name string) string {
+	return i18n.Say(func(l string) string { return In(l).ReorderAccount(name) })
+}
+
+// ReorderAccount says "Reorder {name}"
+// in the language of msgs.
+func (msgs Messages) ReorderAccount(name string) string {
+	return Catalog.Format(msgs.locale, "reorderAccount", map[string]any{"name": name})
+}
+
+// ReorderAccountHint says "Drag to reorder"
+// in the language the app shows.
+func ReorderAccountHint() string {
+	return i18n.Say(func(l string) string { return In(l).ReorderAccountHint() })
+}
+
+// ReorderAccountHint says "Drag to reorder"
+// in the language of msgs.
+func (msgs Messages) ReorderAccountHint() string {
+	return Catalog.Format(msgs.locale, "reorderAccountHint", nil)
+}
+
 // GlobalSettingsHint says "Applies to accounts that do not use custom settings."
 // in the language the app shows.
 func GlobalSettingsHint() string {

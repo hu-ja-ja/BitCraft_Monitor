@@ -24,7 +24,8 @@ var (
 	iconTrash    = mustIcon("trash")
 	iconPower    = mustIcon("power")
 
-	iconChevronDown = mustIcon("chevron-down")
-	iconChevronUp   = mustIcon("chevron-up")
-	iconInfo        = mustIcon("info")
+	iconChevronDown  = mustIcon("chevron-down")
+	iconChevronUp    = mustIcon("chevron-up")
+	iconGripVertical = mustIcon("grip-vertical")
+	iconInfo         = mustIcon("info")
 )

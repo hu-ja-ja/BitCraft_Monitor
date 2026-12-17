@@ -3,6 +3,7 @@ package bitcraft
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"strconv"
 	"sync"
 	"sync/atomic"
@@ -250,6 +251,35 @@ func (h *Hub) SetAccountWindowKey(id uint64, key string) {
 	if changed {
 		h.persistAccounts(accounts)
 	}
+}
+
+// MoveAccount moves the tracked account to index to in the list, clamped to
+// its bounds, and persists the new order. It reports whether the order changed.
+func (h *Hub) MoveAccount(id uint64, to int) bool {
+	h.mu.Lock()
+	from := -1
+	for i, a := range h.accounts {
+		if a.EntityID == id {
+			from = i
+			break
+		}
+	}
+	if from < 0 {
+		h.mu.Unlock()
+		return false
+	}
+	acc := h.accounts[from]
+	rest := slices.Delete(slices.Clone(h.accounts), from, from+1)
+	to = max(0, min(to, len(rest)))
+	if to == from {
+		h.mu.Unlock()
+		return false
+	}
+	h.accounts = slices.Insert(rest, to, acc)
+	accounts := slices.Clone(h.accounts)
+	h.mu.Unlock()
+	h.persistAccounts(accounts)
+	return true
 }
 
 func (h *Hub) persistAccounts(accounts []Account) {

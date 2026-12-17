@@ -64,8 +64,11 @@ type App struct {
 	notifyTravel        *ui.Signal[bool]
 	notifyFocus         *ui.Signal[bool]
 
-	windowKeys   map[uint64]*ui.Signal[string]
-	accountPrefs map[uint64]*accountSignals
+	windowKeys    map[uint64]*ui.Signal[string]
+	accountPrefs  map[uint64]*accountSignals
+	accountDrag   *ui.Signal[accountDragState]
+	accountGrab   uint64
+	accountRowEls map[uint64]ui.Element
 
 	searchQuery   *ui.Signal[string]
 	searchResults *ui.Signal[[]bitcraft.Player]
@@ -158,6 +161,8 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 		notifyFocus:         ui.NewSignal(c.Notifications.FocusGame),
 		windowKeys:          map[uint64]*ui.Signal[string]{},
 		accountPrefs:        map[uint64]*accountSignals{},
+		accountDrag:         ui.NewSignal(accountDragState{}),
+		accountRowEls:       map[uint64]ui.Element{},
 
 		searchQuery:   ui.NewSignal(""),
 		searchResults: ui.NewSignalFunc([]bitcraft.Player(nil), nil),

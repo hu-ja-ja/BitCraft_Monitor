@@ -81,6 +81,8 @@
   "accountSettingsTrigger": "通知と表示",
   "accountCustomSettings": "このアカウントの個別設定を使う",
   "accountCustomSettingsHint": "オフのときは全体設定に従います。オンにすると、このアカウント専用の通知と表示を使います。",
+  "reorderAccount": "{name} を並べ替え",
+  "reorderAccountHint": "ドラッグで並べ替え",
   "globalSettingsHint": "個別設定を使っていないアカウントに適用されます。",
   "notificationsSection": "通知するイベント",
   "notifyClickSection": "クリック時の動作",

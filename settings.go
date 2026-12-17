@@ -54,6 +54,16 @@ type settingsAccount struct {
 	WindowKey  string
 }
 
+// accountDragID is the value a Settings knob drags.
+type accountDragID uint64
+
+// accountDragState is the account a Settings drag moves and the row it would
+// go before, or after when after is true.
+type accountDragState struct {
+	id, target uint64
+	after      bool
+}
+
 func settingsRows(views []bitcraft.AccountView) []settingsAccount {
 	rows := make([]settingsAccount, 0, len(views))
 	for _, v := range views {
@@ -74,6 +84,11 @@ func (a *App) syncSettingsAccounts(views []bitcraft.AccountView) {
 		a.accountSignalsFor(v.EntityID)
 	}
 	a.refreshNotifyBadges()
+	// Rebuilding rows mid-drag would drop the drag source, its copy and its
+	// end callback; the next tick after the drag catches them up.
+	if a.accountDrag != nil && a.accountDrag.Peek().id != 0 {
+		return
+	}
 	rows := settingsRows(views)
 	if !slices.Equal(a.settingsAccounts.Peek(), rows) {
 		a.settingsAccounts.Set(rows)
@@ -198,7 +213,19 @@ func settingsGroup(title string, children func()) {
 
 func (a *App) accountsTab(accounts *ui.Signal[[]settingsAccount]) {
 	settingsScroll(func() {
-		ui.Column().Style(groupStyle).Children(func() {
+		group := ui.Column().Style(groupStyle)
+		group.OnDragMove(func(id accountDragID, at ui.Point) {
+			a.updateAccountDrop(accounts.Peek(), uint64(id), at)
+		})
+		group.OnDragOver(func(id accountDragID, over bool) {
+			if !over && a.accountDrag.Peek().id == uint64(id) {
+				a.accountDrag.Set(accountDragState{})
+			}
+		})
+		group.OnDrop(func(id accountDragID, at ui.Point) {
+			a.dropAccountAt(accounts.Peek(), uint64(id), at)
+		})
+		group.Children(func() {
 			ui.Row().Style(s.Align(s.Center)).Children(func() {
 				ui.Text(locales.AccountsSection).Style(groupTitleStyle)
 				ui.Spacer()
@@ -286,11 +313,89 @@ func (a *App) settingsAccountRow(v settingsAccount) {
 			}
 		}
 	})
-	ui.Column().Style(
-		s.Width(s.Fill), s.Gap(6), s.PaddingTop(8),
+	row := ui.Column().Style(
+		s.Width(s.Fill), s.Gap(6), s.PaddingTop(8), s.Background(cPanel),
 		s.BorderWidth(1, 0, 0, 0), s.BorderColor(cTrack),
-	).Children(func() {
+	)
+	a.accountRowEls[v.EntityID] = row
+	row.DragFrom(func() any {
+		if a.accountGrab != v.EntityID {
+			return nil
+		}
+		return accountDragID(v.EntityID)
+	})
+	row.OnDragging(func(on bool) {
+		if on {
+			a.accountDrag.Set(accountDragState{id: v.EntityID})
+		} else {
+			a.accountDrag.Set(accountDragState{})
+		}
+	})
+	row.DrawOver(func(p *ui.Painter, r ui.Rect) {
+		d := a.accountDrag.Peek()
+		if d.target != v.EntityID || d.id == v.EntityID {
+			return
+		}
+		y := r.Y
+		if d.after {
+			y = r.Y + r.H - 2
+		}
+		p.Fill(ui.Rect{X: r.X, Y: y, W: r.W, H: 2}, cAccent, 0)
+	})
+	ui.Effect(func() {
+		a.accountDrag.Get()
+		row.Repaint()
+	})
+	row.OnDragMove(func(id accountDragID, at ui.Point) {
+		if uint64(id) == v.EntityID {
+			if a.accountDrag.Peek().id == uint64(id) {
+				a.accountDrag.Set(accountDragState{})
+			}
+			return
+		}
+		r := row.Bounds()
+		next := accountDragState{id: uint64(id), target: v.EntityID, after: at.Y > r.Y+r.H/2}
+		if a.accountDrag.Peek() != next {
+			a.accountDrag.Set(next)
+		}
+	})
+	row.OnDragOver(func(id accountDragID, over bool) {
+		if over || uint64(id) == v.EntityID {
+			return
+		}
+		if a.accountDrag.Peek().target == v.EntityID {
+			a.accountDrag.Set(accountDragState{})
+		}
+	})
+	row.OnDrop(func(id accountDragID, at ui.Point) {
+		r := row.Bounds()
+		a.moveAccount(uint64(id), v.EntityID, at.Y > r.Y+r.H/2)
+	})
+	row.Children(func() {
 		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
+			knob := ui.Row().Style(
+				s.Width(18), s.Height(24), s.Align(s.Center), s.Justify(s.Center),
+				s.NoShrink(true), s.Hover(s.Background(cHover)),
+				s.Dynamic(func() s.Attr {
+					if a.accountDrag.Get().id == v.EntityID {
+						return s.Cursor(s.CursorGrabbing)
+					}
+					return s.Cursor(s.CursorGrab)
+				}),
+			)
+			knob.OnPress(func(down bool) {
+				if down {
+					a.accountGrab = v.EntityID
+				} else if a.accountGrab == v.EntityID {
+					a.accountGrab = 0
+				}
+			})
+			knob.Label(locales.ReorderAccount(v.Username)).Tooltip(locales.ReorderAccountHint())
+			knob.Children(func() {
+				ui.Icon(iconGripVertical).Style(
+					s.Width(14), s.Height(14), s.TextColor(cMuted), s.Hover(s.TextColor(cText)),
+				)
+			})
 			ui.Box().Style(s.Width(7), s.Height(7), s.Background(func() s.Color {
 				if v.Online {
 					return cSuccess
@@ -335,6 +440,98 @@ func (a *App) settingsAccountRow(v settingsAccount) {
 			accountSettingsPanel(st)
 		})
 	})
+}
+
+// accountDropTarget maps a pointer over the accounts group but outside its
+// rows, such as a gap or the padding below the list, to the row that would go
+// before or after it.
+func (a *App) accountDropTarget(views []settingsAccount, id uint64, at ui.Point) (target uint64, after, ok bool) {
+	var last uint64
+	for _, v := range views {
+		if v.EntityID == id {
+			continue
+		}
+		row, found := a.accountRowEls[v.EntityID]
+		if !found || !row.Valid() {
+			continue
+		}
+		r := row.Bounds()
+		if at.Y < r.Y+r.H/2 {
+			return v.EntityID, false, true
+		}
+		last = v.EntityID
+	}
+	if last != 0 {
+		return last, true, true
+	}
+	return 0, false, false
+}
+
+func (a *App) updateAccountDrop(views []settingsAccount, id uint64, at ui.Point) {
+	target, after, ok := a.accountDropTarget(views, id, at)
+	if !ok {
+		a.accountDrag.Set(accountDragState{})
+		return
+	}
+	next := accountDragState{id: id, target: target, after: after}
+	if a.accountDrag.Peek() != next {
+		a.accountDrag.Set(next)
+	}
+}
+
+func (a *App) dropAccountAt(views []settingsAccount, id uint64, at ui.Point) {
+	if target, after, ok := a.accountDropTarget(views, id, at); ok {
+		a.moveAccount(id, target, after)
+	}
+}
+
+// moveAccount moves the account id before target in the saved order, or after
+// target when after is true, and updates Settings and the overlay right away.
+func (a *App) moveAccount(id, target uint64, after bool) {
+	if id == target {
+		return
+	}
+	views := a.snap.Peek().Accounts
+	from, targetIdx := -1, -1
+	for i, v := range views {
+		switch v.EntityID {
+		case id:
+			from = i
+		case target:
+			targetIdx = i
+		}
+	}
+	if from < 0 || targetIdx < 0 {
+		return
+	}
+	to := targetIdx
+	if after {
+		to++
+	}
+	if from < to {
+		to--
+	}
+	if to == from {
+		return
+	}
+	if a.hub != nil && !a.hub.MoveAccount(id, to) {
+		return
+	}
+	next := moveItem(views, from, to)
+	snap := a.snap.Peek()
+	snap.Accounts = next
+	a.snap.Set(snap)
+	a.accounts.Set(next)
+	a.syncSettingsAccounts(next)
+	a.visible.Set(visibleAccounts(next, a.hideOffline.Peek()))
+	a.scheduleRegion()
+}
+
+func moveItem[T any](items []T, from, to int) []T {
+	out := slices.Clone(items)
+	item := out[from]
+	out = slices.Delete(out, from, from+1)
+	return slices.Insert(out, to, item)
 }
 
 func (a *App) watchAccountSettings(id uint64, st *accountSignals) {

@@ -2,10 +2,12 @@ package main
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
 	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/hu-ja-ja/BitCraft_Monitor/internal/bitcraft"
 )
@@ -50,6 +52,9 @@ func newSettingsTestApp(t *testing.T) *App {
 	return &App{
 		cfg:                 loadSettings(filepath.Join(t.TempDir(), "config.json"), testLogger()),
 		accountPrefs:        map[uint64]*accountSignals{},
+		windowKeys:          map[uint64]*ui.Signal[string]{},
+		accountDrag:         ui.NewSignal(accountDragState{}),
+		accountRowEls:       map[uint64]ui.Element{},
 		visible:             ui.NewSignalFunc([]bitcraft.AccountView(nil), nil),
 		showHealth:          ui.NewSignal(true),
 		showCurrent:         ui.NewSignal(true),
@@ -623,5 +628,194 @@ func TestKeepBuffTip(t *testing.T) {
 	a.keepBuffTip([]bitcraft.AccountView{{EntityID: 7, Buffs: []bitcraft.ActiveBuff{{ID: 6}}}})
 	if a.buffTip.Peek().Name != "" {
 		t.Fatal("tip kept after its buff ended")
+	}
+}
+
+func newReorderTestApp(t *testing.T) *App {
+	t.Helper()
+	a := newSettingsTestApp(t)
+	a.snap = ui.NewSignalFunc(bitcraft.Snapshot{}, nil)
+	a.accounts = ui.NewSignalFunc([]bitcraft.AccountView(nil), nil)
+	a.settingsAccounts = ui.NewSignalFunc([]settingsAccount(nil), nil)
+	a.hideOffline = ui.NewSignal(false)
+	a.searchQuery = ui.NewSignal("")
+	a.searchResults = ui.NewSignalFunc([]bitcraft.Player(nil), nil)
+	a.searchError = ui.NewSignal("")
+	a.searching = ui.NewSignal(false)
+	a.searched = ui.NewSignal(false)
+	views := []bitcraft.AccountView{
+		{EntityID: 1, Username: "Alice", Region: 1},
+		{EntityID: 2, Username: "Bob", Region: 1},
+		{EntityID: 3, Username: "Carol", Region: 1},
+	}
+	a.snap.Set(bitcraft.Snapshot{Accounts: views})
+	a.accounts.Set(views)
+	a.syncSettingsAccounts(views)
+	a.visible.Set(views)
+	return a
+}
+
+func viewOrder(views []bitcraft.AccountView) []uint64 {
+	ids := make([]uint64, len(views))
+	for i, v := range views {
+		ids[i] = v.EntityID
+	}
+	return ids
+}
+
+func settingsOrder(rows []settingsAccount) []uint64 {
+	ids := make([]uint64, len(rows))
+	for i, v := range rows {
+		ids[i] = v.EntityID
+	}
+	return ids
+}
+
+func TestMoveAccountUpdatesOrdersRightAway(t *testing.T) {
+	a := newReorderTestApp(t)
+	a.moveAccount(1, 3, true) // Alice after Carol
+	want := []uint64{2, 3, 1}
+	if got := viewOrder(a.snap.Peek().Accounts); !slices.Equal(got, want) {
+		t.Fatalf("snapshot order = %v, want %v", got, want)
+	}
+	if got := viewOrder(a.accounts.Peek()); !slices.Equal(got, want) {
+		t.Fatalf("accounts order = %v, want %v", got, want)
+	}
+	if got := viewOrder(a.visible.Peek()); !slices.Equal(got, want) {
+		t.Fatalf("overlay order = %v, want %v", got, want)
+	}
+	if got := settingsOrder(a.settingsAccounts.Peek()); !slices.Equal(got, want) {
+		t.Fatalf("settings order = %v, want %v", got, want)
+	}
+
+	a.moveAccount(2, 1, false) // Bob before Alice
+	want = []uint64{3, 2, 1}
+	if got := settingsOrder(a.settingsAccounts.Peek()); !slices.Equal(got, want) {
+		t.Fatalf("settings order = %v, want %v", got, want)
+	}
+	if got := viewOrder(a.visible.Peek()); !slices.Equal(got, want) {
+		t.Fatalf("overlay order = %v, want %v", got, want)
+	}
+}
+
+func TestSettingsAccountReorderDrag(t *testing.T) {
+	a := newReorderTestApp(t)
+	lang := "ja"
+	i18n.SetLocaleFunc(func() string { return lang })
+	t.Cleanup(func() { i18n.SetLocaleFunc(nil) })
+	tt := ui.NewTester(func() {
+		ui.Current().SetTheme(appTheme())
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(cDark)).Children(func() {
+			a.accountsTab(a.settingsAccounts)
+		})
+	}, 600, 700)
+	t.Cleanup(tt.Close)
+	tt.SetLocale("ja")
+	tt.Frame()
+
+	carol, ok := tt.Find("Carol を並べ替え")
+	if !ok {
+		t.Fatal("Carol's reorder knob not found")
+	}
+	alice, ok := tt.Find("Alice")
+	if !ok {
+		t.Fatal("Alice's row not found")
+	}
+	from, to := carol.Center(), alice.Center()
+	tt.Press(from, 0)
+	tt.MoveTo(to)
+	if got := a.accountDrag.Peek(); got != (accountDragState{id: 3, target: 1}) {
+		t.Fatalf("drag state = %+v, want Carol before Alice", got)
+	}
+	// A snapshot arriving mid-drag must not rebuild rows under the drag.
+	updated := slices.Clone(a.snap.Peek().Accounts)
+	updated[2].Online = true
+	a.syncSettingsAccounts(updated)
+	if got := settingsOrder(a.settingsAccounts.Peek()); !slices.Equal(got, []uint64{1, 2, 3}) {
+		t.Fatalf("settings rows rebuilt during drag: %v", got)
+	}
+	if got := a.accountDrag.Peek(); got != (accountDragState{id: 3, target: 1}) {
+		t.Fatalf("drag state after snapshot = %+v", got)
+	}
+	tt.Release(to)
+	if got := a.accountDrag.Peek(); got != (accountDragState{}) {
+		t.Fatalf("drag state after drop = %+v, want cleared", got)
+	}
+	want := []uint64{3, 1, 2}
+	if got := settingsOrder(a.settingsAccounts.Peek()); !slices.Equal(got, want) {
+		t.Fatalf("settings order after drop = %v, want %v", got, want)
+	}
+	if got := viewOrder(a.snap.Peek().Accounts); !slices.Equal(got, want) {
+		t.Fatalf("snapshot order after drop = %v, want %v", got, want)
+	}
+	if got := viewOrder(a.visible.Peek()); !slices.Equal(got, want) {
+		t.Fatalf("overlay order after drop = %v, want %v", got, want)
+	}
+	tt.Frame()
+
+	// A press on the row outside the knob does not start a reorder.
+	aliceName, ok := tt.Find("Alice")
+	if !ok {
+		t.Fatal("Alice's row not found")
+	}
+	bobName, ok := tt.Find("Bob")
+	if !ok {
+		t.Fatal("Bob's row not found")
+	}
+	tt.Drag(aliceName.Center(), bobName.Center())
+	if got := settingsOrder(a.settingsAccounts.Peek()); !slices.Equal(got, want) {
+		t.Fatalf("order changed by pressing outside the knob: %v", got)
+	}
+	if got := a.accountDrag.Peek(); got != (accountDragState{}) {
+		t.Fatalf("drag state after non-knob press = %+v", got)
+	}
+
+	// Dropping over the group's title, outside any row, puts the account
+	// before the first row.
+	bob, ok := tt.Find("Bob を並べ替え")
+	if !ok {
+		t.Fatal("Bob's reorder knob not found")
+	}
+	title, ok := tt.Find("登録済みアカウント")
+	if !ok {
+		t.Fatal("accounts title not found")
+	}
+	tt.Drag(bob.Center(), title.Center())
+	want = []uint64{2, 3, 1}
+	if got := settingsOrder(a.settingsAccounts.Peek()); !slices.Equal(got, want) {
+		t.Fatalf("settings order after title drop = %v, want %v", got, want)
+	}
+
+	// A point below the last row puts the dragged account at the end.
+	last := a.accountRowEls[1].Bounds()
+	a.dropAccountAt(a.settingsAccounts.Peek(), 2, ui.Point{X: last.X, Y: last.Y + last.H + 4})
+	want = []uint64{3, 1, 2}
+	if got := settingsOrder(a.settingsAccounts.Peek()); !slices.Equal(got, want) {
+		t.Fatalf("settings order after bottom drop = %v, want %v", got, want)
+	}
+	tt.Frame()
+
+	// Escape cancels a drag without changing the order or leaving state.
+	bob, ok = tt.Find("Bob を並べ替え")
+	if !ok {
+		t.Fatal("Bob's reorder knob not found")
+	}
+	aliceName, ok = tt.Find("Alice")
+	if !ok {
+		t.Fatal("Alice's row not found")
+	}
+	from, to = bob.Center(), aliceName.Center()
+	tt.Press(from, 0)
+	tt.MoveTo(to)
+	if got := a.accountDrag.Peek(); got != (accountDragState{id: 2, target: 1}) {
+		t.Fatalf("drag state = %+v, want Bob before Alice", got)
+	}
+	tt.Key(0, ui.KeyEscape)
+	tt.Release(to)
+	if got := a.accountDrag.Peek(); got != (accountDragState{}) {
+		t.Fatalf("drag state after Escape = %+v, want cleared", got)
+	}
+	if got := settingsOrder(a.settingsAccounts.Peek()); !slices.Equal(got, want) {
+		t.Fatalf("settings order after Escape = %v, want %v", got, want)
 	}
 }

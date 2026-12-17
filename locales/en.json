@@ -81,6 +81,8 @@
   "accountSettingsTrigger": "Notifications & display",
   "accountCustomSettings": "Use custom settings for this account",
   "accountCustomSettingsHint": "Off follows the global settings. On uses notification and display settings just for this account.",
+  "reorderAccount": "Reorder {name}",
+  "reorderAccountHint": "Drag to reorder",
   "globalSettingsHint": "Applies to accounts that do not use custom settings.",
   "notificationsSection": "Notification events",
   "notifyClickSection": "Click action",
