@@ -159,8 +159,8 @@ func TestSettingsHealth(t *testing.T) {
 		return loadSettings(path, testLogger()).Get()
 	}
 	c := load(`{"notifications":{"stamina":true}}`)
-	if !c.Notifications.Health || c.Notifications.HealthMinLoss != 1 {
-		t.Fatalf("missing health = %+v, want enabled with min loss 1", c.Notifications)
+	if !c.Notifications.Health || c.Notifications.HealthMinLoss != 0 {
+		t.Fatalf("missing health = %+v, want enabled with min loss 0", c.Notifications)
 	}
 	if got := load(`{"notifications":{"health_min_loss":150}}`).Notifications.HealthMinLoss; got != 100 {
 		t.Fatalf("high min loss = %v, want 100", got)
@@ -241,13 +241,13 @@ func TestSettingsAccountPrefs(t *testing.T) {
 	if v.Notifications.Health != true || v.Notifications.Stamina || v.Display.Health || !v.Display.Current || !v.Display.Placeables || v.Display.NotifyBadges {
 		t.Fatalf("account settings round trip = %+v", v)
 	}
-	if !c.Notifications.Health || c.Notifications.HealthMinLoss != 1 {
+	if !c.Notifications.Health || c.Notifications.HealthMinLoss != 0 {
 		t.Fatalf("global notifications changed by account settings: %+v", c.Notifications)
 	}
 	if got := c.accountNotificationPrefs(42).HealthMinLoss; got != 100 {
 		t.Fatalf("custom health min loss = %v", got)
 	}
-	if got := c.accountNotificationPrefs(7).HealthMinLoss; got != 1 {
+	if got := c.accountNotificationPrefs(7).HealthMinLoss; got != 0 {
 		t.Fatalf("global fallback health min loss = %v", got)
 	}
 

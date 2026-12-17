@@ -137,9 +137,9 @@ func clampAccountSettings(v AccountSettings) AccountSettings {
 
 func defaultConfig() Config {
 	return Config{
-		Notifications: NotificationPrefs{Stamina: true, Health: true, HealthMinLoss: 1, Passive: true, Placeable: true, Active: true, Travel: true, FocusGame: true},
+		Notifications: NotificationPrefs{Stamina: true, Health: true, Passive: true, Placeable: true, Active: true, Travel: true, FocusGame: true},
 		Panel: PanelPrefs{
-			Opacity: 0.82, AlwaysOnTop: true, Health: true,
+			Opacity: 0.8, AlwaysOnTop: true, Health: true,
 			ShowCurrent: true, ShowPassive: true, ShowPlaceables: true,
 			ShowNotifyBadges: true,
 		},
