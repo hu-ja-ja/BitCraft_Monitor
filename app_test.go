@@ -1,6 +1,7 @@
 package main
 
 import (
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -34,11 +35,122 @@ func TestRefreshFetchClearsHealthAlertsOnlyWithoutHealth(t *testing.T) {
 	if len(a.healthAlerted) != 0 {
 		t.Fatalf("health alerts = %v, want cleared when health fetch stops", a.healthAlerted)
 	}
+	a = newApp(false, false)
+	a.accountPrefs = map[uint64]*accountSignals{
+		7: newAccountSignals(true, AccountSettings{Notifications: AccountNotificationPrefs{Health: true}}),
+	}
+	a.refreshFetch()
+	if !a.healthAlerted[7] {
+		t.Fatal("health alert cleared while a custom account still notifies health")
+	}
+}
+
+func newSettingsTestApp(t *testing.T) *App {
+	t.Helper()
+	return &App{
+		cfg:                 loadSettings(filepath.Join(t.TempDir(), "config.json"), testLogger()),
+		accountPrefs:        map[uint64]*accountSignals{},
+		visible:             ui.NewSignalFunc([]bitcraft.AccountView(nil), nil),
+		showHealth:          ui.NewSignal(true),
+		showCurrent:         ui.NewSignal(true),
+		showPassive:         ui.NewSignal(true),
+		showPlaceables:      ui.NewSignal(true),
+		showNotifyBadges:    ui.NewSignal(true),
+		notifyStamina:       ui.NewSignal(true),
+		notifyStaminaMinUse: ui.NewSignal(0.0),
+		notifyHealth:        ui.NewSignal(true),
+		notifyHealthMinLoss: ui.NewSignal(1.0),
+		notifyPassive:       ui.NewSignal(true),
+		notifyPlaceable:     ui.NewSignal(true),
+		notifyActive:        ui.NewSignal(true),
+		notifyTravel:        ui.NewSignal(true),
+		recentNotify:        map[uint64][]recentNotify{},
+	}
+}
+
+func TestAccountSettingsPanelPersists(t *testing.T) {
+	a := newSettingsTestApp(t)
+	a.windowKeys = map[uint64]*ui.Signal[string]{}
+	lang := "ja"
+	i18n.SetLocaleFunc(func() string { return lang })
+	t.Cleanup(func() { i18n.SetLocaleFunc(nil) })
+	v := settingsAccount{EntityID: 42, Username: "Alice", Region: 1}
+	tt := ui.NewTester(func() {
+		ui.Current().SetTheme(appTheme())
+		a.settingsAccountRow(v)
+	}, 600, 900)
+	t.Cleanup(tt.Close)
+	tt.SetLocale("ja")
+	st := a.accountSignalsFor(42)
+	st.open.Set(true)
+	tt.Frame()
+	if !tt.HasText("通知と表示") || !tt.HasText("このアカウントの個別設定を使う") {
+		t.Fatalf("panel not shown: %q", tt.Texts())
+	}
+	st.custom.Set(true)
+	tt.Frame()
+	if _, ok := a.cfg.Get().AccountPrefs[42]; !ok {
+		t.Fatal("enabling custom settings did not save")
+	}
+	if !tt.HasText("HP減少") || !tt.HasText("HPを表示") {
+		t.Fatalf("custom controls not shown: %q", tt.Texts())
+	}
+	st.showHealth.Set(false)
+	st.notifyHealthMin.Set(25)
+	tt.Frame()
+	saved, ok := a.cfg.Get().AccountPrefs[42]
+	if !ok || saved.Display.Health || saved.Notifications.HealthMinLoss != 25 {
+		t.Fatalf("saved account settings = %+v, ok = %v", saved, ok)
+	}
+	st.custom.Set(false)
+	tt.Frame()
+	if _, ok := a.cfg.Get().AccountPrefs[42]; ok {
+		t.Fatal("disabling custom settings kept the saved override")
+	}
+}
+
+func TestAccountSettingsApplyAndResolve(t *testing.T) {
+	a := newSettingsTestApp(t)
+	st := a.accountSignalsFor(42)
+	if got := a.accountDisplayPeek(42); got != (AccountDisplayPrefs{true, true, true, true, true}) {
+		t.Fatalf("global display = %+v", got)
+	}
+	a.showHealth.Set(false)
+	a.syncInheritedAccountSettings()
+	if a.accountDisplayPeek(42).Health {
+		t.Fatal("inheriting account ignored global health off")
+	}
+
+	st.custom.Set(true)
+	st.showHealth.Set(true)
+	st.notifyHealth.Set(false)
+	st.notifyHealthMin.Set(33)
+	a.applyAccountSettings(42, st)
+	saved, ok := a.cfg.Get().AccountPrefs[42]
+	if !ok || !saved.Display.Health || saved.Notifications.Health || saved.Notifications.HealthMinLoss != 33 {
+		t.Fatalf("saved account settings = %+v, ok = %v", saved, ok)
+	}
+	if !a.accountDisplayPeek(42).Health || a.accountDisplayPeek(7).Health {
+		t.Fatal("custom account did not keep its own health display")
+	}
+	cfg := a.cfg.Get()
+	if !cfg.accountNotificationPrefs(7).Health || cfg.accountNotificationPrefs(42).Health {
+		t.Fatal("notification preferences did not resolve per account")
+	}
+
+	st.custom.Set(false)
+	st.load(a.globalAccountSettingsPeek())
+	a.applyAccountSettings(42, st)
+	if _, ok := a.cfg.Get().AccountPrefs[42]; ok {
+		t.Fatal("disabling custom settings kept the saved override")
+	}
+	if a.accountDisplayPeek(42).Health {
+		t.Fatal("account did not return to global settings")
+	}
 }
 
 func TestNotifyBadgesOrder(t *testing.T) {
-	a := &App{recentNotify: map[uint64][]recentNotify{}}
-	a.notifyBadgesOn.Store(true)
+	a := &App{recentNotify: map[uint64][]recentNotify{}, badgeOn: map[uint64]bool{7: true}}
 	now := time.Now()
 	a.rememberNotify(7, notifyStamina, now)
 	a.rememberNotify(7, notifyPassive, now.Add(time.Second))
@@ -68,13 +180,27 @@ func TestNotifyBadgesOrder(t *testing.T) {
 
 func TestAccountCardNotifyBadge(t *testing.T) {
 	a := &App{
-		opacity:          ui.NewSignal(1.0),
-		notifyTick:       ui.NewSignal(0),
-		showNotifyBadges: ui.NewSignal(true),
-		cardEls:          map[uint64]ui.Element{},
-		recentNotify:     map[uint64][]recentNotify{},
+		cfg:                 loadSettings(filepath.Join(t.TempDir(), "config.json"), testLogger()),
+		accountPrefs:        map[uint64]*accountSignals{},
+		opacity:             ui.NewSignal(1.0),
+		notifyTick:          ui.NewSignal(0),
+		showHealth:          ui.NewSignal(true),
+		showCurrent:         ui.NewSignal(true),
+		showPassive:         ui.NewSignal(true),
+		showPlaceables:      ui.NewSignal(true),
+		showNotifyBadges:    ui.NewSignal(true),
+		notifyStamina:       ui.NewSignal(true),
+		notifyStaminaMinUse: ui.NewSignal(0.0),
+		notifyHealth:        ui.NewSignal(true),
+		notifyHealthMinLoss: ui.NewSignal(1.0),
+		notifyPassive:       ui.NewSignal(true),
+		notifyPlaceable:     ui.NewSignal(true),
+		notifyActive:        ui.NewSignal(true),
+		notifyTravel:        ui.NewSignal(true),
+		cardEls:             map[uint64]ui.Element{},
+		recentNotify:        map[uint64][]recentNotify{},
+		badgeOn:             map[uint64]bool{7: true},
 	}
-	a.notifyBadgesOn.Store(true)
 	lang := "ja"
 	i18n.SetLocaleFunc(func() string { return lang })
 	t.Cleanup(func() { i18n.SetLocaleFunc(nil) })
@@ -155,8 +281,7 @@ func TestNotifyRemaining(t *testing.T) {
 }
 
 func TestBadgeTickDue(t *testing.T) {
-	a := &App{recentNotify: map[uint64][]recentNotify{}}
-	a.notifyBadgesOn.Store(true)
+	a := &App{recentNotify: map[uint64][]recentNotify{}, badgeOn: map[uint64]bool{7: true}}
 	now := time.Now()
 	if a.badgeTickDue(now) {
 		t.Fatal("tick due with no badges")
@@ -177,21 +302,56 @@ func TestBadgeTickDue(t *testing.T) {
 		t.Fatal("tick due after badges expired")
 	}
 }
-func TestSetNotifyBadgesEnabled(t *testing.T) {
+func TestBadgeAccounts(t *testing.T) {
 	a := &App{recentNotify: map[uint64][]recentNotify{}}
 	now := time.Now()
-	a.setNotifyBadgesEnabled(true)
+	a.setBadgeAccounts(map[uint64]bool{7: true})
 	a.rememberNotify(7, notifyStamina, now)
 	if len(a.recentNotify) != 1 || !a.hasNotifyBadges(7, now) {
-		t.Fatal("badge not recorded while enabled")
+		t.Fatal("badge not recorded for an account with badges on")
 	}
-	a.setNotifyBadgesEnabled(false)
+	a.rememberNotify(8, notifyStamina, now)
+	if len(a.recentNotify[8]) != 0 {
+		t.Fatal("badge recorded for an account with badges off")
+	}
+	a.setBadgeAccounts(map[uint64]bool{})
 	if len(a.recentNotify) != 0 || a.hasNotifyBadges(7, now) {
-		t.Fatal("disabling did not drop stored badges")
+		t.Fatal("turning badges off did not drop stored badges")
 	}
 	a.rememberNotify(7, notifyPassive, now)
 	if len(a.recentNotify) != 0 {
-		t.Fatal("badge recorded while disabled")
+		t.Fatal("badge recorded while badges were off")
+	}
+}
+
+func TestNotifyBadgesFollowPerAccountSetting(t *testing.T) {
+	a := newSettingsTestApp(t)
+	a.accountSignalsFor(7)
+	st := a.accountSignalsFor(42)
+	st.custom.Set(true)
+	a.applyAccountSettings(42, st)
+	now := time.Now()
+	a.rememberNotify(42, notifyStamina, now)
+	if len(a.notifyBadgesFor(42, now)) != 1 {
+		t.Fatal("badge not recorded while the account shows badges")
+	}
+	st.showNotifyBadges.Set(false)
+	a.applyAccountSettings(42, st)
+	if len(a.notifyBadgesFor(42, now)) != 0 {
+		t.Fatal("turning account badges off did not drop stored badges")
+	}
+	a.rememberNotify(42, notifyHealth, now)
+	if len(a.recentNotify[42]) != 0 {
+		t.Fatal("badge recorded while the account hides badges")
+	}
+	a.rememberNotify(7, notifyStamina, now)
+	if len(a.notifyBadgesFor(7, now)) != 1 {
+		t.Fatal("other account stopped recording badges")
+	}
+	st.showNotifyBadges.Set(true)
+	a.applyAccountSettings(42, st)
+	if len(a.notifyBadgesFor(42, now)) != 0 {
+		t.Fatal("old badge came back after turning account badges on")
 	}
 }
 
@@ -336,6 +496,11 @@ func TestTravelEnded(t *testing.T) {
 }
 
 func TestDesiredOverlayHeight(t *testing.T) {
+	display := func(health, passive, placeables bool) func(bitcraft.AccountView) AccountDisplayPrefs {
+		return func(bitcraft.AccountView) AccountDisplayPrefs {
+			return AccountDisplayPrefs{Health: health, Current: true, Passive: passive, Placeables: placeables, NotifyBadges: true}
+		}
+	}
 	loaded := bitcraft.AccountView{HasData: true}
 	connecting := bitcraft.AccountView{}
 	cases := []struct {
@@ -356,7 +521,7 @@ func TestDesiredOverlayHeight(t *testing.T) {
 		{"loaded card without footer", []bitcraft.AccountView{loaded}, true, false, 174},
 	}
 	for _, tc := range cases {
-		if got := desiredOverlayHeight(tc.accs, tc.health, true, true, tc.footer); got != tc.want {
+		if got := desiredOverlayHeight(tc.accs, display(tc.health, true, true), tc.footer); got != tc.want {
 			t.Errorf("%s: desiredOverlayHeight = %d, want %d", tc.name, got, tc.want)
 		}
 	}
@@ -364,7 +529,7 @@ func TestDesiredOverlayHeight(t *testing.T) {
 	for i := range many {
 		many[i] = connecting
 	}
-	if got := desiredOverlayHeight(many, true, true, true, true); got != 80+62*len(many) {
+	if got := desiredOverlayHeight(many, display(true, true, true), true); got != 80+62*len(many) {
 		t.Errorf("many cards: desiredOverlayHeight = %d, want %d", got, 80+62*len(many))
 	}
 
@@ -374,15 +539,24 @@ func TestDesiredOverlayHeight(t *testing.T) {
 		Placeables: make([]bitcraft.Placeable, 1),
 	}
 	accs := []bitcraft.AccountView{full}
-	both := desiredOverlayHeight(accs, true, true, true, true)
-	if got, want := desiredOverlayHeight(accs, true, false, true, true), both-(20+34*2+14); got != want {
+	both := desiredOverlayHeight(accs, display(true, true, true), true)
+	if got, want := desiredOverlayHeight(accs, display(true, false, true), true), both-(20+34*2+14); got != want {
 		t.Errorf("passive hidden: height = %d, want %d", got, want)
 	}
-	if got, want := desiredOverlayHeight(accs, true, true, false, true), both-(20+22); got != want {
+	if got, want := desiredOverlayHeight(accs, display(true, true, false), true), both-(20+22); got != want {
 		t.Errorf("placeables hidden: height = %d, want %d", got, want)
 	}
-	if got, want := desiredOverlayHeight(accs, true, false, false, true), both-(20+34*2+14)-(20+22); got != want {
+	if got, want := desiredOverlayHeight(accs, display(true, false, false), true), both-(20+34*2+14)-(20+22); got != want {
 		t.Errorf("both hidden: height = %d, want %d", got, want)
+	}
+	// One account hiding HP only removes its own HP row.
+	two := []bitcraft.AccountView{loaded, loaded}
+	mixed := func(v bitcraft.AccountView) AccountDisplayPrefs {
+		return AccountDisplayPrefs{Health: v.EntityID != 2, Current: true, Passive: true, Placeables: true}
+	}
+	two[0].EntityID, two[1].EntityID = 1, 2
+	if got, want := desiredOverlayHeight(two, mixed, true), desiredOverlayHeight(two, display(true, true, true), true)-11; got != want {
+		t.Errorf("per-account health hidden: height = %d, want %d", got, want)
 	}
 }
 

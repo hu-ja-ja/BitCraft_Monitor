@@ -70,6 +70,10 @@ func settingsRows(views []bitcraft.AccountView) []settingsAccount {
 }
 
 func (a *App) syncSettingsAccounts(views []bitcraft.AccountView) {
+	for _, v := range views {
+		a.accountSignalsFor(v.EntityID)
+	}
+	a.refreshNotifyBadges()
 	rows := settingsRows(views)
 	if !slices.Equal(a.settingsAccounts.Peek(), rows) {
 		a.settingsAccounts.Set(rows)
@@ -270,6 +274,18 @@ func (a *App) accountsTab(accounts *ui.Signal[[]settingsAccount]) {
 
 func (a *App) settingsAccountRow(v settingsAccount) {
 	sig := a.windowKeySignal(v.EntityID, v.WindowKey)
+	st := a.accountSignalsFor(v.EntityID)
+	a.watchAccountSettings(v.EntityID, st)
+	ui.Watch(st.open.Get, func(open, _ bool) {
+		if !open {
+			return
+		}
+		for id, other := range a.accountPrefs {
+			if id != v.EntityID {
+				other.open.Set(false)
+			}
+		}
+	})
 	ui.Column().Style(
 		s.Width(s.Fill), s.Gap(6), s.PaddingTop(8),
 		s.BorderWidth(1, 0, 0, 0), s.BorderColor(cTrack),
@@ -282,6 +298,12 @@ func (a *App) settingsAccountRow(v settingsAccount) {
 				return cFaint
 			}()))
 			ui.Text(v.Username).Style(s.FontWeight(s.Bold), s.SingleLine(true), s.Grow(1))
+			ui.Show(st.custom, func() {
+				ui.Text(locales.AccountCustomBadge).Style(
+					s.FontSize(9), s.FontWeight(s.Bold), s.TextColor(cAccent),
+					s.Background(cAccentDim), s.Padding(1, 6), s.NoWrap(true),
+				)
+			})
 			ui.Text(regionText(v.Region, v.RegionName)).Style(mutedStyle, s.NoWrap(true))
 			iconButton(iconTrash, locales.RemoveAction(), func() { a.removePlayer(v.EntityID) })
 		})
@@ -297,6 +319,70 @@ func (a *App) settingsAccountRow(v settingsAccount) {
 				Placeholder(locales.WindowKeyPlaceholder()).
 				Label(locales.WindowKeyLabel()).
 				Style(s.Grow(1), s.Radius(0))
+		})
+		co := ui.CollapsibleBase(st.open)
+		co.Trigger.Label(locales.AccountSettingsTrigger()).Style(
+			s.Gap(6), s.Align(s.Center), s.AlignSelf(s.Start), s.Cursor(s.CursorPointer),
+		).Children(func() {
+			ui.Show(st.open, func() {
+				ui.Icon(iconChevronUp).Style(s.Width(12), s.Height(12), s.TextColor(cMuted))
+			}, func() {
+				ui.Icon(iconChevronDown).Style(s.Width(12), s.Height(12), s.TextColor(cFaint))
+			})
+			ui.Text(locales.AccountSettingsTrigger).Style(s.FontSize(11), s.TextColor(cMuted))
+		})
+		co.Panel(func(ui.Element) {
+			accountSettingsPanel(st)
+		})
+	})
+}
+
+func (a *App) watchAccountSettings(id uint64, st *accountSignals) {
+	first := true
+	ui.WatchFunc(func() accountSettingsState {
+		return st.state()
+	}, func(cur, prev accountSettingsState) {
+		if first {
+			first = false
+			return
+		}
+		if !cur.custom && !prev.custom {
+			return
+		}
+		if !cur.custom {
+			st.load(a.globalAccountSettingsPeek())
+		}
+		a.applyAccountSettings(id, st)
+	}, func(x, y accountSettingsState) bool { return x == y })
+}
+
+func accountSettingsPanel(st *accountSignals) {
+	ui.Column().Style(
+		s.Gap(6), s.Padding(10),
+		s.Background(cDark), s.BorderWidth(1), s.BorderColor(cBorder),
+	).Children(func() {
+		ui.Row().Style(settingRowStyle).Children(func() {
+			ui.Column().Style(s.Gap(2), s.Grow(1)).Children(func() {
+				ui.Text(locales.AccountCustomSettings).Style(s.TextColor(cText))
+				ui.Text(locales.AccountCustomSettingsHint).Style(mutedStyle)
+			})
+			squareSwitch(st.custom).Label(locales.AccountCustomSettings())
+		})
+		ui.Show(st.custom, func() {
+			ui.Text(locales.NotificationsSection).Style(groupTitleStyle)
+			healthNotifyRow(st.notifyHealth, st.notifyHealthMin)
+			staminaNotifyRow(st.notifyStamina, st.notifyStaminaMin)
+			switchRow(locales.NotifyPassive, st.notifyPassive)
+			switchRow(locales.NotifyPlaceable, st.notifyPlaceable)
+			switchRow(locales.NotifyActive, st.notifyActive)
+			switchRow(locales.NotifyTravel, st.notifyTravel)
+			ui.Box().Style(separatorStyle)
+			ui.Text(locales.PlayerCardSection).Style(groupTitleStyle)
+			switchRow(locales.ShowNotifyBadges, st.showNotifyBadges)
+			switchRow(locales.ShowHealth, st.showHealth)
+			switchRow(locales.ShowCurrentAction, st.showCurrent)
+			switchRow(locales.ShowPassiveCrafts, st.showPassive)
+			switchRow(locales.ShowPlaceables, st.showPlaceables)
 		})
 	})
 }
@@ -335,25 +421,10 @@ func windowKeyHelpExample(label, value string) {
 func (a *App) notificationsTab() {
 	settingsScroll(func() {
 		settingsGroup(locales.NotificationsSection(), func() {
-			ui.Row().Style(settingRowStyle).Children(func() {
-				ui.Text(locales.NotifyHealth).Style(s.Grow(1))
-				ui.Text(locales.NotifyHealthMinLoss).Style(mutedStyle, s.NoWrap(true))
-				ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
-					percentField(locales.NotifyHealthMinLoss(), a.notifyHealthMinLoss, parseHealthMinLoss)
-					ui.Text("%").Style(mutedStyle, s.NoWrap(true))
-				})
-				squareSwitch(a.notifyHealth).Label(locales.NotifyHealth())
-			})
+			ui.Text(locales.GlobalSettingsHint).Style(mutedStyle)
+			healthNotifyRow(a.notifyHealth, a.notifyHealthMinLoss)
 			ui.Text(locales.NotifyHealthMinLossHint).Style(mutedStyle)
-			ui.Row().Style(settingRowStyle).Children(func() {
-				ui.Text(locales.NotifyStamina).Style(s.Grow(1))
-				ui.Text(locales.NotifyStaminaMinUse).Style(mutedStyle, s.NoWrap(true))
-				ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
-					percentField(locales.NotifyStaminaMinUse(), a.notifyStaminaMinUse, parseStaminaMinUse)
-					ui.Text("%").Style(mutedStyle, s.NoWrap(true))
-				})
-				squareSwitch(a.notifyStamina).Label(locales.NotifyStamina())
-			})
+			staminaNotifyRow(a.notifyStamina, a.notifyStaminaMinUse)
 			ui.Text(locales.NotifyStaminaMinUseHint).Style(mutedStyle)
 			switchRow(locales.NotifyPassive, a.notifyPassive)
 			switchRow(locales.NotifyPlaceable, a.notifyPlaceable)
@@ -368,6 +439,30 @@ func (a *App) notificationsTab() {
 				ui.Button(locales.TestNotification).Style(textButtonStyle).OnClick(a.testNotification)
 			})
 		})
+	})
+}
+
+func healthNotifyRow(on *ui.Signal[bool], minLoss *ui.Signal[float64]) {
+	ui.Row().Style(settingRowStyle).Children(func() {
+		ui.Text(locales.NotifyHealth).Style(s.Grow(1))
+		ui.Text(locales.NotifyHealthMinLoss).Style(mutedStyle, s.NoWrap(true))
+		ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+			percentField(locales.NotifyHealthMinLoss(), minLoss, parseHealthMinLoss)
+			ui.Text("%").Style(mutedStyle, s.NoWrap(true))
+		})
+		squareSwitch(on).Label(locales.NotifyHealth())
+	})
+}
+
+func staminaNotifyRow(on *ui.Signal[bool], minUse *ui.Signal[float64]) {
+	ui.Row().Style(settingRowStyle).Children(func() {
+		ui.Text(locales.NotifyStamina).Style(s.Grow(1))
+		ui.Text(locales.NotifyStaminaMinUse).Style(mutedStyle, s.NoWrap(true))
+		ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+			percentField(locales.NotifyStaminaMinUse(), minUse, parseStaminaMinUse)
+			ui.Text("%").Style(mutedStyle, s.NoWrap(true))
+		})
+		squareSwitch(on).Label(locales.NotifyStamina())
 	})
 }
 
@@ -443,6 +538,7 @@ func (a *App) appearanceTab() {
 		})
 
 		settingsGroup(locales.PlayerCardSection(), func() {
+			ui.Text(locales.GlobalSettingsHint).Style(mutedStyle)
 			switchRow(locales.ShowNotifyBadges, a.showNotifyBadges)
 			switchRow(locales.ShowHealth, a.showHealth)
 			switchRow(locales.ShowCurrentAction, a.showCurrent)

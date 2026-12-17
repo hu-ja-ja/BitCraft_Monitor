@@ -958,6 +958,66 @@ func (msgs Messages) AddedLabel() string {
 	return Catalog.Format(msgs.locale, "addedLabel", nil)
 }
 
+// AccountCustomBadge says "Custom"
+// in the language the app shows.
+func AccountCustomBadge() string {
+	return i18n.Say(func(l string) string { return In(l).AccountCustomBadge() })
+}
+
+// AccountCustomBadge says "Custom"
+// in the language of msgs.
+func (msgs Messages) AccountCustomBadge() string {
+	return Catalog.Format(msgs.locale, "accountCustomBadge", nil)
+}
+
+// AccountSettingsTrigger says "Notifications & display"
+// in the language the app shows.
+func AccountSettingsTrigger() string {
+	return i18n.Say(func(l string) string { return In(l).AccountSettingsTrigger() })
+}
+
+// AccountSettingsTrigger says "Notifications & display"
+// in the language of msgs.
+func (msgs Messages) AccountSettingsTrigger() string {
+	return Catalog.Format(msgs.locale, "accountSettingsTrigger", nil)
+}
+
+// AccountCustomSettings says "Use custom settings for this account"
+// in the language the app shows.
+func AccountCustomSettings() string {
+	return i18n.Say(func(l string) string { return In(l).AccountCustomSettings() })
+}
+
+// AccountCustomSettings says "Use custom settings for this account"
+// in the language of msgs.
+func (msgs Messages) AccountCustomSettings() string {
+	return Catalog.Format(msgs.locale, "accountCustomSettings", nil)
+}
+
+// AccountCustomSettingsHint says "Off follows the global settings. On uses notification and display settings just for this account."
+// in the language the app shows.
+func AccountCustomSettingsHint() string {
+	return i18n.Say(func(l string) string { return In(l).AccountCustomSettingsHint() })
+}
+
+// AccountCustomSettingsHint says "Off follows the global settings. On uses notification and display settings just for this account."
+// in the language of msgs.
+func (msgs Messages) AccountCustomSettingsHint() string {
+	return Catalog.Format(msgs.locale, "accountCustomSettingsHint", nil)
+}
+
+// GlobalSettingsHint says "Applies to accounts that do not use custom settings."
+// in the language the app shows.
+func GlobalSettingsHint() string {
+	return i18n.Say(func(l string) string { return In(l).GlobalSettingsHint() })
+}
+
+// GlobalSettingsHint says "Applies to accounts that do not use custom settings."
+// in the language of msgs.
+func (msgs Messages) GlobalSettingsHint() string {
+	return Catalog.Format(msgs.locale, "globalSettingsHint", nil)
+}
+
 // NotificationsSection says "Notification events"
 // in the language the app shows.
 func NotificationsSection() string {

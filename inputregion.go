@@ -25,11 +25,11 @@ func (a *App) applyLock(locked bool) {
 	a.scheduleRegion()
 }
 
-func (a *App) applyHeight(accs []bitcraft.AccountView, health, passive, placeables bool) {
+func (a *App) applyHeight(accs []bitcraft.AccountView) {
 	if a.overlay == nil {
 		return
 	}
-	h := desiredOverlayHeight(accs, health, passive, placeables, a.snap.Get().Static != int(bitcraft.StaticReady))
+	h := a.overlayHeight(accs, a.snap.Peek().Static != int(bitcraft.StaticReady))
 	if h == a.windowHeight {
 		return
 	}
@@ -38,7 +38,13 @@ func (a *App) applyHeight(accs []bitcraft.AccountView, health, passive, placeabl
 	a.scheduleRegion()
 }
 
-func desiredOverlayHeight(accs []bitcraft.AccountView, health, passive, placeables, footer bool) int {
+func (a *App) overlayHeight(accs []bitcraft.AccountView, footer bool) int {
+	return desiredOverlayHeight(accs, func(v bitcraft.AccountView) AccountDisplayPrefs {
+		return a.accountDisplayPeek(v.EntityID)
+	}, footer)
+}
+
+func desiredOverlayHeight(accs []bitcraft.AccountView, display func(bitcraft.AccountView) AccountDisplayPrefs, footer bool) int {
 	h := 34 + 16
 	if len(accs) == 0 {
 		h += noticePanelHeight + 8
@@ -49,14 +55,15 @@ func desiredOverlayHeight(accs []bitcraft.AccountView, health, passive, placeabl
 			h += 54 + 8
 			continue
 		}
+		d := display(v)
 		h += 70 + 54
-		if !health {
+		if !d.Health {
 			h -= 11
 		}
 		if len(v.Buffs) > 0 {
 			h += 10
 		}
-		if passive {
+		if d.Passive {
 			if n := len(v.Passive); n > 0 {
 				h += 20 + 34*min(n, 2)
 				if n > 2 {
@@ -64,7 +71,7 @@ func desiredOverlayHeight(accs []bitcraft.AccountView, health, passive, placeabl
 				}
 			}
 		}
-		if placeables {
+		if d.Placeables {
 			if n := len(v.Placeables); n > 0 {
 				h += 20 + 22*min(n, 2)
 				if n > 2 {

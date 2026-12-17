@@ -101,11 +101,15 @@ func (a *App) startSearch(q string) {
 }
 
 func (a *App) addPlayer(p bitcraft.Player) {
-	a.hub.AddAccount(p)
+	if a.hub.AddAccount(p) {
+		a.accountSignalsFor(p.EntityID.Uint64())
+		a.refreshNotifyBadges()
+	}
 }
 
 func (a *App) removePlayer(id uint64) {
 	delete(a.windowKeys, id)
+	a.deleteAccountSettings(id)
 	a.hub.RemoveAccount(id)
 }
 

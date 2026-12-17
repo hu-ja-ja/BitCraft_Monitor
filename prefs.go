@@ -72,7 +72,7 @@ func (a *App) applyPrefs(p, prev prefs) {
 	a.showPassive.Set(p.showPassive)
 	a.showPlaceables.Set(p.showPlaceables)
 	if p.showNotifyBadges != prev.showNotifyBadges {
-		a.setNotifyBadgesEnabled(p.showNotifyBadges)
+		a.refreshNotifyBadges()
 	}
 	if p.showPing != prev.showPing {
 		a.setPingInterval()
@@ -81,10 +81,11 @@ func (a *App) applyPrefs(p, prev prefs) {
 		a.gameLocale.Set(p.gameLocale)
 		a.hub.SetGameLocale(p.gameLocale)
 	}
+	a.syncInheritedAccountSettings()
 	a.persistPrefsSoon()
 	visible := visibleAccounts(a.snap.Peek().Accounts, p.hideOffline)
 	a.visible.Set(visible)
-	a.applyHeight(visible, p.showHealth, p.showPassive, p.showPlaceables)
+	a.applyHeight(visible)
 	a.refreshFetch()
 }
 
@@ -96,6 +97,16 @@ func (a *App) refreshFetch() {
 		Current:    a.showCurrent.Peek() || a.notifyActive.Peek(),
 		Passive:    a.showPassive.Peek() || a.notifyPassive.Peek(),
 		Placeables: a.showPlaceables.Peek() || a.notifyPlaceable.Peek(),
+	}
+	for _, s := range a.accountPrefs {
+		if !s.custom.Peek() {
+			continue
+		}
+		st := s.statePeek()
+		f.Health = f.Health || st.Display.Health || st.Notifications.Health
+		f.Current = f.Current || st.Display.Current || st.Notifications.Active
+		f.Passive = f.Passive || st.Display.Passive || st.Notifications.Passive
+		f.Placeables = f.Placeables || st.Display.Placeables || st.Notifications.Placeable
 	}
 	if a.hub != nil {
 		a.hub.SetFetch(f)

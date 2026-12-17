@@ -64,7 +64,8 @@ type App struct {
 	notifyTravel        *ui.Signal[bool]
 	notifyFocus         *ui.Signal[bool]
 
-	windowKeys map[uint64]*ui.Signal[string]
+	windowKeys   map[uint64]*ui.Signal[string]
+	accountPrefs map[uint64]*accountSignals
 
 	searchQuery   *ui.Signal[string]
 	searchResults *ui.Signal[[]bitcraft.Player]
@@ -96,14 +97,14 @@ type App struct {
 	searchLast    time.Time
 	searchPending string
 
-	travelPending  map[uint64]time.Time
-	healthMu       sync.Mutex
-	healthAlerted  map[uint64]bool
-	notifyMu       sync.Mutex
-	notifySeq      uint64
-	recentNotify   map[uint64][]recentNotify
-	notifyTick     *ui.Signal[int]
-	notifyBadgesOn atomic.Bool
+	travelPending map[uint64]time.Time
+	healthMu      sync.Mutex
+	healthAlerted map[uint64]bool
+	notifyMu      sync.Mutex
+	notifySeq     uint64
+	recentNotify  map[uint64][]recentNotify
+	badgeOn       map[uint64]bool
+	notifyTick    *ui.Signal[int]
 }
 
 func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
@@ -156,6 +157,7 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 		notifyTravel:        ui.NewSignal(c.Notifications.Travel),
 		notifyFocus:         ui.NewSignal(c.Notifications.FocusGame),
 		windowKeys:          map[uint64]*ui.Signal[string]{},
+		accountPrefs:        map[uint64]*accountSignals{},
 
 		searchQuery:   ui.NewSignal(""),
 		searchResults: ui.NewSignalFunc([]bitcraft.Player(nil), nil),
@@ -168,7 +170,10 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 		recentNotify:  map[uint64][]recentNotify{},
 		notifyTick:    ui.NewSignal(0),
 	}
-	a.setNotifyBadgesEnabled(c.Panel.ShowNotifyBadges)
+	for _, acc := range c.Accounts {
+		a.accountSignalsFor(acc.EntityID)
+	}
+	a.refreshNotifyBadges()
 	a.api = bitcraft.NewAPI(log)
 	a.hub = bitcraft.NewHub(a.api, log, cacheDir)
 	a.hub.SetPersist(func(accounts []bitcraft.Account) {
@@ -182,7 +187,7 @@ func (a *App) start() {
 	mygo.App.SetLocale(a.locale.Peek())
 	a.log.Info("notifications supported", "supported", mygo.NotificationsSupported())
 	cfg := a.cfg.Get()
-	height := desiredOverlayHeight(a.visible.Peek(), cfg.Panel.Health, cfg.Panel.ShowPassive, cfg.Panel.ShowPlaceables, true)
+	height := a.overlayHeight(a.visible.Peek(), true)
 	opts := mygo.WindowOptions{
 		Title:           locales.AppTitle(),
 		Width:           overlayWidth,
@@ -292,7 +297,7 @@ func (a *App) loop() {
 				a.syncSettingsAccounts(snap.Accounts)
 				a.visible.Set(visible)
 				a.keepBuffTip(visible)
-				a.applyHeight(visible, a.showHealth.Peek(), a.showPassive.Peek(), a.showPlaceables.Peek())
+				a.applyHeight(visible)
 				a.scheduleRegion()
 			})
 		}

@@ -124,7 +124,7 @@ func (a *App) allOfflineOverlay() {
 // clipped at the right edge before the buffs and region.
 func (a *App) notifyBadges(accountID uint64) {
 	ui.Show(func() bool {
-		if !a.showNotifyBadges.Get() {
+		if !a.accountDisplayFor(accountID).NotifyBadges {
 			return false
 		}
 		a.notifyTick.Get()
@@ -198,8 +198,9 @@ func (a *App) accountCard(v bitcraft.AccountView) {
 				return
 			}
 
+			display := func() AccountDisplayPrefs { return a.accountDisplayFor(v.EntityID) }
 			ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
-				ui.Show(func() bool { return a.showHealth.Get() }, func() {
+				ui.Show(func() bool { return display().Health }, func() {
 					ui.Text(locales.HealthLabel).Style(labelStyle)
 					ui.Text(fmtNum(v.Health) + " / " + fmtNum(v.MaxHealth)).Style(monoStyle)
 				})
@@ -208,15 +209,15 @@ func (a *App) accountCard(v bitcraft.AccountView) {
 				ui.Text(fmtNum(v.Stamina) + " / " + fmtNum(v.MaxStamina)).Style(monoStyle)
 			})
 			progressBar(v.Stamina, v.MaxStamina, cAccent)
-			ui.Show(func() bool { return a.showHealth.Get() }, func() {
+			ui.Show(func() bool { return display().Health }, func() {
 				progressBar(v.Health, v.MaxHealth, healthColor(v))
 			})
 
-			ui.Show(func() bool { return a.showCurrent.Get() && v.Current != nil }, func() {
+			ui.Show(func() bool { return display().Current && v.Current != nil }, func() {
 				currentActionView(v.Current)
 			})
 
-			ui.Show(func() bool { return a.showPassive.Get() && len(v.Passive) > 0 }, func() {
+			ui.Show(func() bool { return display().Passive && len(v.Passive) > 0 }, func() {
 				ui.Text(locales.PassiveLabel).Style(labelStyle)
 				for i, c := range v.Passive {
 					if i >= 2 {
@@ -229,7 +230,7 @@ func (a *App) accountCard(v bitcraft.AccountView) {
 				}
 			})
 
-			ui.Show(func() bool { return a.showPlaceables.Get() && len(v.Placeables) > 0 }, func() {
+			ui.Show(func() bool { return display().Placeables && len(v.Placeables) > 0 }, func() {
 				ui.Text(locales.PlaceablesLabel()).Style(labelStyle)
 				for i, p := range v.Placeables {
 					if i >= 2 {
@@ -246,9 +247,10 @@ func (a *App) accountCard(v bitcraft.AccountView) {
 				ui.Text(locales.WalkingLabel).Style(labelStyle)
 			} else {
 				ui.Show(func() bool {
-					return (v.Current == nil || !a.showCurrent.Get()) &&
-						(len(v.Passive) == 0 || !a.showPassive.Get()) &&
-						(len(v.Placeables) == 0 || !a.showPlaceables.Get())
+					d := display()
+					return (v.Current == nil || !d.Current) &&
+						(len(v.Passive) == 0 || !d.Passive) &&
+						(len(v.Placeables) == 0 || !d.Placeables)
 				}, func() {
 					ui.Text(locales.Idle).Style(faintStyle)
 				})

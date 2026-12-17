@@ -1,0 +1,211 @@
+package main
+
+import (
+	"github.com/egoist/mygo/ui"
+)
+
+// accountSignals holds one account's editable settings and panel state.
+type accountSignals struct {
+	open *ui.Signal[bool]
+
+	custom           *ui.Signal[bool]
+	notifyStamina    *ui.Signal[bool]
+	notifyStaminaMin *ui.Signal[float64]
+	notifyHealth     *ui.Signal[bool]
+	notifyHealthMin  *ui.Signal[float64]
+	notifyPassive    *ui.Signal[bool]
+	notifyPlaceable  *ui.Signal[bool]
+	notifyActive     *ui.Signal[bool]
+	notifyTravel     *ui.Signal[bool]
+	showHealth       *ui.Signal[bool]
+	showCurrent      *ui.Signal[bool]
+	showPassive      *ui.Signal[bool]
+	showPlaceables   *ui.Signal[bool]
+	showNotifyBadges *ui.Signal[bool]
+}
+
+// accountSettingsState is what an account's settings watch compares.
+type accountSettingsState struct {
+	custom bool
+	AccountSettings
+}
+
+func newAccountSignals(custom bool, v AccountSettings) *accountSignals {
+	v = clampAccountSettings(v)
+	return &accountSignals{
+		open:             ui.NewSignal(false),
+		custom:           ui.NewSignal(custom),
+		notifyStamina:    ui.NewSignal(v.Notifications.Stamina),
+		notifyStaminaMin: ui.NewSignal(v.Notifications.StaminaMinUse),
+		notifyHealth:     ui.NewSignal(v.Notifications.Health),
+		notifyHealthMin:  ui.NewSignal(v.Notifications.HealthMinLoss),
+		notifyPassive:    ui.NewSignal(v.Notifications.Passive),
+		notifyPlaceable:  ui.NewSignal(v.Notifications.Placeable),
+		notifyActive:     ui.NewSignal(v.Notifications.Active),
+		notifyTravel:     ui.NewSignal(v.Notifications.Travel),
+		showHealth:       ui.NewSignal(v.Display.Health),
+		showCurrent:      ui.NewSignal(v.Display.Current),
+		showPassive:      ui.NewSignal(v.Display.Passive),
+		showPlaceables:   ui.NewSignal(v.Display.Placeables),
+		showNotifyBadges: ui.NewSignal(v.Display.NotifyBadges),
+	}
+}
+
+func (s *accountSignals) state() accountSettingsState {
+	return accountSettingsState{
+		custom: s.custom.Get(),
+		AccountSettings: AccountSettings{
+			Notifications: AccountNotificationPrefs{
+				Stamina:       s.notifyStamina.Get(),
+				StaminaMinUse: s.notifyStaminaMin.Get(),
+				Health:        s.notifyHealth.Get(),
+				HealthMinLoss: s.notifyHealthMin.Get(),
+				Passive:       s.notifyPassive.Get(),
+				Placeable:     s.notifyPlaceable.Get(),
+				Active:        s.notifyActive.Get(),
+				Travel:        s.notifyTravel.Get(),
+			},
+			Display: AccountDisplayPrefs{
+				Health:       s.showHealth.Get(),
+				Current:      s.showCurrent.Get(),
+				Passive:      s.showPassive.Get(),
+				Placeables:   s.showPlaceables.Get(),
+				NotifyBadges: s.showNotifyBadges.Get(),
+			},
+		},
+	}
+}
+
+func (s *accountSignals) statePeek() accountSettingsState {
+	return ui.Untrack(s.state)
+}
+
+// load replaces the editable values, keeping whether custom settings are on.
+func (s *accountSignals) load(v AccountSettings) {
+	v = clampAccountSettings(v)
+	s.notifyStamina.Set(v.Notifications.Stamina)
+	s.notifyStaminaMin.Set(v.Notifications.StaminaMinUse)
+	s.notifyHealth.Set(v.Notifications.Health)
+	s.notifyHealthMin.Set(v.Notifications.HealthMinLoss)
+	s.notifyPassive.Set(v.Notifications.Passive)
+	s.notifyPlaceable.Set(v.Notifications.Placeable)
+	s.notifyActive.Set(v.Notifications.Active)
+	s.notifyTravel.Set(v.Notifications.Travel)
+	s.showHealth.Set(v.Display.Health)
+	s.showCurrent.Set(v.Display.Current)
+	s.showPassive.Set(v.Display.Passive)
+	s.showPlaceables.Set(v.Display.Placeables)
+	s.showNotifyBadges.Set(v.Display.NotifyBadges)
+}
+
+// accountSignalsFor returns id's editable settings, seeded from its saved
+// custom settings or from the globals on first use.
+func (a *App) accountSignalsFor(id uint64) *accountSignals {
+	if s, ok := a.accountPrefs[id]; ok {
+		return s
+	}
+	cfg := a.cfg.Get()
+	if saved, ok := cfg.AccountPrefs[id]; ok {
+		s := newAccountSignals(true, saved)
+		a.accountPrefs[id] = s
+		return s
+	}
+	s := newAccountSignals(false, a.globalAccountSettingsPeek())
+	a.accountPrefs[id] = s
+	return s
+}
+
+func (a *App) globalAccountSettingsPeek() AccountSettings {
+	return AccountSettings{
+		Notifications: AccountNotificationPrefs{
+			Stamina:       a.notifyStamina.Peek(),
+			StaminaMinUse: a.notifyStaminaMinUse.Peek(),
+			Health:        a.notifyHealth.Peek(),
+			HealthMinLoss: a.notifyHealthMinLoss.Peek(),
+			Passive:       a.notifyPassive.Peek(),
+			Placeable:     a.notifyPlaceable.Peek(),
+			Active:        a.notifyActive.Peek(),
+			Travel:        a.notifyTravel.Peek(),
+		},
+		Display: AccountDisplayPrefs{
+			Health:       a.showHealth.Peek(),
+			Current:      a.showCurrent.Peek(),
+			Passive:      a.showPassive.Peek(),
+			Placeables:   a.showPlaceables.Peek(),
+			NotifyBadges: a.showNotifyBadges.Peek(),
+		},
+	}
+}
+
+// applyAccountSettings saves id's settings and updates what the overlay
+// fetches and shows. Custom settings off removes the saved override.
+func (a *App) applyAccountSettings(id uint64, s *accountSignals) {
+	var next *AccountSettings
+	if st := s.statePeek(); st.custom {
+		v := clampAccountSettings(st.AccountSettings)
+		next = &v
+	}
+	a.cfg.Update(func(c *Config) { c.setAccountPrefs(id, next) })
+	a.refreshFetch()
+	a.applyHeight(a.visible.Peek())
+	a.refreshNotifyBadges()
+}
+
+func (a *App) deleteAccountSettings(id uint64) {
+	delete(a.accountPrefs, id)
+	a.cfg.Update(func(c *Config) { c.setAccountPrefs(id, nil) })
+	a.notifyMu.Lock()
+	delete(a.recentNotify, id)
+	a.notifyMu.Unlock()
+	a.refreshFetch()
+	a.refreshNotifyBadges()
+}
+
+// accountDisplayFor returns id's effective card display settings, following
+// the global switches unless the account uses custom settings.
+func (a *App) accountDisplayFor(id uint64) AccountDisplayPrefs {
+	s := a.accountSignalsFor(id)
+	if !s.custom.Get() {
+		return AccountDisplayPrefs{
+			Health:       a.showHealth.Get(),
+			Current:      a.showCurrent.Get(),
+			Passive:      a.showPassive.Get(),
+			Placeables:   a.showPlaceables.Get(),
+			NotifyBadges: a.showNotifyBadges.Get(),
+		}
+	}
+	return AccountDisplayPrefs{
+		Health:       s.showHealth.Get(),
+		Current:      s.showCurrent.Get(),
+		Passive:      s.showPassive.Get(),
+		Placeables:   s.showPlaceables.Get(),
+		NotifyBadges: s.showNotifyBadges.Get(),
+	}
+}
+
+func (a *App) accountDisplayPeek(id uint64) AccountDisplayPrefs {
+	return ui.Untrack(func() AccountDisplayPrefs { return a.accountDisplayFor(id) })
+}
+
+// syncInheritedAccountSettings keeps accounts without custom settings in step
+// with the global values, so turning custom settings on starts from them.
+func (a *App) syncInheritedAccountSettings() {
+	g := a.globalAccountSettingsPeek()
+	for _, s := range a.accountPrefs {
+		if !s.custom.Peek() {
+			s.load(g)
+		}
+	}
+}
+
+// refreshNotifyBadges updates which accounts record badges and drops stored
+// badges for accounts whose effective setting no longer shows them.
+func (a *App) refreshNotifyBadges() {
+	on := make(map[uint64]bool)
+	for id := range a.accountPrefs {
+		if a.accountDisplayPeek(id).NotifyBadges {
+			on[id] = true
+		}
+	}
+	a.setBadgeAccounts(on)
+}

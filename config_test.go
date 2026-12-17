@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/hu-ja-ja/BitCraft_Monitor/internal/bitcraft"
@@ -212,6 +213,53 @@ func TestSettingsFocusGameDefaultsAndRoundTrip(t *testing.T) {
 	s.SetAccounts([]bitcraft.Account{{EntityID: 42, Username: "A", Region: 12, WindowKey: "bitcraft1"}})
 	if got := loadSettings(path, testLogger()).Get().Accounts[0].WindowKey; got != "bitcraft1" {
 		t.Fatalf("window_key round trip = %q", got)
+	}
+}
+
+func TestSettingsAccountPrefs(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	s := loadSettings(path, testLogger())
+	s.Update(func(c *Config) {
+		v := AccountSettings{
+			Notifications: AccountNotificationPrefs{Health: true, HealthMinLoss: 150, Stamina: false, StaminaMinUse: -5},
+			Display:       AccountDisplayPrefs{Health: false, Current: true, Passive: false, Placeables: true, NotifyBadges: false},
+		}
+		c.setAccountPrefs(42, &v)
+	})
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if i := strings.Index(string(raw), `"account_prefs"`); i < 0 || strings.Contains(string(raw)[i:], `"focus_game"`) {
+		t.Fatalf("account prefs serialize the global click action: %s", raw)
+	}
+	c := loadSettings(path, testLogger()).Get()
+	v, ok := c.AccountPrefs[42]
+	if !ok || v.Notifications.HealthMinLoss != 100 || v.Notifications.StaminaMinUse != 0 {
+		t.Fatalf("account thresholds = %+v, ok = %v", v, ok)
+	}
+	if v.Notifications.Health != true || v.Notifications.Stamina || v.Display.Health || !v.Display.Current || !v.Display.Placeables || v.Display.NotifyBadges {
+		t.Fatalf("account settings round trip = %+v", v)
+	}
+	if !c.Notifications.Health || c.Notifications.HealthMinLoss != 1 {
+		t.Fatalf("global notifications changed by account settings: %+v", c.Notifications)
+	}
+	if got := c.accountNotificationPrefs(42).HealthMinLoss; got != 100 {
+		t.Fatalf("custom health min loss = %v", got)
+	}
+	if got := c.accountNotificationPrefs(7).HealthMinLoss; got != 1 {
+		t.Fatalf("global fallback health min loss = %v", got)
+	}
+
+	before := c.AccountPrefs
+	s = loadSettings(path, testLogger())
+	s.Update(func(c *Config) { c.setAccountPrefs(42, nil) })
+	c = loadSettings(path, testLogger()).Get()
+	if _, ok := c.AccountPrefs[42]; ok {
+		t.Fatalf("removed account settings still present: %+v", c.AccountPrefs)
+	}
+	if len(before) != 1 {
+		t.Fatalf("previous snapshot map was mutated: %+v", before)
 	}
 }
 

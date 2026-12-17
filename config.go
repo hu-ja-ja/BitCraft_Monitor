@@ -18,11 +18,41 @@ import (
 
 // Config is the persisted user configuration.
 type Config struct {
-	Accounts      []bitcraft.Account `json:"accounts"`
-	Notifications NotificationPrefs  `json:"notifications"`
-	Panel         PanelPrefs         `json:"panel"`
-	Locale        string             `json:"locale"`
-	GameLocale    string             `json:"game_locale"`
+	Accounts      []bitcraft.Account         `json:"accounts"`
+	Notifications NotificationPrefs          `json:"notifications"`
+	Panel         PanelPrefs                 `json:"panel"`
+	AccountPrefs  map[uint64]AccountSettings `json:"account_prefs,omitempty"`
+	Locale        string                     `json:"locale"`
+	GameLocale    string                     `json:"game_locale"`
+}
+
+// AccountDisplayPrefs is one account's player card display settings.
+type AccountDisplayPrefs struct {
+	Health       bool `json:"health"`
+	Current      bool `json:"show_current"`
+	Passive      bool `json:"show_passive"`
+	Placeables   bool `json:"show_placeables"`
+	NotifyBadges bool `json:"show_notify_badges"`
+}
+
+// AccountNotificationPrefs is one account's notification event settings. The
+// notification click action stays global in NotificationPrefs.FocusGame.
+type AccountNotificationPrefs struct {
+	Stamina       bool    `json:"stamina"`
+	StaminaMinUse float64 `json:"stamina_min_use"`
+	Health        bool    `json:"health"`
+	HealthMinLoss float64 `json:"health_min_loss"`
+	Passive       bool    `json:"passive"`
+	Placeable     bool    `json:"placeable"`
+	Active        bool    `json:"active"`
+	Travel        bool    `json:"travel"`
+}
+
+// AccountSettings are the notification and display settings one account uses
+// instead of the global ones. Its presence in AccountPrefs turns them on.
+type AccountSettings struct {
+	Notifications AccountNotificationPrefs `json:"notifications"`
+	Display       AccountDisplayPrefs      `json:"display"`
 }
 
 // NotificationPrefs lets each notification kind be turned off.
@@ -51,6 +81,58 @@ type PanelPrefs struct {
 	ShowPassive      bool    `json:"show_passive"`
 	ShowPlaceables   bool    `json:"show_placeables"`
 	ShowNotifyBadges bool    `json:"show_notify_badges"`
+}
+
+// accountNotificationPrefs returns id's custom notification settings, or the
+// global ones when the account does not use custom settings.
+func (c Config) accountNotificationPrefs(id uint64) AccountNotificationPrefs {
+	if s, ok := c.AccountPrefs[id]; ok {
+		return s.Notifications
+	}
+	g := c.Notifications
+	return AccountNotificationPrefs{
+		Stamina:       g.Stamina,
+		StaminaMinUse: g.StaminaMinUse,
+		Health:        g.Health,
+		HealthMinLoss: g.HealthMinLoss,
+		Passive:       g.Passive,
+		Placeable:     g.Placeable,
+		Active:        g.Active,
+		Travel:        g.Travel,
+	}
+}
+
+// setAccountPrefs replaces id's custom settings, or removes them when v is
+// nil. The map is copied so readers holding a Config keep a stable snapshot.
+func (c *Config) setAccountPrefs(id uint64, v *AccountSettings) {
+	if v == nil {
+		if _, ok := c.AccountPrefs[id]; !ok {
+			return
+		}
+		next := make(map[uint64]AccountSettings, len(c.AccountPrefs)-1)
+		for k, s := range c.AccountPrefs {
+			if k != id {
+				next[k] = s
+			}
+		}
+		c.AccountPrefs = next
+		return
+	}
+	if old, ok := c.AccountPrefs[id]; ok && old == *v {
+		return
+	}
+	next := make(map[uint64]AccountSettings, len(c.AccountPrefs)+1)
+	for k, s := range c.AccountPrefs {
+		next[k] = s
+	}
+	next[id] = *v
+	c.AccountPrefs = next
+}
+
+func clampAccountSettings(v AccountSettings) AccountSettings {
+	v.Notifications.StaminaMinUse = clampStaminaMinUse(v.Notifications.StaminaMinUse)
+	v.Notifications.HealthMinLoss = clampHealthMinLoss(v.Notifications.HealthMinLoss)
+	return v
 }
 
 func defaultConfig() Config {
@@ -112,6 +194,9 @@ func loadSettings(path string, log *slog.Logger) *settingsStore {
 	}
 	s.cfg.Notifications.StaminaMinUse = clampStaminaMinUse(s.cfg.Notifications.StaminaMinUse)
 	s.cfg.Notifications.HealthMinLoss = clampHealthMinLoss(s.cfg.Notifications.HealthMinLoss)
+	for id, v := range s.cfg.AccountPrefs {
+		s.cfg.AccountPrefs[id] = clampAccountSettings(v)
+	}
 	return s
 }
 
