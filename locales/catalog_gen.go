@@ -946,6 +946,42 @@ func (msgs Messages) RemoveAction() string {
 	return Catalog.Format(msgs.locale, "removeAction", nil)
 }
 
+// CancelAction says "Cancel"
+// in the language the app shows.
+func CancelAction() string {
+	return i18n.Say(func(l string) string { return In(l).CancelAction() })
+}
+
+// CancelAction says "Cancel"
+// in the language of msgs.
+func (msgs Messages) CancelAction() string {
+	return Catalog.Format(msgs.locale, "cancelAction", nil)
+}
+
+// RemoveAccountTitle says "Remove account?"
+// in the language the app shows.
+func RemoveAccountTitle() string {
+	return i18n.Say(func(l string) string { return In(l).RemoveAccountTitle() })
+}
+
+// RemoveAccountTitle says "Remove account?"
+// in the language of msgs.
+func (msgs Messages) RemoveAccountTitle() string {
+	return Catalog.Format(msgs.locale, "removeAccountTitle", nil)
+}
+
+// RemoveAccountMessage says "“{name}” is removed from the list, and this account's custom settings are deleted."
+// in the language the app shows.
+func RemoveAccountMessage(name string) string {
+	return i18n.Say(func(l string) string { return In(l).RemoveAccountMessage(name) })
+}
+
+// RemoveAccountMessage says "“{name}” is removed from the list, and this account's custom settings are deleted."
+// in the language of msgs.
+func (msgs Messages) RemoveAccountMessage(name string) string {
+	return Catalog.Format(msgs.locale, "removeAccountMessage", map[string]any{"name": name})
+}
+
 // AddedLabel says "Added"
 // in the language the app shows.
 func AddedLabel() string {

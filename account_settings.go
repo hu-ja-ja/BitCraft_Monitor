@@ -6,7 +6,8 @@ import (
 
 // accountSignals holds one account's editable settings and panel state.
 type accountSignals struct {
-	open *ui.Signal[bool]
+	open          *ui.Signal[bool]
+	confirmRemove *ui.Signal[bool]
 
 	custom           *ui.Signal[bool]
 	notifyStamina    *ui.Signal[bool]
@@ -34,6 +35,7 @@ func newAccountSignals(custom bool, v AccountSettings) *accountSignals {
 	v = clampAccountSettings(v)
 	return &accountSignals{
 		open:             ui.NewSignal(false),
+		confirmRemove:    ui.NewSignal(false),
 		custom:           ui.NewSignal(custom),
 		notifyStamina:    ui.NewSignal(v.Notifications.Stamina),
 		notifyStaminaMin: ui.NewSignal(v.Notifications.StaminaMinUse),

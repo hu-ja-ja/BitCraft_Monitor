@@ -410,7 +410,28 @@ func (a *App) settingsAccountRow(v settingsAccount) {
 				)
 			})
 			ui.Text(regionText(v.Region, v.RegionName)).Style(mutedStyle, s.NoWrap(true))
-			iconButton(iconTrash, locales.RemoveAction(), func() { a.removePlayer(v.EntityID) })
+			iconButton(iconTrash, locales.RemoveAction(), func() { st.confirmRemove.Set(true) })
+			ui.Dialog(st.confirmRemove, func(panel ui.Element) {
+				panel.Label(locales.RemoveAccountTitle()).Style(
+					s.Width(320), s.Padding(16), s.Gap(10), s.Radius(0),
+					s.Background(cPanel), s.BorderWidth(1), s.BorderColor(cBorder),
+				)
+				ui.Text(locales.RemoveAccountTitle()).Style(s.FontSize(13), s.FontWeight(s.Bold))
+				ui.Text(locales.RemoveAccountMessage(v.Username)).Style(mutedStyle)
+				ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+					ui.Button(locales.CancelAction()).Style(textButtonStyle).OnClick(func() {
+						st.confirmRemove.Set(false)
+					})
+					ui.Button(locales.RemoveAction()).Style(
+						textButtonStyle, s.TextColor(cDanger),
+						s.BorderColor(s.RGBA(255, 96, 96, 0.45)),
+						s.Hover(s.Background(s.RGBA(255, 96, 96, 0.12)), s.BorderColor(cDanger)),
+					).OnClick(func() {
+						st.confirmRemove.Set(false)
+						a.removePlayer(v.EntityID)
+					})
+				})
+			})
 		})
 		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 			help := ui.Row().Style(s.Gap(4), s.Align(s.Center), s.NoShrink(true))
