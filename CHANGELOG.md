@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.3.0
+
+- Add HP decrease notifications.
+- Improve stamina refill notifications.
+- Show notification history on player cards.
+- Allow notification and display settings to be customized per account.
+- Toggle current action, passive crafts and placeables in the overlay.
+- Reorganize notification and display settings into clearer sections.
+- Stop subscribing to relay data that is no longer needed by the enabled
+  display options.
+
 ## 0.2.0
 
 - Show progress and completion notifications for construction and terraforming.
