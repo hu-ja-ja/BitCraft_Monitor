@@ -302,6 +302,27 @@ func TestPlaceableGrown(t *testing.T) {
 	if len(ev) != 1 || ev[0].Kind != EventPlaceableGrown || ev[0].Count != 2 {
 		t.Fatalf("batched events = %+v", ev)
 	}
+
+	// SpacetimeDB commits the scheduled reducer (placeable delete) before
+	// the scheduler's timer row delete, as two transactions.
+	s, b = setup(now.Add(-time.Second), false)
+	ev = DetectEvents(s.Apply(relay.Batch{Tables: []relay.TableUpdate{b.Tables[0]}}), s, &Static{}, tracked, now)
+	if len(ev) != 1 || ev[0].Kind != EventPlaceableGrown || ev[0].PlaceableID != 10 || ev[0].Count != 1 {
+		t.Fatalf("placeable delete first events = %+v", ev)
+	}
+	if ev := DetectEvents(s.Apply(relay.Batch{Tables: []relay.TableUpdate{b.Tables[1]}}), s, &Static{}, tracked, now); len(ev) != 0 {
+		t.Fatalf("timer delete after placeable events = %+v", ev)
+	}
+
+	// If the timer delete comes first, the store still has the placeable row.
+	s, b = setup(now.Add(-time.Second), false)
+	ev = DetectEvents(s.Apply(relay.Batch{Tables: []relay.TableUpdate{b.Tables[1]}}), s, &Static{}, tracked, now)
+	if len(ev) != 1 || ev[0].Kind != EventPlaceableGrown || ev[0].PlaceableID != 10 {
+		t.Fatalf("timer delete first events = %+v", ev)
+	}
+	if ev := DetectEvents(s.Apply(relay.Batch{Tables: []relay.TableUpdate{b.Tables[0]}}), s, &Static{}, tracked, now); len(ev) != 0 {
+		t.Fatalf("placeable delete after timer events = %+v", ev)
+	}
 }
 
 func TestCraftDone(t *testing.T) {

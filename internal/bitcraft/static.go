@@ -56,18 +56,21 @@ type Buff struct {
 
 // Static is the game data downloaded from the relay's desc tables.
 type Static struct {
-	FetchedAt     time.Time            `json:"fetched_at"`
-	Recipes       map[int]Recipe       `json:"recipes"`
-	Items         map[int]string       `json:"items"`
-	Cargo         map[int]string       `json:"cargo"`
-	Buildings     map[int]string       `json:"buildings"`
-	Placeables    map[int]string       `json:"placeables"`
-	Resources     map[int]Resource     `json:"resources"`
-	Buffs         map[int]Buff         `json:"buffs"`
-	Enemies       map[int]string       `json:"enemies"`
-	StatNames     map[int]string       `json:"stat_names"`
-	Constructions map[int]Construction `json:"constructions"`
-	Terraforms    map[int]int          `json:"terraforms"`
+	FetchedAt  time.Time      `json:"fetched_at"`
+	Recipes    map[int]Recipe `json:"recipes"`
+	Items      map[int]string `json:"items"`
+	Cargo      map[int]string `json:"cargo"`
+	Buildings  map[int]string `json:"buildings"`
+	Placeables map[int]string `json:"placeables"`
+	// PlaceableGrowth maps a placeable id to whether its growth ends in
+	// another placeable. False means it only disappears when the timer ends.
+	PlaceableGrowth map[int]bool         `json:"placeable_growth"`
+	Resources       map[int]Resource     `json:"resources"`
+	Buffs           map[int]Buff         `json:"buffs"`
+	Enemies         map[int]string       `json:"enemies"`
+	StatNames       map[int]string       `json:"stat_names"`
+	Constructions   map[int]Construction `json:"constructions"`
+	Terraforms      map[int]int          `json:"terraforms"`
 	// Parts records when each independently fetched group was refreshed.
 	Parts map[string]time.Time `json:"parts,omitempty"`
 }
@@ -100,11 +103,15 @@ var staticParts = []staticPart{
 		Queries: []string{
 			"SELECT * FROM building_desc",
 			"SELECT * FROM placeable_desc",
+			"SELECT * FROM placeable_growth_desc",
 		},
-		Has: func(s *Static) bool { return s != nil && len(s.Buildings) > 0 && len(s.Placeables) > 0 },
+		Has: func(s *Static) bool {
+			return s != nil && len(s.Buildings) > 0 && len(s.Placeables) > 0 && len(s.PlaceableGrowth) > 0
+		},
 		Merge: func(dst, src *Static) {
 			dst.Buildings = src.Buildings
 			dst.Placeables = src.Placeables
+			dst.PlaceableGrowth = src.PlaceableGrowth
 		},
 	},
 	{
@@ -152,18 +159,19 @@ const staticPartMaxAge = 24 * time.Hour
 // newStatic returns a static cache with every map initialized.
 func newStatic() *Static {
 	return &Static{
-		Recipes:       map[int]Recipe{},
-		Items:         map[int]string{},
-		Cargo:         map[int]string{},
-		Buildings:     map[int]string{},
-		Placeables:    map[int]string{},
-		Resources:     map[int]Resource{},
-		Buffs:         map[int]Buff{},
-		Enemies:       map[int]string{},
-		StatNames:     map[int]string{},
-		Constructions: map[int]Construction{},
-		Terraforms:    map[int]int{},
-		Parts:         map[string]time.Time{},
+		Recipes:         map[int]Recipe{},
+		Items:           map[int]string{},
+		Cargo:           map[int]string{},
+		Buildings:       map[int]string{},
+		Placeables:      map[int]string{},
+		PlaceableGrowth: map[int]bool{},
+		Resources:       map[int]Resource{},
+		Buffs:           map[int]Buff{},
+		Enemies:         map[int]string{},
+		StatNames:       map[int]string{},
+		Constructions:   map[int]Construction{},
+		Terraforms:      map[int]int{},
+		Parts:           map[string]time.Time{},
 	}
 }
 
@@ -317,6 +325,17 @@ func (s *Static) PlaceableName(id int) string {
 		return ""
 	}
 	return s.Placeables[id]
+}
+
+// PlaceableExpires reports whether a placeable disappears when its growth
+// timer ends instead of turning into another placeable. Unknown ids keep the
+// growth wording.
+func (s *Static) PlaceableExpires(id int) bool {
+	if s == nil {
+		return false
+	}
+	grows, ok := s.PlaceableGrowth[id]
+	return ok && !grows
 }
 
 // Construction returns a building construction recipe.

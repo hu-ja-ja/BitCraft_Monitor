@@ -360,6 +360,28 @@ func TestNotifyBadgesFollowPerAccountSetting(t *testing.T) {
 	}
 }
 
+func TestPlaceableNotice(t *testing.T) {
+	lang := "ja"
+	i18n.SetLocaleFunc(func() string { return lang })
+	t.Cleanup(func() { i18n.SetLocaleFunc(nil) })
+	st := &bitcraft.Static{
+		Placeables:      map[int]string{10: "基本のルアー", 20: "トマト"},
+		PlaceableGrowth: map[int]bool{10: false, 20: true},
+	}
+	kind, body := placeableNotice(st, bitcraft.Event{PlaceableID: 10, Count: 1}, "HUJAJA")
+	if kind != notifyPlaceableGone || body != "HUJAJA: 基本のルアー が消滅しました" {
+		t.Fatalf("gone notice = %d %q", kind, body)
+	}
+	kind, body = placeableNotice(st, bitcraft.Event{PlaceableID: 10, Count: 2}, "HUJAJA")
+	if kind != notifyPlaceableGone || body != "HUJAJA: 基本のルアー が 2 件消滅しました" {
+		t.Fatalf("gone many notice = %d %q", kind, body)
+	}
+	kind, body = placeableNotice(st, bitcraft.Event{PlaceableID: 20, Count: 1}, "HUJAJA")
+	if kind != notifyPlaceable || body != "HUJAJA: トマト の成長が完了しました" {
+		t.Fatalf("growth notice = %d %q", kind, body)
+	}
+}
+
 func TestTravelDue(t *testing.T) {
 	now := time.Now()
 	account := func(travel *bitcraft.Travel) bitcraft.AccountView {

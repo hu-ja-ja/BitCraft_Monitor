@@ -63,6 +63,7 @@ type detector struct {
 	placeableRows map[uint64]relay.Row
 	passive       map[[2]uint64]*passiveCandidate
 	placeables    map[placeableKey]int
+	grown         map[uint64]bool
 	events        []Event
 }
 
@@ -78,6 +79,7 @@ func DetectEvents(changes []Change, st *Store, static *Static, tracked map[uint6
 		placeableRows: placeableRowsOf(changes),
 		passive:       map[[2]uint64]*passiveCandidate{},
 		placeables:    map[placeableKey]int{},
+		grown:         map[uint64]bool{},
 	}
 	for _, ch := range changes {
 		switch ch.Table {
@@ -85,6 +87,8 @@ func DetectEvents(changes []Change, st *Store, static *Static, tracked map[uint6
 			d.stamina(ch)
 		case "passive_craft_state":
 			d.passiveCraft(ch)
+		case "placeable_state":
+			d.placeable(ch)
 		case "placeable_growth_timer":
 			d.placeableTimer(ch)
 		case "progressive_action_state":
@@ -208,6 +212,40 @@ func (d *detector) passiveCraft(ch Change) {
 	}
 }
 
+// placeable reports a grown placeable when its row is deleted. SpacetimeDB
+// deletes the scheduled timer row in a separate transaction after the
+// reducer, so the placeable row is already gone by the time the timer delete
+// arrives; this side is the one that sees the placeable and its timer.
+func (d *detector) placeable(ch Change) {
+	if ch.After != nil || ch.Before == nil {
+		return
+	}
+	entityID, ok := relay.ToUint64(ch.Before["entity_id"])
+	if !ok {
+		entityID = ch.Key
+	}
+	d.reportGrown(entityID, ch.Before, d.timerFor(entityID))
+}
+
+// timerFor returns the growth timer for entityID: the Before row when the
+// timer is deleted in this transaction, otherwise the row still in the store.
+func (d *detector) timerFor(entityID uint64) relay.Row {
+	for _, ch := range d.changes {
+		if ch.Table != "placeable_growth_timer" || ch.Before == nil {
+			continue
+		}
+		if id, ok := relay.ToUint64(ch.Before["entity_id"]); ok && id == entityID {
+			return ch.Before
+		}
+	}
+	for _, row := range d.st.Rows("placeable_growth_timer") {
+		if id, ok := relay.ToUint64(row["entity_id"]); ok && id == entityID {
+			return row
+		}
+	}
+	return nil
+}
+
 func (d *detector) placeableTimer(ch Change) {
 	if ch.After != nil || ch.Before == nil {
 		return
@@ -216,23 +254,30 @@ func (d *detector) placeableTimer(ch Change) {
 	if !ok {
 		return
 	}
-	micros, ok := scheduleAtMicros(ch.Before["scheduled_at"])
-	if !ok || d.now.Before(time.UnixMicro(micros)) {
-		return
-	}
 	row := d.placeableRows[entityID]
 	if row == nil {
 		if r, ok := d.st.Row("placeable_state", entityID); ok {
 			row = r
 		}
 	}
-	if row == nil {
+	d.reportGrown(entityID, row, ch.Before)
+}
+
+// reportGrown counts a placeable whose growth timer is due and whose row is
+// visible from either side of the transaction, once per entity.
+func (d *detector) reportGrown(entityID uint64, row, timer relay.Row) {
+	if d.grown[entityID] || row == nil || timer == nil {
+		return
+	}
+	micros, ok := scheduleAtMicros(timer["scheduled_at"])
+	if !ok || d.now.Before(time.UnixMicro(micros)) {
 		return
 	}
 	owner, _ := relay.ToUint64(row["owner_entity_id"])
 	if !d.tracked[owner] {
 		return
 	}
+	d.grown[entityID] = true
 	placeableID, _ := relay.ToInt(row["placeable_id"])
 	d.placeables[placeableKey{account: owner, placeableID: placeableID}]++
 }

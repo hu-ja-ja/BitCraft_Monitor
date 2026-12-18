@@ -19,6 +19,7 @@ const (
 	notifyHealth
 	notifyPassive
 	notifyPlaceable
+	notifyPlaceableGone
 	notifyActive
 	notifyTravel
 )
@@ -46,6 +47,8 @@ func notifyTitle(kind notifyKind) string {
 		return locales.NotifyPassiveTitle()
 	case notifyPlaceable:
 		return locales.NotifyPlaceableTitle()
+	case notifyPlaceableGone:
+		return locales.NotifyPlaceableGoneTitle()
 	case notifyActive:
 		return locales.NotifyActiveTitle()
 	case notifyTravel:
@@ -200,15 +203,9 @@ func (a *App) onEvents(events []bitcraft.Event) {
 			if !np.Placeable {
 				continue
 			}
-			placeable := placeableName(st, e.PlaceableID)
+			kind, body := placeableNotice(st, e, name)
 			id := "bc/placeable/" + strconv.FormatUint(e.AccountID, 10) + "/" + strconv.Itoa(e.PlaceableID)
-			if e.Count > 1 {
-				a.notify(id, notifyPlaceable,
-					locales.NotifyPlaceableBodyMany(name, placeable, e.Count), e.AccountID)
-			} else {
-				a.notify(id, notifyPlaceable,
-					locales.NotifyPlaceableBodyOne(name, placeable), e.AccountID)
-			}
+			a.notify(id, kind, body, e.AccountID)
 		case bitcraft.EventCraftDone:
 			if !np.Active {
 				continue
@@ -361,6 +358,22 @@ func travelEnded(t *bitcraft.Travel, now time.Time) bool {
 
 func (a *App) testNotification() {
 	a.notify("bc/test", notifyTest, locales.TestNotificationBody(), 0)
+}
+
+// placeableNotice returns the notification kind and body for a grown
+// placeable: ones that only disappear are worded as expired, others as grown.
+func placeableNotice(st *bitcraft.Static, e bitcraft.Event, name string) (notifyKind, string) {
+	placeable := placeableName(st, e.PlaceableID)
+	if st.PlaceableExpires(e.PlaceableID) {
+		if e.Count > 1 {
+			return notifyPlaceableGone, locales.NotifyPlaceableGoneBodyMany(name, placeable, e.Count)
+		}
+		return notifyPlaceableGone, locales.NotifyPlaceableGoneBodyOne(name, placeable)
+	}
+	if e.Count > 1 {
+		return notifyPlaceable, locales.NotifyPlaceableBodyMany(name, placeable, e.Count)
+	}
+	return notifyPlaceable, locales.NotifyPlaceableBodyOne(name, placeable)
 }
 
 // focusGameWindow brings the game window belonging to accountID to the

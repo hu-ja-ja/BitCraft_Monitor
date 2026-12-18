@@ -335,14 +335,15 @@ func TestRecipeName(t *testing.T) {
 
 func TestStaticLocalized(t *testing.T) {
 	s := &Static{
-		Recipes:    map[int]Recipe{1: {ID: 1, Name: "Craft {0}", Outputs: []Stack{{ItemID: 10}}}},
-		Items:      map[int]string{10: "Fiber"},
-		Buildings:  map[int]string{2: "Loom"},
-		Placeables: map[int]string{6: "Tomato"},
-		Resources:  map[int]Resource{3: {Name: "Oak"}},
-		Buffs:      map[int]Buff{4: {Name: "Haste", Beneficial: true, Icon: 0x35, Stats: []BuffStat{{Type: 15, Value: 0.084, Percent: true}}}},
-		Enemies:    map[int]string{5: "Wolf"},
-		StatNames:  map[int]string{15: "Crafting Speed"},
+		Recipes:         map[int]Recipe{1: {ID: 1, Name: "Craft {0}", Outputs: []Stack{{ItemID: 10}}}},
+		Items:           map[int]string{10: "Fiber"},
+		Buildings:       map[int]string{2: "Loom"},
+		Placeables:      map[int]string{6: "Tomato"},
+		PlaceableGrowth: map[int]bool{6: false},
+		Resources:       map[int]Resource{3: {Name: "Oak"}},
+		Buffs:           map[int]Buff{4: {Name: "Haste", Beneficial: true, Icon: 0x35, Stats: []BuffStat{{Type: 15, Value: 0.084, Percent: true}}}},
+		Enemies:         map[int]string{5: "Wolf"},
+		StatNames:       map[int]string{15: "Crafting Speed"},
 	}
 	tr := func(v string) string {
 		switch v {
@@ -374,6 +375,9 @@ func TestStaticLocalized(t *testing.T) {
 	}
 	if got := l.PlaceableName(6); got != "トマト" {
 		t.Fatalf("placeable = %q", got)
+	}
+	if !l.PlaceableExpires(6) {
+		t.Fatal("localized copy lost growth data")
 	}
 	if got := s.PlaceableName(6); got != "Tomato" {
 		t.Fatalf("source placeable = %q", got)
@@ -438,6 +442,41 @@ func TestParseStaticPlaceables(t *testing.T) {
 	s := ParseStatic(b)
 	if got := s.PlaceableName(473470491); got != "Growing Tropical Coconut Tree" {
 		t.Fatalf("placeable = %q", got)
+	}
+}
+
+func TestParseStaticPlaceableGrowth(t *testing.T) {
+	outcome := func(probability, placeableID string) []any {
+		return []any{json.Number(probability), json.Number(placeableID), json.Number("0"), json.Number("0")}
+	}
+	some := func(outcomes ...[]any) []any {
+		list := make([]any, 0, len(outcomes))
+		for _, o := range outcomes {
+			list = append(list, o)
+		}
+		return []any{json.Number("0"), list}
+	}
+	b := relay.Batch{Tables: []relay.TableUpdate{{
+		Table: "placeable_growth_desc",
+		Inserts: []relay.Row{
+			row("placeable_id", 10, "outcomes_v_2", some(outcome("1.0", "0"))),
+			row("placeable_id", 20, "outcomes_v_2", some(outcome("20.0", "0"), outcome("80.0", "99"))),
+			row("placeable_id", 30, "outcomes_v_2", some()),
+			row("placeable_id", 40),
+		},
+	}}}
+	s := ParseStatic(b)
+	if !s.PlaceableExpires(10) {
+		t.Fatal("only-zero outcomes did not expire")
+	}
+	if s.PlaceableExpires(20) {
+		t.Fatal("replacement outcome treated as expiring")
+	}
+	if !s.PlaceableExpires(30) || !s.PlaceableExpires(40) {
+		t.Fatalf("empty growth = %+v", s.PlaceableGrowth)
+	}
+	if s.PlaceableExpires(99) {
+		t.Fatal("unknown placeable treated as expiring")
 	}
 }
 

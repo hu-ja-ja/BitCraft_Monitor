@@ -47,6 +47,12 @@ func ParseStatic(b relay.Batch) *Static {
 				if id, name, ok := parseNameRow(row, "id"); ok {
 					s.Placeables[id] = name
 				}
+			case "placeable_growth_desc":
+				placeableID, ok := relay.ToInt(row["placeable_id"])
+				if !ok {
+					continue
+				}
+				s.PlaceableGrowth[placeableID] = growthReplaces(row["outcomes_v_2"])
 			case "resource_desc":
 				id, ok := relay.ToInt(row["id"])
 				if !ok {
@@ -107,6 +113,29 @@ func parseNameRow(row relay.Row, idField string) (int, string, bool) {
 	}
 	name, ok := row["name"].(string)
 	return id, name, ok
+}
+
+// growthReplaces reports whether outcomes_v_2 contains a nonzero placeable
+// id. None or only zero ids means the placeable disappears at the timer end.
+func growthReplaces(v any) bool {
+	payload, ok := optionValue(v)
+	if !ok {
+		return false
+	}
+	outcomes, ok := payload.([]any)
+	if !ok {
+		return false
+	}
+	for _, raw := range outcomes {
+		fields, ok := raw.([]any)
+		if !ok || len(fields) < 2 {
+			continue
+		}
+		if id, ok := relay.ToInt(fields[1]); ok && id != 0 {
+			return true
+		}
+	}
+	return false
 }
 
 // parseBuffStats reads the CsvStatEntry list: [[stat type, payload], value,

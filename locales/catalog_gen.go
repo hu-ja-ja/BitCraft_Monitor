@@ -694,6 +694,42 @@ func (msgs Messages) NotifyPlaceableBodyMany(name string, placeable string, coun
 	return Catalog.Format(msgs.locale, "notifyPlaceableBodyMany", map[string]any{"name": name, "placeable": placeable, "count": count})
 }
 
+// NotifyPlaceableGoneTitle says "Placeable expired"
+// in the language the app shows.
+func NotifyPlaceableGoneTitle() string {
+	return i18n.Say(func(l string) string { return In(l).NotifyPlaceableGoneTitle() })
+}
+
+// NotifyPlaceableGoneTitle says "Placeable expired"
+// in the language of msgs.
+func (msgs Messages) NotifyPlaceableGoneTitle() string {
+	return Catalog.Format(msgs.locale, "notifyPlaceableGoneTitle", nil)
+}
+
+// NotifyPlaceableGoneBodyOne says "{name}: {placeable} disappeared"
+// in the language the app shows.
+func NotifyPlaceableGoneBodyOne(name string, placeable string) string {
+	return i18n.Say(func(l string) string { return In(l).NotifyPlaceableGoneBodyOne(name, placeable) })
+}
+
+// NotifyPlaceableGoneBodyOne says "{name}: {placeable} disappeared"
+// in the language of msgs.
+func (msgs Messages) NotifyPlaceableGoneBodyOne(name string, placeable string) string {
+	return Catalog.Format(msgs.locale, "notifyPlaceableGoneBodyOne", map[string]any{"name": name, "placeable": placeable})
+}
+
+// NotifyPlaceableGoneBodyMany says "{name}: {placeable} disappeared, {count, plural, one {# placeable} other {# placeables}}"
+// in the language the app shows.
+func NotifyPlaceableGoneBodyMany(name string, placeable string, count int) string {
+	return i18n.Say(func(l string) string { return In(l).NotifyPlaceableGoneBodyMany(name, placeable, count) })
+}
+
+// NotifyPlaceableGoneBodyMany says "{name}: {placeable} disappeared, {count, plural, one {# placeable} other {# placeables}}"
+// in the language of msgs.
+func (msgs Messages) NotifyPlaceableGoneBodyMany(name string, placeable string, count int) string {
+	return Catalog.Format(msgs.locale, "notifyPlaceableGoneBodyMany", map[string]any{"name": name, "placeable": placeable, "count": count})
+}
+
 // NotifyActiveTitle says "Action finished"
 // in the language the app shows.
 func NotifyActiveTitle() string {
@@ -1186,13 +1222,13 @@ func (msgs Messages) NotifyPassive() string {
 	return Catalog.Format(msgs.locale, "notifyPassive", nil)
 }
 
-// NotifyPlaceable says "Placeables finished growing"
+// NotifyPlaceable says "Placeables finished or expired"
 // in the language the app shows.
 func NotifyPlaceable() string {
 	return i18n.Say(func(l string) string { return In(l).NotifyPlaceable() })
 }
 
-// NotifyPlaceable says "Placeables finished growing"
+// NotifyPlaceable says "Placeables finished or expired"
 // in the language of msgs.
 func (msgs Messages) NotifyPlaceable() string {
 	return Catalog.Format(msgs.locale, "notifyPlaceable", nil)

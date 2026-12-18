@@ -17,6 +17,7 @@ func fillStaticParts(s *Static, at time.Time) *Static {
 	s.Cargo = map[int]string{1: "Cargo"}
 	s.Buildings = map[int]string{1: "Building"}
 	s.Placeables = map[int]string{1: "Placeable"}
+	s.PlaceableGrowth = map[int]bool{1: true}
 	s.Resources = map[int]Resource{1: {Name: "Resource"}}
 	s.Buffs = map[int]Buff{1: {Name: "Buff"}}
 	s.Enemies = map[int]string{1: "Enemy"}
@@ -64,6 +65,17 @@ func TestStaticPartMergeKeepsOldMaps(t *testing.T) {
 	}
 	if next.Items[2] != "New" || next.Cargo[2] != "New cargo" {
 		t.Fatalf("merged = %+v / %+v", next.Items, next.Cargo)
+	}
+}
+
+func TestOldCacheWithoutGrowthRefreshesPlaces(t *testing.T) {
+	now := time.Unix(1000, 0)
+	s := fillStaticParts(newStatic(), now)
+	s.Constructions = map[int]Construction{1: {Name: "Building", Actions: 1}}
+	s.Terraforms = map[int]int{1: 1}
+	s.PlaceableGrowth = nil
+	if got := staleStaticParts(s, now); len(got) != 1 || got[0].Name != "places" {
+		t.Fatalf("stale parts = %+v", got)
 	}
 }
 
