@@ -122,6 +122,45 @@ func TestRefreshStaticKeepsOldDataOnFailure(t *testing.T) {
 	if saved.Parts["construction"].IsZero() || !saved.Parts["recipes"].Equal(base.Parts["recipes"]) {
 		t.Fatalf("saved parts = %+v", saved.Parts)
 	}
+	if staticAttempt(cacheDir).IsZero() {
+		t.Fatal("failed attempt was not marked")
+	}
+}
+
+// TestRefreshStaticAttemptMarker checks that the attempt note is written only
+// after a failure completes, and cleared when every part is fetched.
+func TestRefreshStaticAttemptMarker(t *testing.T) {
+	cacheDir := t.TempDir()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	h := &Hub{
+		log:      slog.New(slog.NewTextHandler(io.Discard, nil)),
+		ctx:      ctx,
+		cacheDir: cacheDir,
+		ports:    map[int]int{},
+	}
+	now := time.Now().UTC()
+	base := fillStaticParts(newStatic(), now)
+	base.Parts["recipes"] = now.Add(-staticPartMaxAge - time.Minute)
+	h.setStatic(base, StaticReady, nil)
+	old := time.Now().Add(-staticAttemptGap - time.Minute)
+	markStaticAttempt(cacheDir, old)
+
+	h.fetchPart = func(_ context.Context, _ string, part staticPart) (*Static, error) {
+		if got := staticAttempt(cacheDir); got.Unix() != old.Unix() {
+			t.Fatalf("attempt note changed before fetch finished: %v", got)
+		}
+		data := newStatic()
+		data.Recipes = map[int]Recipe{1: {ID: 1, Name: "Craft"}}
+		return data, nil
+	}
+	usable, wait := h.refreshStaticIfNeeded()
+	if !usable || wait != 0 {
+		t.Fatalf("usable/wait = %v/%v", usable, wait)
+	}
+	if got := staticAttempt(cacheDir); !got.IsZero() {
+		t.Fatalf("attempt note remains after success: %v", got)
+	}
 }
 
 func TestLoadStaticInfersParts(t *testing.T) {

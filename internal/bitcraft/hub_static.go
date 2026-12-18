@@ -55,8 +55,8 @@ func (h *Hub) loadStaticCache() {
 	h.setStatic(s, StaticReady, nil)
 }
 
-// staticAttemptGap keeps a broken cache from refetching the whole game data,
-// about 11 MB, on every launch or crash loop.
+// staticAttemptGap keeps a failed fetch from retrying the whole game data,
+// about 11 MB, on every launch.
 const staticAttemptGap = 10 * time.Minute
 
 // staticAttempt returns when the static data was last fetched, or the zero
@@ -83,6 +83,10 @@ func markStaticAttempt(cacheDir string, at time.Time) {
 	_ = os.WriteFile(cacheDir+"/static-attempt", []byte(strconv.FormatInt(at.Unix(), 10)), 0o644)
 }
 
+func clearStaticAttempt(cacheDir string) {
+	_ = os.Remove(cacheDir + "/static-attempt")
+}
+
 // refreshStaticIfNeeded reports whether the data is usable for now. When a
 // fetch is held off by the attempt gap it returns the remaining wait
 // instead, so the loop sleeps until the gap expires without counting the
@@ -99,7 +103,6 @@ func (h *Hub) refreshStaticIfNeeded() (usable bool, wait time.Duration) {
 		return false, staticAttemptGap - since
 	}
 	h.staticFetches.Add(1)
-	markStaticAttempt(h.cacheDir, time.Now())
 	if s == nil {
 		h.setStatic(nil, StaticLoading, nil)
 	}
@@ -145,7 +148,14 @@ func (h *Hub) refreshStaticIfNeeded() (usable bool, wait time.Duration) {
 		}
 	}
 	if len(left) == 0 {
+		clearStaticAttempt(h.cacheDir)
 		return true, 0
+	}
+	// The note is only for failures that ran to completion. An exit during
+	// the fetch leaves none (or the already expired old one), so the next
+	// launch resumes the missing parts instead of waiting out the gap.
+	if h.ctx.Err() == nil {
+		markStaticAttempt(h.cacheDir, time.Now())
 	}
 	if s == nil && len(work.Parts) == 0 {
 		h.setStatic(nil, StaticFailed, lastErr)
