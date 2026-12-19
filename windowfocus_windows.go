@@ -204,7 +204,8 @@ func attachAndFocus(target uintptr) bool {
 			defer detach(targetThread)
 		}
 	}
-	procBringWindowToTop.Call(target)
+	// SetForegroundWindow raises the window; BringWindowToTop would also wait
+	// on the unfocused game's message loop, adding hundreds of milliseconds.
 	procSetForegroundWindow.Call(target)
 	procSetFocus.Call(target)
 	return windows.GetForegroundWindow() == windows.HWND(target)

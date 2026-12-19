@@ -39,6 +39,8 @@ func (a *App) licensesView() {
 			ui.Text(locales.LicensesHint).Style(mutedStyle)
 			licenseEntry("BitCraft Monitor", "MPL-2.0", licenseText("app"))
 			licenseEntry("MyGo", "MIT", licenseText("mygo"))
+			licenseEntry("go-toast", "Unlicense OR MIT", licenseText("go-toast"))
+			licenseEntry("go-ole", "MIT", licenseText("go-ole"))
 			licenseEntry("coder/websocket", "ISC", licenseText("websocket"))
 			licenseEntry("Lucide", "ISC", licenseText("lucide"))
 			licenseEntry("purego", "Apache-2.0", licenseText("purego"))

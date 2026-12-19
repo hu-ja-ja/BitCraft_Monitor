@@ -8,6 +8,9 @@ import (
 //go:embed resources/tray.png
 var trayIcon []byte
 
+//go:embed resources/icon.png
+var notifyIcon []byte
+
 // mygo.json is also what the packager reads, so it stays the only place the
 // version is written.
 //

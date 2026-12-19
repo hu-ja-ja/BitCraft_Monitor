@@ -1,14 +1,34 @@
 package main
 
 import (
-	"errors"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/hu-ja-ja/BitCraft_Monitor/internal/bitcraft"
 	"github.com/hu-ja-ja/BitCraft_Monitor/locales"
 )
+
+// toastLaunch is the toast's launch argument, which Windows hands back to
+// the running app's notification activator on a click.
+func toastLaunch(accountID uint64) string {
+	return "account=" + strconv.FormatUint(accountID, 10)
+}
+
+// parseToastLaunch returns the account of a toast's launch argument. The
+// settings test uses account 0, which shows the overlay.
+func parseToastLaunch(arg string) (uint64, bool) {
+	v, ok := strings.CutPrefix(strings.TrimSpace(arg), "account=")
+	if !ok {
+		return 0, false
+	}
+	id, err := strconv.ParseUint(v, 10, 64)
+	if err != nil {
+		return 0, false
+	}
+	return id, true
+}
 
 type notifyKind uint8
 
@@ -288,8 +308,14 @@ func (a *App) notify(id string, kind notifyKind, body string, accountID uint64) 
 	if accountID != 0 {
 		a.rememberNotify(accountID, kind, time.Now())
 	}
-	n := mygo.NewNotification(mygo.NotificationOptions{ID: id, Title: notifyTitle(kind), Body: body})
-	n.OnClick(func() {
+	a.showSystemNotification(id, notifyTitle(kind), body, accountID)
+}
+
+// notificationClicked applies the configured click action: focus the
+// account's game window when enabled and found, else show the overlay.
+func (a *App) notificationClicked(accountID uint64) {
+	mygo.RunOnMain(func() {
+		a.log.Info("notification clicked", "account", accountID)
 		if a.notifyFocus.Peek() && accountID != 0 && a.focusGameWindow(accountID) {
 			return
 		}
@@ -297,11 +323,6 @@ func (a *App) notify(id string, kind notifyKind, body string, accountID uint64) 
 			a.overlay.Show()
 		}
 	})
-	if err := n.Show(); err != nil && !errors.Is(err, mygo.ErrNotificationsDenied) {
-		a.log.Warn("notification failed", "err", err)
-	} else if err == nil {
-		a.log.Info("notification shown", "id", id)
-	}
 }
 
 // travelNotifyGrace waits after the walk ends before notifying. A new leg can

@@ -17,12 +17,13 @@ const overlayWidth = 400
 
 // App is the process-wide state.
 type App struct {
-	log    *slog.Logger
-	cfg    *settingsStore
-	api    *bitcraft.API
-	hub    *bitcraft.Hub
-	ctx    context.Context
-	cancel context.CancelFunc
+	log      *slog.Logger
+	cfg      *settingsStore
+	api      *bitcraft.API
+	hub      *bitcraft.Hub
+	cacheDir string
+	ctx      context.Context
+	cancel   context.CancelFunc
 
 	snap     *ui.Signal[bitcraft.Snapshot]
 	accounts *ui.Signal[[]bitcraft.AccountView]
@@ -129,6 +130,7 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 	a := &App{
 		log:              log,
 		cfg:              cfg,
+		cacheDir:         cacheDir,
 		ctx:              ctx,
 		cancel:           cancel,
 		snap:             ui.NewSignalFunc(initial, nil),
@@ -190,7 +192,7 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 
 func (a *App) start() {
 	mygo.App.SetLocale(a.locale.Peek())
-	a.log.Info("notifications supported", "supported", mygo.NotificationsSupported())
+	a.setupNotifications()
 	cfg := a.cfg.Get()
 	height := a.overlayHeight(a.visible.Peek(), true)
 	opts := mygo.WindowOptions{

@@ -3,6 +3,9 @@
   "identifier": "app.hu-ja-ja.bitcraft-monitor",
   "version": "0.3.0",
   "out": "build",
+  "windows": {
+    "installerInclude": "installer.nsh"
+  },
   "i18n": {
     "dir": "locales",
     "source": "en"
