@@ -2,10 +2,18 @@ package bitcraft
 
 import "github.com/hu-ja-ja/BitCraft_Monitor/internal/relay"
 
+// attacking reports whether the player currently has an attack action.
+func attacking(st *Store, id uint64) bool {
+	for _, row := range st.RowsWhere("player_action_state", "entity_id", id) {
+		if action, _ := relay.EnumIndex(row["action_type"]); action == ActionAttack {
+			return true
+		}
+	}
+	return false
+}
+
 // currentAction picks the base layer's action, or the upper body's when the
-// base is idle. An attack on the upper body wins over a move, since the game
-// runs the two together. Crafting, gathering, attacks, building and
-// terraforming are shown.
+// base is idle. Crafting, gathering, building and terraforming are shown.
 func currentAction(st *Store, static *Static, id uint64) *CurrentAction {
 	rows := st.RowsWhere("player_action_state", "entity_id", id)
 	if len(rows) == 0 {
@@ -21,9 +29,6 @@ func currentAction(st *Store, static *Static, id uint64) *CurrentAction {
 		}
 	}
 	row := base
-	if action, _ := relay.EnumIndex(upper["action_type"]); action == ActionAttack {
-		row = upper
-	}
 	if row == nil {
 		row = upper
 	}
@@ -32,8 +37,6 @@ func currentAction(st *Store, static *Static, id uint64) *CurrentAction {
 	}
 	actionType, _ := relay.EnumIndex(row["action_type"])
 	switch actionType {
-	case ActionAttack: // attack
-		return attackAction(st, static, row)
 	case ActionExtract: // extract
 		return gatherAction(st, static, row)
 	case ActionBuild: // build
@@ -108,26 +111,6 @@ func terraformAction(st *Store, static *Static, row relay.Row) *CurrentAction {
 		if p, ok := relay.ToInt(siteRow["progress"]); ok {
 			action.Value = float64(max(p, 0))
 		}
-	}
-	return action
-}
-
-func attackAction(st *Store, static *Static, row relay.Row) *CurrentAction {
-	target, ok := optionValue(row["target"])
-	if !ok {
-		return &CurrentAction{ActionType: ActionAttack, RecipeID: -1}
-	}
-	id, ok := relay.ToUint64(target)
-	if !ok {
-		return nil
-	}
-	action := &CurrentAction{ActionType: ActionAttack, RecipeID: -1, Target: id, HasTarget: true}
-	if state, ok := st.Row("enemy_state", id); ok {
-		typ, ok := relay.EnumIndex(state["enemy_type"])
-		if !ok {
-			typ, _ = relay.ToInt(state["enemy_type"])
-		}
-		action.Name = static.EnemyName(typ)
 	}
 	return action
 }

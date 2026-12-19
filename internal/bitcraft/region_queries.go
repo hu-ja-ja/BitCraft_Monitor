@@ -108,9 +108,6 @@ func (r *Region) queries() []string {
 				"SELECT * FROM resource_state WHERE "+idCondition("entity_id", res),
 			)
 		}
-		if e := r.enemyIDs(); len(e) > 0 {
-			q = append(q, "SELECT * FROM enemy_state WHERE "+idCondition("entity_id", e))
-		}
 	}
 	return q
 }
@@ -243,17 +240,6 @@ func (r *Region) resourceIDs() []uint64 {
 	return r.resourceIDsLocked()
 }
 
-// enemyIDs is the creature a tracked player is attacking, if any.
-func (r *Region) enemyIDs() []uint64 {
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	return r.enemyIDsLocked()
-}
-
 func (r *Region) resourceIDsLocked() []uint64 {
 	return r.actionTargetIDs(ActionExtract, r.trackedLocked())
-}
-
-func (r *Region) enemyIDsLocked() []uint64 {
-	return r.actionTargetIDs(ActionAttack, r.trackedLocked())
 }

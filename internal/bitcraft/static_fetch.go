@@ -24,7 +24,7 @@ func FetchStatic(ctx context.Context, wsURL string, log *slog.Logger) (*Static, 
 		s.Parts[part.Name] = time.Now().UTC()
 	}
 	s.FetchedAt = time.Now().UTC()
-	log.Info("static data fetched", "recipes", len(s.Recipes), "items", len(s.Items), "buildings", len(s.Buildings), "placeables", len(s.Placeables), "resources", len(s.Resources), "buffs", len(s.Buffs), "enemies", len(s.Enemies), "stats", len(s.StatNames), "constructions", len(s.Constructions), "terraforms", len(s.Terraforms))
+	log.Info("static data fetched", "recipes", len(s.Recipes), "items", len(s.Items), "buildings", len(s.Buildings), "placeables", len(s.Placeables), "resources", len(s.Resources), "buffs", len(s.Buffs), "stats", len(s.StatNames), "constructions", len(s.Constructions), "terraforms", len(s.Terraforms))
 	return s, nil
 }
 

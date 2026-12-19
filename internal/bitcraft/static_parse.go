@@ -95,10 +95,6 @@ func ParseStatic(b relay.Batch) *Static {
 				if id, name, ok := parseNameRow(row, "stat_type"); ok {
 					s.StatNames[id] = name
 				}
-			case "enemy_desc":
-				if id, name, ok := parseNameRow(row, "enemy_type"); ok {
-					s.Enemies[id] = name
-				}
 			}
 		}
 	}

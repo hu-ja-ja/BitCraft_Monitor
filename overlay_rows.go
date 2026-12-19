@@ -37,8 +37,6 @@ func progressValue(c *bitcraft.CurrentAction) string {
 
 func actionLabel(t int) string {
 	switch t {
-	case bitcraft.ActionAttack:
-		return locales.ActionAttack()
 	case bitcraft.ActionExtract:
 		return locales.ActionExtract()
 	case 5:

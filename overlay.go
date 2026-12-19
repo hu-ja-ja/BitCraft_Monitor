@@ -243,9 +243,12 @@ func (a *App) accountCard(v bitcraft.AccountView) {
 				}
 			})
 
-			if v.Travel != nil && v.Travel.Walking {
+			switch {
+			case v.Attacking:
+				ui.Text(locales.AttackingLabel).Style(labelStyle)
+			case v.Travel != nil && v.Travel.Walking:
 				ui.Text(locales.WalkingLabel).Style(labelStyle)
-			} else {
+			default:
 				ui.Show(func() bool {
 					d := display()
 					return (v.Current == nil || !d.Current) &&

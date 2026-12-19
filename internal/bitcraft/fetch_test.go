@@ -54,7 +54,7 @@ func TestRegionQueriesAllOffKeepOnlyAlwaysNeededTables(t *testing.T) {
 	for _, optional := range []string{
 		"health_state", "passive_craft_state", "placeable_state", "placeable_growth_timer",
 		"building_state", "progressive_action_state", "project_site_state",
-		"terraform_progress_state", "resource_health_state", "resource_state", "enemy_state",
+		"terraform_progress_state", "resource_health_state", "resource_state",
 	} {
 		if strings.Contains(q, "FROM "+optional+" ") {
 			t.Errorf("disabled table %s still queried: %s", optional, q)
@@ -70,7 +70,7 @@ func TestRegionQueriesFollowEachFetchGroup(t *testing.T) {
 	if !strings.Contains(q, "FROM health_state ") {
 		t.Fatalf("health enabled but missing: %s", q)
 	}
-	if strings.Contains(q, "FROM passive_craft_state ") || strings.Contains(q, "FROM enemy_state ") {
+	if strings.Contains(q, "FROM passive_craft_state ") {
 		t.Fatalf("other groups enabled: %s", q)
 	}
 
@@ -93,11 +93,13 @@ func TestRegionQueriesFollowEachFetchGroup(t *testing.T) {
 		"FROM progressive_action_state WHERE building_entity_id = 704",
 		"FROM project_site_state WHERE entity_id = 701",
 		"FROM resource_health_state WHERE entity_id = 702",
-		"FROM enemy_state WHERE entity_id = 703",
 	} {
 		if !strings.Contains(q, want) {
 			t.Errorf("current query missing %q: %s", want, q)
 		}
+	}
+	if strings.Contains(q, "FROM enemy_state ") {
+		t.Errorf("attack target still queried: %s", q)
 	}
 	if strings.Contains(q, "FROM passive_craft_state ") || strings.Contains(q, "FROM placeable_state ") {
 		t.Fatalf("passive or placeables enabled: %s", q)
@@ -122,7 +124,7 @@ func TestDerivedIDsFollowFetch(t *testing.T) {
 	r.mu.Lock()
 	r.refreshDerivedLocked()
 	r.mu.Unlock()
-	if len(r.buildings)+len(r.placeables)+len(r.resources)+len(r.enemies)+len(r.sites)+len(r.terraforms) != 0 {
+	if len(r.buildings)+len(r.placeables)+len(r.resources)+len(r.sites)+len(r.terraforms) != 0 {
 		t.Fatalf("derived ids with fetch off = %+v", r)
 	}
 

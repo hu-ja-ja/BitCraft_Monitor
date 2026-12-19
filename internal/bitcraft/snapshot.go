@@ -98,6 +98,7 @@ type AccountView struct {
 	Placeables []Placeable
 	Buffs      []ActiveBuff
 	Travel     *Travel
+	Attacking  bool
 }
 
 // Snapshot is everything the overlay needs for one frame.

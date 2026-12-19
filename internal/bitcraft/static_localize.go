@@ -53,12 +53,6 @@ func (s *Static) Localized(tr func(string) string) *Static {
 			out.Buffs[id] = b
 		}
 	}
-	if s.Enemies != nil {
-		out.Enemies = make(map[int]string, len(s.Enemies))
-		for id, name := range s.Enemies {
-			out.Enemies[id] = tr(name)
-		}
-	}
 	if s.StatNames != nil {
 		out.StatNames = make(map[int]string, len(s.StatNames))
 		for id, name := range s.StatNames {

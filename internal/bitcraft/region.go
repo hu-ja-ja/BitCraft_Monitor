@@ -33,7 +33,6 @@ type Region struct {
 	buildings  []uint64
 	placeables []uint64
 	resources  []uint64
-	enemies    []uint64
 	sites      []uint64
 	terraforms []uint64
 	// staminaStale marks a connection drop, so the next snapshot starts

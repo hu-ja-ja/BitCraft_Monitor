@@ -69,6 +69,7 @@ func fillVitals(v *AccountView, st *Store, static *Static, now time.Time) {
 		}
 	}
 	v.Travel = travelState(st, v.EntityID, now)
+	v.Attacking = attacking(st, v.EntityID)
 	v.Current = currentAction(st, static, v.EntityID)
 	v.Buffs = activeBuffs(st, static, v.EntityID, now)
 }

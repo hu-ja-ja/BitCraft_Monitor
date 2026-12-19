@@ -153,8 +153,9 @@ BitCraftSync is community-operated, so availability depends on the relay.
 - Game data is derived from the relay's tables. Game patches that change table
   or column structures may break parts of the display until the app is
   updated.
-- The overlay shows current crafting, gathering, attacking, building and
-  terraforming details; other player actions are not currently displayed.
+- The overlay shows current crafting, gathering, building and terraforming
+  details. Attacking is shown as a status like walking and idle; other player
+  actions are not currently displayed.
 - Buffs use generic Lucide icons matched to the game's icon codes rather than
   the game's original artwork.
 - English names are used when a game translation is unavailable or the mirror

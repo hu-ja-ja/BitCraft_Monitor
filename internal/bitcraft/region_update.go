@@ -99,7 +99,7 @@ func hasAssetTable(b relay.Batch) bool {
 // is the only one used.
 func (r *Region) refreshDerivedLocked() bool {
 	f := r.fetch()
-	var nextB, nextP, nextR, nextE, nextS, nextT []uint64
+	var nextB, nextP, nextR, nextS, nextT []uint64
 	if f.Passive || f.Current {
 		nextB = r.buildingIDsLocked()
 	}
@@ -108,16 +108,14 @@ func (r *Region) refreshDerivedLocked() bool {
 	}
 	if f.Current {
 		nextR = r.resourceIDsLocked()
-		nextE = r.enemyIDsLocked()
 		nextS = r.projectSiteIDsLocked()
 		nextT = r.terraformIDsLocked()
 	}
-	changed := !slices.Equal(nextB, r.buildings) || !slices.Equal(nextP, r.placeables) || !slices.Equal(nextR, r.resources) || !slices.Equal(nextE, r.enemies) ||
+	changed := !slices.Equal(nextB, r.buildings) || !slices.Equal(nextP, r.placeables) || !slices.Equal(nextR, r.resources) ||
 		!slices.Equal(nextS, r.sites) || !slices.Equal(nextT, r.terraforms)
 	r.buildings = nextB
 	r.placeables = nextP
 	r.resources = nextR
-	r.enemies = nextE
 	r.sites = nextS
 	r.terraforms = nextT
 	return changed

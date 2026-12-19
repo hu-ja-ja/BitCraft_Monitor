@@ -342,7 +342,6 @@ func TestStaticLocalized(t *testing.T) {
 		PlaceableGrowth: map[int]bool{6: false},
 		Resources:       map[int]Resource{3: {Name: "Oak"}},
 		Buffs:           map[int]Buff{4: {Name: "Haste", Beneficial: true, Icon: 0x35, Stats: []BuffStat{{Type: 15, Value: 0.084, Percent: true}}}},
-		Enemies:         map[int]string{5: "Wolf"},
 		StatNames:       map[int]string{15: "Crafting Speed"},
 	}
 	tr := func(v string) string {
@@ -359,8 +358,6 @@ func TestStaticLocalized(t *testing.T) {
 			return "オーク"
 		case "Haste":
 			return "迅速"
-		case "Wolf":
-			return "狼"
 		case "Crafting Speed":
 			return "クラフト速度"
 		}
@@ -391,15 +388,12 @@ func TestStaticLocalized(t *testing.T) {
 	if got := l.StatName(15); got != "クラフト速度" {
 		t.Fatalf("stat = %q", got)
 	}
-	if got := l.EnemyName(5); got != "狼" {
-		t.Fatalf("enemy = %q", got)
-	}
 	if got := s.RecipeName(1); got != "Craft Fiber" {
 		t.Fatalf("source changed = %q", got)
 	}
 }
 
-func TestParseStaticBuffsEnemies(t *testing.T) {
+func TestParseStaticBuffs(t *testing.T) {
 	b := relay.Batch{Tables: []relay.TableUpdate{
 		{Table: "buff_desc", Inserts: []relay.Row{
 			row("id", 7, "description", "Inner Light", "beneficial", true, "icon_asset_name", `\u0016`,
@@ -412,9 +406,6 @@ func TestParseStaticBuffsEnemies(t *testing.T) {
 			row("stat_type", 15, "name", "Crafting Speed"),
 			row("stat_type", 16, "name", "Gathering Speed"),
 		}},
-		{Table: "enemy_desc", Inserts: []relay.Row{
-			row("enemy_type", 3, "name", "Sagi Bird"),
-		}},
 	}}
 	s := ParseStatic(b)
 	got, ok := s.Buff(7)
@@ -426,9 +417,6 @@ func TestParseStaticBuffsEnemies(t *testing.T) {
 	}
 	if got := s.StatName(15); got != "Crafting Speed" {
 		t.Fatalf("stat = %q", got)
-	}
-	if got := s.EnemyName(3); got != "Sagi Bird" {
-		t.Fatalf("enemy = %q", got)
 	}
 }
 
@@ -552,32 +540,13 @@ func TestCurrentAttack(t *testing.T) {
 			row("auto_id", 2, "entity_id", 7, "action_type", enum(1), "layer", enum(1),
 				"target", []any{json.Number("0"), json.Number("99")}),
 		}},
-		{Table: "enemy_state", Inserts: []relay.Row{row(
-			"entity_id", 99, "enemy_type", enum(3),
-		)}},
 	}})
-	static := &Static{Enemies: map[int]string{3: "Sagi Bird"}}
-	v := BuildAccountView(Account{EntityID: 7, Username: "X"}, s, static, "", time.Now())
-	if v.Current == nil || v.Current.ActionType != 1 || v.Current.Name != "Sagi Bird" || !v.Current.HasTarget {
-		t.Fatalf("attack = %+v", v.Current)
+	v := BuildAccountView(Account{EntityID: 7, Username: "X"}, s, &Static{}, "", time.Now())
+	if !v.Attacking {
+		t.Fatal("attack not detected")
 	}
-}
-
-func TestEnemyIDs(t *testing.T) {
-	s := NewStore()
-	s.Replace(relay.Batch{Tables: []relay.TableUpdate{
-		{Table: "player_action_state", Inserts: []relay.Row{
-			row("auto_id", 1, "entity_id", 7, "action_type", enum(1), "layer", enum(1),
-				"target", []any{json.Number("0"), json.Number("99")}),
-			row("auto_id", 2, "entity_id", 7, "action_type", enum(22), "layer", enum(0)),
-			// Another player's target is not subscribed.
-			row("auto_id", 3, "entity_id", 8, "action_type", enum(1), "layer", enum(1),
-				"target", []any{json.Number("0"), json.Number("98")}),
-		}},
-	}})
-	r := &Region{accounts: []Account{{EntityID: 7}}, store: s}
-	if got := r.enemyIDs(); len(got) != 1 || got[0] != 99 {
-		t.Fatalf("enemy ids = %v", got)
+	if v.Current != nil {
+		t.Fatalf("attack shown as current action: %+v", v.Current)
 	}
 }
 

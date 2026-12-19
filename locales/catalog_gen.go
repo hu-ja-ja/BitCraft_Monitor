@@ -298,18 +298,6 @@ func (msgs Messages) CurrentActionLabel() string {
 	return Catalog.Format(msgs.locale, "currentActionLabel", nil)
 }
 
-// ActionAttack says "Attacking"
-// in the language the app shows.
-func ActionAttack() string {
-	return i18n.Say(func(l string) string { return In(l).ActionAttack() })
-}
-
-// ActionAttack says "Attacking"
-// in the language of msgs.
-func (msgs Messages) ActionAttack() string {
-	return Catalog.Format(msgs.locale, "actionAttack", nil)
-}
-
 // ActionExtract says "Extracting"
 // in the language the app shows.
 func ActionExtract() string {
@@ -464,6 +452,18 @@ func TargetLabel() string {
 // in the language of msgs.
 func (msgs Messages) TargetLabel() string {
 	return Catalog.Format(msgs.locale, "targetLabel", nil)
+}
+
+// AttackingLabel says "ATTACKING"
+// in the language the app shows.
+func AttackingLabel() string {
+	return i18n.Say(func(l string) string { return In(l).AttackingLabel() })
+}
+
+// AttackingLabel says "ATTACKING"
+// in the language of msgs.
+func (msgs Messages) AttackingLabel() string {
+	return Catalog.Format(msgs.locale, "attackingLabel", nil)
 }
 
 // WalkingLabel says "WALKING"

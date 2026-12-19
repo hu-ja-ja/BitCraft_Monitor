@@ -67,7 +67,6 @@ type Static struct {
 	PlaceableGrowth map[int]bool         `json:"placeable_growth"`
 	Resources       map[int]Resource     `json:"resources"`
 	Buffs           map[int]Buff         `json:"buffs"`
-	Enemies         map[int]string       `json:"enemies"`
 	StatNames       map[int]string       `json:"stat_names"`
 	Constructions   map[int]Construction `json:"constructions"`
 	Terraforms      map[int]int          `json:"terraforms"`
@@ -119,16 +118,14 @@ var staticParts = []staticPart{
 		Queries: []string{
 			"SELECT * FROM resource_desc",
 			"SELECT * FROM buff_desc",
-			"SELECT * FROM enemy_desc",
 			"SELECT * FROM character_stat_desc",
 		},
 		Has: func(s *Static) bool {
-			return s != nil && len(s.Resources) > 0 && len(s.Buffs) > 0 && len(s.Enemies) > 0 && len(s.StatNames) > 0
+			return s != nil && len(s.Resources) > 0 && len(s.Buffs) > 0 && len(s.StatNames) > 0
 		},
 		Merge: func(dst, src *Static) {
 			dst.Resources = src.Resources
 			dst.Buffs = src.Buffs
-			dst.Enemies = src.Enemies
 			dst.StatNames = src.StatNames
 		},
 	},
@@ -167,7 +164,6 @@ func newStatic() *Static {
 		PlaceableGrowth: map[int]bool{},
 		Resources:       map[int]Resource{},
 		Buffs:           map[int]Buff{},
-		Enemies:         map[int]string{},
 		StatNames:       map[int]string{},
 		Constructions:   map[int]Construction{},
 		Terraforms:      map[int]int{},
@@ -384,14 +380,6 @@ func (s *Static) Buff(id int) (Buff, bool) {
 	}
 	b, ok := s.Buffs[id]
 	return b, ok
-}
-
-// EnemyName returns a creature description's name.
-func (s *Static) EnemyName(id int) string {
-	if s == nil {
-		return ""
-	}
-	return s.Enemies[id]
 }
 
 // StatName returns a character stat's display name.

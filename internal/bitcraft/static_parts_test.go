@@ -20,7 +20,6 @@ func fillStaticParts(s *Static, at time.Time) *Static {
 	s.PlaceableGrowth = map[int]bool{1: true}
 	s.Resources = map[int]Resource{1: {Name: "Resource"}}
 	s.Buffs = map[int]Buff{1: {Name: "Buff"}}
-	s.Enemies = map[int]string{1: "Enemy"}
 	s.StatNames = map[int]string{1: "Stat"}
 	for _, part := range staticParts {
 		if part.Has(s) {
