@@ -12,18 +12,21 @@ import (
 
 func TestBuildAccountViewStats(t *testing.T) {
 	s := NewStore()
+	stats := make([]any, 52)
+	stats[0], stats[1], stats[51] = json.Number("150"), json.Number("350"), json.Number("370")
 	s.Replace(relay.Batch{Tables: []relay.TableUpdate{
 		{Table: "player_state", Inserts: []relay.Row{row("entity_id", 7, "signed_in", true)}},
 		{Table: "stamina_state", Inserts: []relay.Row{row("entity_id", 7, "stamina", json.Number("54.2"))}},
+		{Table: "satiation_state", Inserts: []relay.Row{row("entity_id", 7, "satiation", json.Number("36.5"))}},
 		{Table: "health_state", Inserts: []relay.Row{row("entity_id", 7, "health", json.Number("150"))}},
-		{Table: "character_stats_state", Inserts: []relay.Row{row("entity_id", 7, "values", []any{json.Number("150"), json.Number("350")})}},
+		{Table: "character_stats_state", Inserts: []relay.Row{row("entity_id", 7, "values", stats)}},
 	}})
 	v := BuildAccountView(Account{EntityID: 7, Username: "X"}, s, &Static{}, "", time.Now())
-	if v.MaxHealth != 150 || v.MaxStamina != 350 {
-		t.Fatalf("max health/stamina = %v/%v", v.MaxHealth, v.MaxStamina)
+	if v.MaxHealth != 150 || v.MaxStamina != 350 || v.MaxSatiation != 370 {
+		t.Fatalf("max health/stamina/satiation = %v/%v/%v", v.MaxHealth, v.MaxStamina, v.MaxSatiation)
 	}
-	if v.Health != 150 || v.Stamina != 54.2 {
-		t.Fatalf("health/stamina = %v/%v", v.Health, v.Stamina)
+	if v.Health != 150 || v.Stamina != 54.2 || v.Satiation != 36.5 {
+		t.Fatalf("health/stamina/satiation = %v/%v/%v", v.Health, v.Stamina, v.Satiation)
 	}
 	if !v.HasData || !v.Online {
 		t.Fatalf("hasData/online = %v/%v", v.HasData, v.Online)

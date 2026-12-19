@@ -76,28 +76,6 @@ func TestSettingsGameLocale(t *testing.T) {
 	}
 }
 
-func TestParseStaminaMinUse(t *testing.T) {
-	cases := []struct {
-		in   string
-		want float64
-		ok   bool
-	}{
-		{"20", 20, true},
-		{" 12.6 ", 13, true},
-		{"150", 100, true},
-		{"-5", 0, true},
-		{"", 0, false},
-		{"abc", 0, false},
-		{"NaN", 0, false},
-		{"Inf", 0, false},
-	}
-	for _, tc := range cases {
-		if got, ok := parseStaminaMinUse(tc.in); ok != tc.ok || got != tc.want {
-			t.Errorf("parseStaminaMinUse(%q) = %v, %v, want %v, %v", tc.in, got, ok, tc.want, tc.ok)
-		}
-	}
-}
-
 func TestSettingsStaminaMinUse(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
 	load := func(raw string) Config {
@@ -123,29 +101,6 @@ func TestSettingsStaminaMinUse(t *testing.T) {
 	s.Update(func(c *Config) { c.Notifications.StaminaMinUse = 20 })
 	if got := loadSettings(path, testLogger()).Get().Notifications.StaminaMinUse; got != 20 {
 		t.Fatalf("round trip min use = %v, want 20", got)
-	}
-}
-
-func TestParseHealthMinLoss(t *testing.T) {
-	cases := []struct {
-		in   string
-		want float64
-		ok   bool
-	}{
-		{"1", 1, true},
-		{" 12.6 ", 13, true},
-		{"150", 100, true},
-		{"-5", 0, true},
-		{"0", 0, true},
-		{"", 0, false},
-		{"abc", 0, false},
-		{"NaN", 0, false},
-		{"Inf", 0, false},
-	}
-	for _, tc := range cases {
-		if got, ok := parseHealthMinLoss(tc.in); ok != tc.ok || got != tc.want {
-			t.Errorf("parseHealthMinLoss(%q) = %v, %v, want %v, %v", tc.in, got, ok, tc.want, tc.ok)
-		}
 	}
 }
 
@@ -260,6 +215,108 @@ func TestSettingsAccountPrefs(t *testing.T) {
 	}
 	if len(before) != 1 {
 		t.Fatalf("previous snapshot map was mutated: %+v", before)
+	}
+}
+
+func TestParsePercent(t *testing.T) {
+	cases := []struct {
+		in   string
+		want float64
+		ok   bool
+	}{
+		{"0", 0, true},
+		{"10", 10, true},
+		{" 12.6 ", 13, true},
+		{"150", 100, true},
+		{"-5", 0, true},
+		{"", 0, false},
+		{"abc", 0, false},
+		{"NaN", 0, false},
+		{"Inf", 0, false},
+	}
+	for _, tc := range cases {
+		if got, ok := parsePercent(tc.in); ok != tc.ok || got != tc.want {
+			t.Errorf("parsePercent(%q) = %v, %v, want %v, %v", tc.in, got, ok, tc.want, tc.ok)
+		}
+	}
+}
+
+func TestSettingsSatiation(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	load := func(raw string) Config {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(raw), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return loadSettings(path, testLogger()).Get()
+	}
+	// Configs from before satiation keep the new defaults.
+	c := load(`{"accounts":[],"notifications":{"stamina":true},"panel":{"opacity":0.5}}`)
+	if !c.Notifications.Satiation || c.Notifications.SatiationThreshold != 10 || !c.Panel.Satiation {
+		t.Fatalf("old config satiation = %+v, panel = %+v", c.Notifications, c.Panel)
+	}
+	if got := load(`{"notifications":{"satiation_threshold":150}}`).Notifications.SatiationThreshold; got != 100 {
+		t.Fatalf("high threshold = %v, want 100", got)
+	}
+	if got := load(`{"notifications":{"satiation_threshold":-5}}`).Notifications.SatiationThreshold; got != 0 {
+		t.Fatalf("low threshold = %v, want 0", got)
+	}
+	if got := load(`{"notifications":{"satiation_threshold":12.6}}`).Notifications.SatiationThreshold; got != 13 {
+		t.Fatalf("fractional threshold = %v, want 13", got)
+	}
+	s := loadSettings(path, testLogger())
+	s.Update(func(c *Config) {
+		c.Panel.Satiation = false
+		c.Notifications.Satiation = false
+		c.Notifications.SatiationThreshold = 25
+	})
+	c = loadSettings(path, testLogger()).Get()
+	if c.Panel.Satiation || c.Notifications.Satiation || c.Notifications.SatiationThreshold != 25 {
+		t.Fatalf("round trip satiation = %+v, panel = %+v", c.Notifications, c.Panel)
+	}
+}
+
+func TestSettingsSatiationMigratesAccountPrefs(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	old := `{"account_prefs":{"42":{"notifications":{"health":false,"health_min_loss":25},"display":{"health":false,"show_current":true}}}}`
+	if err := os.WriteFile(path, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := loadSettings(path, testLogger())
+	v := s.Get().AccountPrefs[42]
+	if !v.Display.Satiation || !v.Notifications.Satiation || v.Notifications.SatiationThreshold != 10 {
+		t.Fatalf("migrated account prefs = %+v", v)
+	}
+	if v.Display.Health || v.Notifications.Health || !v.Display.Current {
+		t.Fatalf("existing account prefs changed: %+v", v)
+	}
+	s.Update(func(c *Config) {
+		v := c.AccountPrefs[42]
+		v.Display.Satiation = false
+		v.Notifications.Satiation = false
+		v.Notifications.SatiationThreshold = 0
+		c.AccountPrefs[42] = v
+	})
+	// Once saved at the current version, explicit off values survive a reload.
+	reloaded := loadSettings(path, testLogger()).Get()
+	if reloaded.Version != configVersion {
+		t.Fatalf("saved version = %d, want %d", reloaded.Version, configVersion)
+	}
+	v = reloaded.AccountPrefs[42]
+	if v.Display.Satiation || v.Notifications.Satiation || v.Notifications.SatiationThreshold != 0 || v.Notifications.Health || !v.Display.Current {
+		t.Fatalf("explicit off account prefs after reload = %+v", v)
+	}
+}
+
+func TestSettingsHealthDisplayDefaultsOff(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if got := loadSettings(path, testLogger()).Get().Panel.Health; got {
+		t.Fatal("new config shows HP by default")
+	}
+	s := loadSettings(path, testLogger())
+	s.Update(func(c *Config) { c.Panel.Health = true })
+	if got := loadSettings(path, testLogger()).Get().Panel.Health; !got {
+		t.Fatal("explicit HP display on did not persist")
 	}
 }
 

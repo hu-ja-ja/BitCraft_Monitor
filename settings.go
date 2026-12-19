@@ -22,6 +22,7 @@ type prefs struct {
 	alwaysOnTop      bool
 	locked           bool
 	showHealth       bool
+	showSatiation    bool
 	hideOffline      bool
 	showPing         bool
 	showCurrent      bool
@@ -34,6 +35,8 @@ type prefs struct {
 	staminaMinUse    float64
 	health           bool
 	healthMinLoss    float64
+	satiation        bool
+	satiationMin     float64
 	passive          bool
 	placeable        bool
 	active           bool
@@ -107,6 +110,7 @@ func (a *App) settingsView() {
 			alwaysOnTop:      a.alwaysOnTop.Get(),
 			locked:           a.locked.Get(),
 			showHealth:       a.showHealth.Get(),
+			showSatiation:    a.showSatiation.Get(),
 			hideOffline:      a.hideOffline.Get(),
 			showPing:         a.showPing.Get(),
 			showCurrent:      a.showCurrent.Get(),
@@ -119,6 +123,8 @@ func (a *App) settingsView() {
 			staminaMinUse:    a.notifyStaminaMinUse.Get(),
 			health:           a.notifyHealth.Get(),
 			healthMinLoss:    a.notifyHealthMinLoss.Get(),
+			satiation:        a.notifySatiation.Get(),
+			satiationMin:     a.notifySatiationMin.Get(),
 			passive:          a.notifyPassive.Get(),
 			placeable:        a.notifyPlaceable.Get(),
 			active:           a.notifyActive.Get(),
@@ -588,15 +594,17 @@ func accountSettingsPanel(st *accountSignals) {
 		})
 		ui.Show(st.custom, func() {
 			ui.Text(locales.NotificationsSection).Style(groupTitleStyle)
-			healthNotifyRow(st.notifyHealth, st.notifyHealthMin)
-			staminaNotifyRow(st.notifyStamina, st.notifyStaminaMin)
+			percentNotifyRow(locales.NotifySatiation(), locales.NotifySatiationThreshold(), st.notifySatiation, st.notifySatiationMin)
+			percentNotifyRow(locales.NotifyStamina(), locales.NotifyStaminaMinUse(), st.notifyStamina, st.notifyStaminaMin)
+			percentNotifyRow(locales.NotifyHealth(), locales.NotifyHealthMinLoss(), st.notifyHealth, st.notifyHealthMin)
+			switchRow(locales.NotifyActive, st.notifyActive)
 			switchRow(locales.NotifyPassive, st.notifyPassive)
 			switchRow(locales.NotifyPlaceable, st.notifyPlaceable)
-			switchRow(locales.NotifyActive, st.notifyActive)
 			switchRow(locales.NotifyTravel, st.notifyTravel)
 			ui.Box().Style(separatorStyle)
 			ui.Text(locales.PlayerCardSection).Style(groupTitleStyle)
 			switchRow(locales.ShowNotifyBadges, st.showNotifyBadges)
+			switchRow(locales.ShowSatiation, st.showSatiation)
 			switchRow(locales.ShowHealth, st.showHealth)
 			switchRow(locales.ShowCurrentAction, st.showCurrent)
 			switchRow(locales.ShowPassiveCrafts, st.showPassive)
@@ -640,13 +648,15 @@ func (a *App) notificationsTab() {
 	settingsScroll(func() {
 		settingsGroup(locales.NotificationsSection(), func() {
 			ui.Text(locales.GlobalSettingsHint).Style(mutedStyle)
-			healthNotifyRow(a.notifyHealth, a.notifyHealthMinLoss)
-			ui.Text(locales.NotifyHealthMinLossHint).Style(mutedStyle)
-			staminaNotifyRow(a.notifyStamina, a.notifyStaminaMinUse)
+			percentNotifyRow(locales.NotifySatiation(), locales.NotifySatiationThreshold(), a.notifySatiation, a.notifySatiationMin)
+			ui.Text(locales.NotifySatiationThresholdHint).Style(mutedStyle)
+			percentNotifyRow(locales.NotifyStamina(), locales.NotifyStaminaMinUse(), a.notifyStamina, a.notifyStaminaMinUse)
 			ui.Text(locales.NotifyStaminaMinUseHint).Style(mutedStyle)
+			percentNotifyRow(locales.NotifyHealth(), locales.NotifyHealthMinLoss(), a.notifyHealth, a.notifyHealthMinLoss)
+			ui.Text(locales.NotifyHealthMinLossHint).Style(mutedStyle)
+			switchRow(locales.NotifyActive, a.notifyActive)
 			switchRow(locales.NotifyPassive, a.notifyPassive)
 			switchRow(locales.NotifyPlaceable, a.notifyPlaceable)
-			switchRow(locales.NotifyActive, a.notifyActive)
 			switchRow(locales.NotifyTravel, a.notifyTravel)
 		})
 
@@ -660,36 +670,24 @@ func (a *App) notificationsTab() {
 	})
 }
 
-func healthNotifyRow(on *ui.Signal[bool], minLoss *ui.Signal[float64]) {
+func percentNotifyRow(label, field string, on *ui.Signal[bool], value *ui.Signal[float64]) {
 	ui.Row().Style(settingRowStyle).Children(func() {
-		ui.Text(locales.NotifyHealth).Style(s.Grow(1))
-		ui.Text(locales.NotifyHealthMinLoss).Style(mutedStyle, s.NoWrap(true))
+		ui.Text(label).Style(s.Grow(1))
+		ui.Text(field).Style(mutedStyle, s.NoWrap(true))
 		ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
-			percentField(locales.NotifyHealthMinLoss(), minLoss, parseHealthMinLoss)
+			percentField(field, value)
 			ui.Text("%").Style(mutedStyle, s.NoWrap(true))
 		})
-		squareSwitch(on).Label(locales.NotifyHealth())
+		squareSwitch(on).Label(label)
 	})
 }
 
-func staminaNotifyRow(on *ui.Signal[bool], minUse *ui.Signal[float64]) {
-	ui.Row().Style(settingRowStyle).Children(func() {
-		ui.Text(locales.NotifyStamina).Style(s.Grow(1))
-		ui.Text(locales.NotifyStaminaMinUse).Style(mutedStyle, s.NoWrap(true))
-		ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
-			percentField(locales.NotifyStaminaMinUse(), minUse, parseStaminaMinUse)
-			ui.Text("%").Style(mutedStyle, s.NoWrap(true))
-		})
-		squareSwitch(on).Label(locales.NotifyStamina())
-	})
-}
-
-// percentField is a whole-percentage input bound to value through parse, with
-// the arrow keys stepping by one and invalid text reverting on commit.
-func percentField(label string, value *ui.Signal[float64], parse func(string) (float64, bool)) ui.Element {
+// percentField is a whole-percentage input bound to value, with the arrow keys
+// stepping by one and invalid text reverting on commit.
+func percentField(label string, value *ui.Signal[float64]) ui.Element {
 	text := ui.NewSignal(strconv.Itoa(int(value.Peek())))
 	commit := func() {
-		v, ok := parse(text.Peek())
+		v, ok := parsePercent(text.Peek())
 		if !ok {
 			v = value.Peek()
 		}
@@ -697,7 +695,7 @@ func percentField(label string, value *ui.Signal[float64], parse func(string) (f
 		text.Set(strconv.Itoa(int(v)))
 	}
 	step := func(delta int) {
-		v, ok := parse(strconv.Itoa(int(value.Peek()) + delta))
+		v, ok := parsePercent(strconv.Itoa(int(value.Peek()) + delta))
 		if !ok {
 			return
 		}
@@ -721,7 +719,7 @@ func percentField(label string, value *ui.Signal[float64], parse func(string) (f
 		}).
 		OnSubmit(commit).
 		OnChange(func() {
-			if v, ok := parse(text.Peek()); ok {
+			if v, ok := parsePercent(text.Peek()); ok {
 				value.Set(v)
 			}
 		}).
@@ -758,6 +756,7 @@ func (a *App) appearanceTab() {
 		settingsGroup(locales.PlayerCardSection(), func() {
 			ui.Text(locales.GlobalSettingsHint).Style(mutedStyle)
 			switchRow(locales.ShowNotifyBadges, a.showNotifyBadges)
+			switchRow(locales.ShowSatiation, a.showSatiation)
 			switchRow(locales.ShowHealth, a.showHealth)
 			switchRow(locales.ShowCurrentAction, a.showCurrent)
 			switchRow(locales.ShowPassiveCrafts, a.showPassive)

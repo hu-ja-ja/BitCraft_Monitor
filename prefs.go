@@ -31,6 +31,7 @@ func (a *App) persistPrefs() {
 		c.Panel.AlwaysOnTop = a.alwaysOnTop.Peek()
 		c.Panel.Locked = a.locked.Peek()
 		c.Panel.Health = a.showHealth.Peek()
+		c.Panel.Satiation = a.showSatiation.Peek()
 		c.Panel.HideOffline = a.hideOffline.Peek()
 		c.Panel.Ping = a.showPing.Peek()
 		c.Panel.ShowCurrent = a.showCurrent.Peek()
@@ -38,15 +39,17 @@ func (a *App) persistPrefs() {
 		c.Panel.ShowPlaceables = a.showPlaceables.Peek()
 		c.Panel.ShowNotifyBadges = a.showNotifyBadges.Peek()
 		c.Notifications = NotificationPrefs{
-			Stamina:       a.notifyStamina.Peek(),
-			StaminaMinUse: clampStaminaMinUse(a.notifyStaminaMinUse.Peek()),
-			Health:        a.notifyHealth.Peek(),
-			HealthMinLoss: clampHealthMinLoss(a.notifyHealthMinLoss.Peek()),
-			Passive:       a.notifyPassive.Peek(),
-			Placeable:     a.notifyPlaceable.Peek(),
-			Active:        a.notifyActive.Peek(),
-			Travel:        a.notifyTravel.Peek(),
-			FocusGame:     a.notifyFocus.Peek(),
+			Stamina:            a.notifyStamina.Peek(),
+			StaminaMinUse:      clampPercent(a.notifyStaminaMinUse.Peek()),
+			Health:             a.notifyHealth.Peek(),
+			HealthMinLoss:      clampPercent(a.notifyHealthMinLoss.Peek()),
+			Satiation:          a.notifySatiation.Peek(),
+			SatiationThreshold: clampPercent(a.notifySatiationMin.Peek()),
+			Passive:            a.notifyPassive.Peek(),
+			Placeable:          a.notifyPlaceable.Peek(),
+			Active:             a.notifyActive.Peek(),
+			Travel:             a.notifyTravel.Peek(),
+			FocusGame:          a.notifyFocus.Peek(),
 		}
 		c.Locale = a.locale.Peek()
 		c.GameLocale = a.gameLocale.Peek()
@@ -94,6 +97,7 @@ func (a *App) applyPrefs(p, prev prefs) {
 func (a *App) refreshFetch() {
 	f := bitcraft.Fetch{
 		Health:     a.showHealth.Peek() || a.notifyHealth.Peek(),
+		Satiation:  a.showSatiation.Peek() || a.notifySatiation.Peek(),
 		Current:    a.showCurrent.Peek() || a.notifyActive.Peek(),
 		Passive:    a.showPassive.Peek() || a.notifyPassive.Peek(),
 		Placeables: a.showPlaceables.Peek() || a.notifyPlaceable.Peek(),
@@ -104,6 +108,7 @@ func (a *App) refreshFetch() {
 		}
 		st := s.statePeek()
 		f.Health = f.Health || st.Display.Health || st.Notifications.Health
+		f.Satiation = f.Satiation || st.Display.Satiation || st.Notifications.Satiation
 		f.Current = f.Current || st.Display.Current || st.Notifications.Active
 		f.Passive = f.Passive || st.Display.Passive || st.Notifications.Passive
 		f.Placeables = f.Placeables || st.Display.Placeables || st.Notifications.Placeable
@@ -117,6 +122,11 @@ func (a *App) refreshFetch() {
 		a.healthMu.Lock()
 		clear(a.healthAlerted)
 		a.healthMu.Unlock()
+	}
+	if !f.Satiation {
+		a.satiationMu.Lock()
+		clear(a.satiationAlerted)
+		a.satiationMu.Unlock()
 	}
 }
 

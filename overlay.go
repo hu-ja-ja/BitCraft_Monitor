@@ -208,6 +208,9 @@ func (a *App) accountCard(v bitcraft.AccountView) {
 				ui.Text(locales.StaminaLabel).Style(labelStyle)
 				ui.Text(fmtNum(v.Stamina) + " / " + fmtNum(v.MaxStamina)).Style(monoStyle)
 			})
+			ui.Show(func() bool { return display().Satiation }, func() {
+				progressBarHeight(v.Satiation, v.MaxSatiation, cSatiation, 2)
+			})
 			progressBar(v.Stamina, v.MaxStamina, cAccent)
 			ui.Show(func() bool { return display().Health }, func() {
 				progressBar(v.Health, v.MaxHealth, healthColor(v))

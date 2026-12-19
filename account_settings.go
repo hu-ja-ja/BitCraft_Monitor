@@ -9,20 +9,23 @@ type accountSignals struct {
 	open          *ui.Signal[bool]
 	confirmRemove *ui.Signal[bool]
 
-	custom           *ui.Signal[bool]
-	notifyStamina    *ui.Signal[bool]
-	notifyStaminaMin *ui.Signal[float64]
-	notifyHealth     *ui.Signal[bool]
-	notifyHealthMin  *ui.Signal[float64]
-	notifyPassive    *ui.Signal[bool]
-	notifyPlaceable  *ui.Signal[bool]
-	notifyActive     *ui.Signal[bool]
-	notifyTravel     *ui.Signal[bool]
-	showHealth       *ui.Signal[bool]
-	showCurrent      *ui.Signal[bool]
-	showPassive      *ui.Signal[bool]
-	showPlaceables   *ui.Signal[bool]
-	showNotifyBadges *ui.Signal[bool]
+	custom             *ui.Signal[bool]
+	notifyStamina      *ui.Signal[bool]
+	notifyStaminaMin   *ui.Signal[float64]
+	notifyHealth       *ui.Signal[bool]
+	notifyHealthMin    *ui.Signal[float64]
+	notifySatiation    *ui.Signal[bool]
+	notifySatiationMin *ui.Signal[float64]
+	notifyPassive      *ui.Signal[bool]
+	notifyPlaceable    *ui.Signal[bool]
+	notifyActive       *ui.Signal[bool]
+	notifyTravel       *ui.Signal[bool]
+	showHealth         *ui.Signal[bool]
+	showSatiation      *ui.Signal[bool]
+	showCurrent        *ui.Signal[bool]
+	showPassive        *ui.Signal[bool]
+	showPlaceables     *ui.Signal[bool]
+	showNotifyBadges   *ui.Signal[bool]
 }
 
 // accountSettingsState is what an account's settings watch compares.
@@ -34,22 +37,25 @@ type accountSettingsState struct {
 func newAccountSignals(custom bool, v AccountSettings) *accountSignals {
 	v = clampAccountSettings(v)
 	return &accountSignals{
-		open:             ui.NewSignal(false),
-		confirmRemove:    ui.NewSignal(false),
-		custom:           ui.NewSignal(custom),
-		notifyStamina:    ui.NewSignal(v.Notifications.Stamina),
-		notifyStaminaMin: ui.NewSignal(v.Notifications.StaminaMinUse),
-		notifyHealth:     ui.NewSignal(v.Notifications.Health),
-		notifyHealthMin:  ui.NewSignal(v.Notifications.HealthMinLoss),
-		notifyPassive:    ui.NewSignal(v.Notifications.Passive),
-		notifyPlaceable:  ui.NewSignal(v.Notifications.Placeable),
-		notifyActive:     ui.NewSignal(v.Notifications.Active),
-		notifyTravel:     ui.NewSignal(v.Notifications.Travel),
-		showHealth:       ui.NewSignal(v.Display.Health),
-		showCurrent:      ui.NewSignal(v.Display.Current),
-		showPassive:      ui.NewSignal(v.Display.Passive),
-		showPlaceables:   ui.NewSignal(v.Display.Placeables),
-		showNotifyBadges: ui.NewSignal(v.Display.NotifyBadges),
+		open:               ui.NewSignal(false),
+		confirmRemove:      ui.NewSignal(false),
+		custom:             ui.NewSignal(custom),
+		notifyStamina:      ui.NewSignal(v.Notifications.Stamina),
+		notifyStaminaMin:   ui.NewSignal(v.Notifications.StaminaMinUse),
+		notifyHealth:       ui.NewSignal(v.Notifications.Health),
+		notifyHealthMin:    ui.NewSignal(v.Notifications.HealthMinLoss),
+		notifySatiation:    ui.NewSignal(v.Notifications.Satiation),
+		notifySatiationMin: ui.NewSignal(v.Notifications.SatiationThreshold),
+		notifyPassive:      ui.NewSignal(v.Notifications.Passive),
+		notifyPlaceable:    ui.NewSignal(v.Notifications.Placeable),
+		notifyActive:       ui.NewSignal(v.Notifications.Active),
+		notifyTravel:       ui.NewSignal(v.Notifications.Travel),
+		showHealth:         ui.NewSignal(v.Display.Health),
+		showSatiation:      ui.NewSignal(v.Display.Satiation),
+		showCurrent:        ui.NewSignal(v.Display.Current),
+		showPassive:        ui.NewSignal(v.Display.Passive),
+		showPlaceables:     ui.NewSignal(v.Display.Placeables),
+		showNotifyBadges:   ui.NewSignal(v.Display.NotifyBadges),
 	}
 }
 
@@ -58,17 +64,20 @@ func (s *accountSignals) state() accountSettingsState {
 		custom: s.custom.Get(),
 		AccountSettings: AccountSettings{
 			Notifications: AccountNotificationPrefs{
-				Stamina:       s.notifyStamina.Get(),
-				StaminaMinUse: s.notifyStaminaMin.Get(),
-				Health:        s.notifyHealth.Get(),
-				HealthMinLoss: s.notifyHealthMin.Get(),
-				Passive:       s.notifyPassive.Get(),
-				Placeable:     s.notifyPlaceable.Get(),
-				Active:        s.notifyActive.Get(),
-				Travel:        s.notifyTravel.Get(),
+				Stamina:            s.notifyStamina.Get(),
+				StaminaMinUse:      s.notifyStaminaMin.Get(),
+				Health:             s.notifyHealth.Get(),
+				HealthMinLoss:      s.notifyHealthMin.Get(),
+				Satiation:          s.notifySatiation.Get(),
+				SatiationThreshold: s.notifySatiationMin.Get(),
+				Passive:            s.notifyPassive.Get(),
+				Placeable:          s.notifyPlaceable.Get(),
+				Active:             s.notifyActive.Get(),
+				Travel:             s.notifyTravel.Get(),
 			},
 			Display: AccountDisplayPrefs{
 				Health:       s.showHealth.Get(),
+				Satiation:    s.showSatiation.Get(),
 				Current:      s.showCurrent.Get(),
 				Passive:      s.showPassive.Get(),
 				Placeables:   s.showPlaceables.Get(),
@@ -89,11 +98,14 @@ func (s *accountSignals) load(v AccountSettings) {
 	s.notifyStaminaMin.Set(v.Notifications.StaminaMinUse)
 	s.notifyHealth.Set(v.Notifications.Health)
 	s.notifyHealthMin.Set(v.Notifications.HealthMinLoss)
+	s.notifySatiation.Set(v.Notifications.Satiation)
+	s.notifySatiationMin.Set(v.Notifications.SatiationThreshold)
 	s.notifyPassive.Set(v.Notifications.Passive)
 	s.notifyPlaceable.Set(v.Notifications.Placeable)
 	s.notifyActive.Set(v.Notifications.Active)
 	s.notifyTravel.Set(v.Notifications.Travel)
 	s.showHealth.Set(v.Display.Health)
+	s.showSatiation.Set(v.Display.Satiation)
 	s.showCurrent.Set(v.Display.Current)
 	s.showPassive.Set(v.Display.Passive)
 	s.showPlaceables.Set(v.Display.Placeables)
@@ -120,17 +132,20 @@ func (a *App) accountSignalsFor(id uint64) *accountSignals {
 func (a *App) globalAccountSettingsPeek() AccountSettings {
 	return AccountSettings{
 		Notifications: AccountNotificationPrefs{
-			Stamina:       a.notifyStamina.Peek(),
-			StaminaMinUse: a.notifyStaminaMinUse.Peek(),
-			Health:        a.notifyHealth.Peek(),
-			HealthMinLoss: a.notifyHealthMinLoss.Peek(),
-			Passive:       a.notifyPassive.Peek(),
-			Placeable:     a.notifyPlaceable.Peek(),
-			Active:        a.notifyActive.Peek(),
-			Travel:        a.notifyTravel.Peek(),
+			Stamina:            a.notifyStamina.Peek(),
+			StaminaMinUse:      a.notifyStaminaMinUse.Peek(),
+			Health:             a.notifyHealth.Peek(),
+			HealthMinLoss:      a.notifyHealthMinLoss.Peek(),
+			Satiation:          a.notifySatiation.Peek(),
+			SatiationThreshold: a.notifySatiationMin.Peek(),
+			Passive:            a.notifyPassive.Peek(),
+			Placeable:          a.notifyPlaceable.Peek(),
+			Active:             a.notifyActive.Peek(),
+			Travel:             a.notifyTravel.Peek(),
 		},
 		Display: AccountDisplayPrefs{
 			Health:       a.showHealth.Peek(),
+			Satiation:    a.showSatiation.Peek(),
 			Current:      a.showCurrent.Peek(),
 			Passive:      a.showPassive.Peek(),
 			Placeables:   a.showPlaceables.Peek(),
@@ -170,6 +185,7 @@ func (a *App) accountDisplayFor(id uint64) AccountDisplayPrefs {
 	if !s.custom.Get() {
 		return AccountDisplayPrefs{
 			Health:       a.showHealth.Get(),
+			Satiation:    a.showSatiation.Get(),
 			Current:      a.showCurrent.Get(),
 			Passive:      a.showPassive.Get(),
 			Placeables:   a.showPlaceables.Get(),
@@ -178,6 +194,7 @@ func (a *App) accountDisplayFor(id uint64) AccountDisplayPrefs {
 	}
 	return AccountDisplayPrefs{
 		Health:       s.showHealth.Get(),
+		Satiation:    s.showSatiation.Get(),
 		Current:      s.showCurrent.Get(),
 		Passive:      s.showPassive.Get(),
 		Placeables:   s.showPlaceables.Get(),

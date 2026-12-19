@@ -37,6 +37,7 @@ type App struct {
 	opacity          *ui.Signal[float64]
 	alwaysOnTop      *ui.Signal[bool]
 	showHealth       *ui.Signal[bool]
+	showSatiation    *ui.Signal[bool]
 	hideOffline      *ui.Signal[bool]
 	showPing         *ui.Signal[bool]
 	showCurrent      *ui.Signal[bool]
@@ -59,6 +60,8 @@ type App struct {
 	notifyStaminaMinUse *ui.Signal[float64]
 	notifyHealth        *ui.Signal[bool]
 	notifyHealthMinLoss *ui.Signal[float64]
+	notifySatiation     *ui.Signal[bool]
+	notifySatiationMin  *ui.Signal[float64]
 	notifyPassive       *ui.Signal[bool]
 	notifyPlaceable     *ui.Signal[bool]
 	notifyActive        *ui.Signal[bool]
@@ -101,14 +104,16 @@ type App struct {
 	searchLast    time.Time
 	searchPending string
 
-	travelPending map[uint64]time.Time
-	healthMu      sync.Mutex
-	healthAlerted map[uint64]bool
-	notifyMu      sync.Mutex
-	notifySeq     uint64
-	recentNotify  map[uint64][]recentNotify
-	badgeOn       map[uint64]bool
-	notifyTick    *ui.Signal[int]
+	travelPending    map[uint64]time.Time
+	healthMu         sync.Mutex
+	healthAlerted    map[uint64]bool
+	satiationMu      sync.Mutex
+	satiationAlerted map[uint64]bool
+	notifyMu         sync.Mutex
+	notifySeq        uint64
+	recentNotify     map[uint64][]recentNotify
+	badgeOn          map[uint64]bool
+	notifyTick       *ui.Signal[int]
 }
 
 func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
@@ -142,6 +147,7 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 		opacity:          ui.NewSignal(c.Panel.Opacity),
 		alwaysOnTop:      ui.NewSignal(c.Panel.AlwaysOnTop),
 		showHealth:       ui.NewSignal(c.Panel.Health),
+		showSatiation:    ui.NewSignal(c.Panel.Satiation),
 		hideOffline:      ui.NewSignal(c.Panel.HideOffline),
 		showPing:         ui.NewSignal(c.Panel.Ping),
 		showCurrent:      ui.NewSignal(c.Panel.ShowCurrent),
@@ -156,6 +162,8 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 		notifyStaminaMinUse: ui.NewSignal(c.Notifications.StaminaMinUse),
 		notifyHealth:        ui.NewSignal(c.Notifications.Health),
 		notifyHealthMinLoss: ui.NewSignal(c.Notifications.HealthMinLoss),
+		notifySatiation:     ui.NewSignal(c.Notifications.Satiation),
+		notifySatiationMin:  ui.NewSignal(c.Notifications.SatiationThreshold),
 		notifyPassive:       ui.NewSignal(c.Notifications.Passive),
 		notifyPlaceable:     ui.NewSignal(c.Notifications.Placeable),
 		notifyActive:        ui.NewSignal(c.Notifications.Active),
@@ -166,16 +174,17 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 		accountDrag:         ui.NewSignal(accountDragState{}),
 		accountRowEls:       map[uint64]ui.Element{},
 
-		searchQuery:   ui.NewSignal(""),
-		searchResults: ui.NewSignalFunc([]bitcraft.Player(nil), nil),
-		searchError:   ui.NewSignal(""),
-		searching:     ui.NewSignal(false),
-		searched:      ui.NewSignal(false),
-		cardEls:       map[uint64]ui.Element{},
-		travelPending: map[uint64]time.Time{},
-		healthAlerted: map[uint64]bool{},
-		recentNotify:  map[uint64][]recentNotify{},
-		notifyTick:    ui.NewSignal(0),
+		searchQuery:      ui.NewSignal(""),
+		searchResults:    ui.NewSignalFunc([]bitcraft.Player(nil), nil),
+		searchError:      ui.NewSignal(""),
+		searching:        ui.NewSignal(false),
+		searched:         ui.NewSignal(false),
+		cardEls:          map[uint64]ui.Element{},
+		travelPending:    map[uint64]time.Time{},
+		healthAlerted:    map[uint64]bool{},
+		satiationAlerted: map[uint64]bool{},
+		recentNotify:     map[uint64][]recentNotify{},
+		notifyTick:       ui.NewSignal(0),
 	}
 	for _, acc := range c.Accounts {
 		a.accountSignalsFor(acc.EntityID)

@@ -16,7 +16,9 @@ func TestRefreshFetchClearsHealthAlertsOnlyWithoutHealth(t *testing.T) {
 	newApp := func(showHealth, notifyHealth bool) *App {
 		a := &App{
 			showHealth:      ui.NewSignal(showHealth),
+			showSatiation:   ui.NewSignal(true),
 			notifyHealth:    ui.NewSignal(notifyHealth),
+			notifySatiation: ui.NewSignal(true),
 			showCurrent:     ui.NewSignal(true),
 			notifyActive:    ui.NewSignal(true),
 			showPassive:     ui.NewSignal(true),
@@ -47,6 +49,50 @@ func TestRefreshFetchClearsHealthAlertsOnlyWithoutHealth(t *testing.T) {
 	}
 }
 
+func TestRefreshFetchClearsSatiationAlertsOnlyWithoutSatiation(t *testing.T) {
+	newApp := func(showSatiation, notifySatiation bool) *App {
+		return &App{
+			showHealth:       ui.NewSignal(true),
+			notifyHealth:     ui.NewSignal(true),
+			showSatiation:    ui.NewSignal(showSatiation),
+			notifySatiation:  ui.NewSignal(notifySatiation),
+			showCurrent:      ui.NewSignal(true),
+			notifyActive:     ui.NewSignal(true),
+			showPassive:      ui.NewSignal(false),
+			notifyPassive:    ui.NewSignal(false),
+			showPlaceables:   ui.NewSignal(false),
+			notifyPlaceable:  ui.NewSignal(false),
+			satiationAlerted: map[uint64]bool{7: true},
+		}
+	}
+	a := newApp(false, true)
+	a.refreshFetch()
+	if !a.satiationAlerted[7] {
+		t.Fatal("satiation alert cleared while satiation notifications still need satiation_state")
+	}
+	a = newApp(true, false)
+	a.refreshFetch()
+	if !a.satiationAlerted[7] {
+		t.Fatal("satiation alert cleared while satiation display still needs satiation_state")
+	}
+	a = newApp(false, false)
+	a.refreshFetch()
+	if len(a.satiationAlerted) != 0 {
+		t.Fatalf("satiation alerts = %v, want cleared when satiation fetch stops", a.satiationAlerted)
+	}
+	for name, settings := range map[string]AccountSettings{
+		"display":      {Display: AccountDisplayPrefs{Satiation: true}},
+		"notification": {Notifications: AccountNotificationPrefs{Satiation: true}},
+	} {
+		a = newApp(false, false)
+		a.accountPrefs = map[uint64]*accountSignals{7: newAccountSignals(true, settings)}
+		a.refreshFetch()
+		if !a.satiationAlerted[7] {
+			t.Fatalf("satiation alert cleared while a custom account still needs it for %s", name)
+		}
+	}
+}
+
 func newSettingsTestApp(t *testing.T) *App {
 	t.Helper()
 	return &App{
@@ -57,6 +103,7 @@ func newSettingsTestApp(t *testing.T) *App {
 		accountRowEls:       map[uint64]ui.Element{},
 		visible:             ui.NewSignalFunc([]bitcraft.AccountView(nil), nil),
 		showHealth:          ui.NewSignal(true),
+		showSatiation:       ui.NewSignal(true),
 		showCurrent:         ui.NewSignal(true),
 		showPassive:         ui.NewSignal(true),
 		showPlaceables:      ui.NewSignal(true),
@@ -65,6 +112,8 @@ func newSettingsTestApp(t *testing.T) *App {
 		notifyStaminaMinUse: ui.NewSignal(0.0),
 		notifyHealth:        ui.NewSignal(true),
 		notifyHealthMinLoss: ui.NewSignal(1.0),
+		notifySatiation:     ui.NewSignal(true),
+		notifySatiationMin:  ui.NewSignal(10.0),
 		notifyPassive:       ui.NewSignal(true),
 		notifyPlaceable:     ui.NewSignal(true),
 		notifyActive:        ui.NewSignal(true),
@@ -97,14 +146,22 @@ func TestAccountSettingsPanelPersists(t *testing.T) {
 	if _, ok := a.cfg.Get().AccountPrefs[42]; !ok {
 		t.Fatal("enabling custom settings did not save")
 	}
-	if !tt.HasText("HP減少") || !tt.HasText("HPを表示") {
-		t.Fatalf("custom controls not shown: %q", tt.Texts())
+	texts := tt.Texts()
+	last := -1
+	for _, label := range []string{"満腹度低下", "スタミナ回復", "HP減少", "作業完了", "パッシブクラフト完了", "設置物の完了・消滅", "移動完了", "満腹度を表示", "HPを表示", "現在の作業を表示", "パッシブクラフトを表示", "設置物を表示"} {
+		i := indexOf(texts, label)
+		if i < 0 || i < last {
+			t.Fatalf("%q is missing or out of card order: %q", label, texts)
+		}
+		last = i
 	}
 	st.showHealth.Set(false)
 	st.notifyHealthMin.Set(25)
+	st.showSatiation.Set(false)
+	st.notifySatiationMin.Set(15)
 	tt.Frame()
 	saved, ok := a.cfg.Get().AccountPrefs[42]
-	if !ok || saved.Display.Health || saved.Notifications.HealthMinLoss != 25 {
+	if !ok || saved.Display.Health || saved.Notifications.HealthMinLoss != 25 || saved.Display.Satiation || saved.Notifications.SatiationThreshold != 15 {
 		t.Fatalf("saved account settings = %+v, ok = %v", saved, ok)
 	}
 	st.custom.Set(false)
@@ -117,30 +174,41 @@ func TestAccountSettingsPanelPersists(t *testing.T) {
 func TestAccountSettingsApplyAndResolve(t *testing.T) {
 	a := newSettingsTestApp(t)
 	st := a.accountSignalsFor(42)
-	if got := a.accountDisplayPeek(42); got != (AccountDisplayPrefs{true, true, true, true, true}) {
+	if got := a.accountDisplayPeek(42); got != (AccountDisplayPrefs{Health: true, Satiation: true, Current: true, Passive: true, Placeables: true, NotifyBadges: true}) {
 		t.Fatalf("global display = %+v", got)
 	}
 	a.showHealth.Set(false)
+	a.showSatiation.Set(false)
 	a.syncInheritedAccountSettings()
-	if a.accountDisplayPeek(42).Health {
-		t.Fatal("inheriting account ignored global health off")
+	if a.accountDisplayPeek(42).Health || a.accountDisplayPeek(42).Satiation {
+		t.Fatal("inheriting account ignored global health or satiation off")
 	}
 
 	st.custom.Set(true)
 	st.showHealth.Set(true)
 	st.notifyHealth.Set(false)
 	st.notifyHealthMin.Set(33)
+	st.showSatiation.Set(true)
+	st.notifySatiation.Set(false)
+	st.notifySatiationMin.Set(12)
 	a.applyAccountSettings(42, st)
 	saved, ok := a.cfg.Get().AccountPrefs[42]
-	if !ok || !saved.Display.Health || saved.Notifications.Health || saved.Notifications.HealthMinLoss != 33 {
+	if !ok || !saved.Display.Health || saved.Notifications.Health || saved.Notifications.HealthMinLoss != 33 ||
+		!saved.Display.Satiation || saved.Notifications.Satiation || saved.Notifications.SatiationThreshold != 12 {
 		t.Fatalf("saved account settings = %+v, ok = %v", saved, ok)
 	}
-	if !a.accountDisplayPeek(42).Health || a.accountDisplayPeek(7).Health {
-		t.Fatal("custom account did not keep its own health display")
+	if !a.accountDisplayPeek(42).Health || !a.accountDisplayPeek(42).Satiation || a.accountDisplayPeek(7).Health || a.accountDisplayPeek(7).Satiation {
+		t.Fatal("custom account did not keep its own health and satiation display")
 	}
 	cfg := a.cfg.Get()
 	if !cfg.accountNotificationPrefs(7).Health || cfg.accountNotificationPrefs(42).Health {
 		t.Fatal("notification preferences did not resolve per account")
+	}
+	if np := cfg.accountNotificationPrefs(7); !np.Satiation || np.SatiationThreshold != 10 {
+		t.Fatalf("global satiation notification prefs = %+v", np)
+	}
+	if np := cfg.accountNotificationPrefs(42); np.Satiation || np.SatiationThreshold != 12 {
+		t.Fatalf("custom satiation notification prefs = %+v", np)
 	}
 
 	st.custom.Set(false)
@@ -149,7 +217,7 @@ func TestAccountSettingsApplyAndResolve(t *testing.T) {
 	if _, ok := a.cfg.Get().AccountPrefs[42]; ok {
 		t.Fatal("disabling custom settings kept the saved override")
 	}
-	if a.accountDisplayPeek(42).Health {
+	if a.accountDisplayPeek(42).Health || a.accountDisplayPeek(42).Satiation {
 		t.Fatal("account did not return to global settings")
 	}
 }
@@ -190,6 +258,7 @@ func TestAccountCardNotifyBadge(t *testing.T) {
 		opacity:             ui.NewSignal(1.0),
 		notifyTick:          ui.NewSignal(0),
 		showHealth:          ui.NewSignal(true),
+		showSatiation:       ui.NewSignal(true),
 		showCurrent:         ui.NewSignal(true),
 		showPassive:         ui.NewSignal(true),
 		showPlaceables:      ui.NewSignal(true),
@@ -198,6 +267,8 @@ func TestAccountCardNotifyBadge(t *testing.T) {
 		notifyStaminaMinUse: ui.NewSignal(0.0),
 		notifyHealth:        ui.NewSignal(true),
 		notifyHealthMinLoss: ui.NewSignal(1.0),
+		notifySatiation:     ui.NewSignal(true),
+		notifySatiationMin:  ui.NewSignal(10.0),
 		notifyPassive:       ui.NewSignal(true),
 		notifyPlaceable:     ui.NewSignal(true),
 		notifyActive:        ui.NewSignal(true),
@@ -266,6 +337,83 @@ func indexOf(list []string, want string) int {
 		}
 	}
 	return -1
+}
+
+func TestAccountCardSatiationBar(t *testing.T) {
+	a := newSettingsTestApp(t)
+	a.opacity = ui.NewSignal(1.0)
+	a.notifyTick = ui.NewSignal(0)
+	a.cardEls = map[uint64]ui.Element{}
+	v := bitcraft.AccountView{
+		EntityID: 7, Username: "Alice", HasData: true, Online: true,
+		Stamina: 200, MaxStamina: 350, Health: 40, MaxHealth: 150,
+		Satiation: 37, MaxSatiation: 370,
+	}
+	tt := ui.NewTester(func() {
+		ui.Current().SetTheme(appTheme())
+		a.accountCard(v)
+	}, 320, 180)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+	img := tt.Image()
+	rows := 0
+	firstSatiation, firstStamina, firstHealth := -1, -1, -1
+	first := func(at *int, y int) {
+		if *at < 0 {
+			*at = y
+		}
+	}
+	for y := 0; y < img.Rect.Dy(); y++ {
+		var run [3]int
+		var maxRun [3]int
+		for x := 0; x < img.Rect.Dx(); x++ {
+			c := img.RGBAAt(x, y)
+			bar := -1
+			switch {
+			case c.R == 255 && c.G == 255 && c.B == 255 && c.A == 255:
+				bar = 0
+			case c.R == 242 && c.G == 178 && c.B == 51 && c.A == 255:
+				bar = 1
+			case c.R == 255 && c.G == 96 && c.B == 96 && c.A == 255:
+				bar = 2
+			}
+			for i := range run {
+				if i == bar {
+					run[i]++
+					maxRun[i] = max(maxRun[i], run[i])
+				} else {
+					run[i] = 0
+				}
+			}
+		}
+		if maxRun[0] >= 10 {
+			rows++
+			first(&firstSatiation, y)
+		}
+		if maxRun[1] >= 10 {
+			first(&firstStamina, y)
+		}
+		if maxRun[2] >= 10 {
+			first(&firstHealth, y)
+		}
+	}
+	if rows != 2 {
+		t.Fatalf("white satiation bar rows = %d, want 2", rows)
+	}
+	if firstSatiation < 0 || firstStamina < 0 || firstHealth < 0 || !(firstSatiation < firstStamina && firstStamina < firstHealth) {
+		t.Fatalf("bar order top-to-bottom = satiation %d, stamina %d, health %d", firstSatiation, firstStamina, firstHealth)
+	}
+	a.showSatiation.Set(false)
+	tt.Frame()
+	img = tt.Image()
+	for y := 0; y < img.Rect.Dy(); y++ {
+		for x := 0; x < img.Rect.Dx(); x++ {
+			c := img.RGBAAt(x, y)
+			if c.R == 255 && c.G == 255 && c.B == 255 && c.A == 255 {
+				t.Fatalf("white satiation pixel remains at %d,%d while hidden", x, y)
+			}
+		}
+	}
 }
 
 func TestNotifyRemaining(t *testing.T) {
@@ -506,6 +654,63 @@ func TestHealthAlertDue(t *testing.T) {
 	}
 }
 
+func TestSatiationAlertDue(t *testing.T) {
+	fresh := func() *App { return &App{satiationAlerted: map[uint64]bool{}} }
+	change := func(value, max float64) bitcraft.Event {
+		return bitcraft.Event{Kind: bitcraft.EventSatiationChanged, AccountID: 7, Value: value, Max: max}
+	}
+	a := fresh()
+	if a.satiationAlertDue(change(37, 370), true, 10) {
+		t.Fatal("exactly 10% notified at 10%")
+	}
+	if !a.satiationAlertDue(change(36.9, 370), true, 10) {
+		t.Fatal("below 10% not notified")
+	}
+	if a.satiationAlertDue(change(30, 370), true, 10) {
+		t.Fatal("further drop notified before recovery")
+	}
+	if a.satiationAlertDue(change(37, 370), true, 10) {
+		t.Fatal("recovery to 10% notified")
+	}
+	if !a.satiationAlertDue(change(36, 370), true, 10) {
+		t.Fatal("drop below 10% after recovery not notified")
+	}
+	if a.satiationAlertDue(change(0, 370), true, 10) {
+		t.Fatal("second low episode drop notified")
+	}
+	if fresh().satiationAlertDue(change(0, 0), true, 10) {
+		t.Fatal("unknown max notified")
+	}
+
+	b := fresh()
+	if b.satiationAlertDue(change(5, 100), false, 10) {
+		t.Fatal("disabled notified")
+	}
+	if !b.satiationAlertDue(change(4, 100), true, 10) {
+		t.Fatal("still-low change after enabling not notified")
+	}
+	if b.satiationAlertDue(change(3, 100), false, 10) {
+		t.Fatal("disabled repeat notified")
+	}
+	if b.satiationAlertDue(change(2, 100), true, 10) {
+		t.Fatal("re-enabling during the same low episode notified again")
+	}
+	if b.satiationAlertDue(change(50, 100), false, 10) {
+		t.Fatal("disabled recovery notified")
+	}
+	if !b.satiationAlertDue(change(9, 100), true, 10) {
+		t.Fatal("new low episode after recovery while disabled not notified")
+	}
+
+	c := fresh()
+	if c.satiationAlertDue(change(1, 100), true, 0) {
+		t.Fatal("zero threshold notified")
+	}
+	if !c.satiationAlertDue(change(99.9, 100), true, 100) {
+		t.Fatal("below 100% not notified at 100%")
+	}
+}
+
 func TestTravelEnded(t *testing.T) {
 	now := time.Now()
 	if travelEnded(nil, now) {
@@ -525,7 +730,7 @@ func TestTravelEnded(t *testing.T) {
 func TestDesiredOverlayHeight(t *testing.T) {
 	display := func(health, passive, placeables bool) func(bitcraft.AccountView) AccountDisplayPrefs {
 		return func(bitcraft.AccountView) AccountDisplayPrefs {
-			return AccountDisplayPrefs{Health: health, Current: true, Passive: passive, Placeables: placeables, NotifyBadges: true}
+			return AccountDisplayPrefs{Health: health, Satiation: true, Current: true, Passive: passive, Placeables: placeables, NotifyBadges: true}
 		}
 	}
 	loaded := bitcraft.AccountView{HasData: true}
@@ -540,12 +745,12 @@ func TestDesiredOverlayHeight(t *testing.T) {
 		{"empty", nil, true, true, 200},
 		{"connecting card", []bitcraft.AccountView{connecting}, true, true, 142},
 		{"connecting card without health", []bitcraft.AccountView{connecting}, false, true, 142},
-		{"loaded card", []bitcraft.AccountView{loaded}, true, true, 212},
-		{"loaded card without health", []bitcraft.AccountView{loaded}, false, true, 201},
-		{"connecting and loaded", []bitcraft.AccountView{connecting, loaded}, true, true, 274},
+		{"loaded card", []bitcraft.AccountView{loaded}, true, true, 220},
+		{"loaded card without health", []bitcraft.AccountView{loaded}, false, true, 209},
+		{"connecting and loaded", []bitcraft.AccountView{connecting, loaded}, true, true, 282},
 		{"empty without footer", nil, true, false, 162},
 		{"connecting card without footer", []bitcraft.AccountView{connecting}, true, false, 104},
-		{"loaded card without footer", []bitcraft.AccountView{loaded}, true, false, 174},
+		{"loaded card without footer", []bitcraft.AccountView{loaded}, true, false, 182},
 	}
 	for _, tc := range cases {
 		if got := desiredOverlayHeight(tc.accs, display(tc.health, true, true), tc.footer); got != tc.want {
@@ -576,14 +781,30 @@ func TestDesiredOverlayHeight(t *testing.T) {
 	if got, want := desiredOverlayHeight(accs, display(true, false, false), true), both-(20+34*2+14)-(20+22); got != want {
 		t.Errorf("both hidden: height = %d, want %d", got, want)
 	}
+	// Hiding satiation removes just its thin bar and the gap above it.
+	withoutSatiation := func(v bitcraft.AccountView) AccountDisplayPrefs {
+		d := display(true, true, true)(v)
+		d.Satiation = false
+		return d
+	}
+	if got, want := desiredOverlayHeight(accs, withoutSatiation, true), both-8; got != want {
+		t.Errorf("satiation hidden: height = %d, want %d", got, want)
+	}
 	// One account hiding HP only removes its own HP row.
 	two := []bitcraft.AccountView{loaded, loaded}
 	mixed := func(v bitcraft.AccountView) AccountDisplayPrefs {
-		return AccountDisplayPrefs{Health: v.EntityID != 2, Current: true, Passive: true, Placeables: true}
+		return AccountDisplayPrefs{Health: v.EntityID != 2, Satiation: true, Current: true, Passive: true, Placeables: true}
 	}
 	two[0].EntityID, two[1].EntityID = 1, 2
 	if got, want := desiredOverlayHeight(two, mixed, true), desiredOverlayHeight(two, display(true, true, true), true)-11; got != want {
 		t.Errorf("per-account health hidden: height = %d, want %d", got, want)
+	}
+	// One account hiding satiation only removes that card's satiation bar.
+	mixedSatiation := func(v bitcraft.AccountView) AccountDisplayPrefs {
+		return AccountDisplayPrefs{Health: true, Satiation: v.EntityID != 2, Current: true, Passive: true, Placeables: true}
+	}
+	if got, want := desiredOverlayHeight(two, mixedSatiation, true), desiredOverlayHeight(two, display(true, true, true), true)-8; got != want {
+		t.Errorf("per-account satiation hidden: height = %d, want %d", got, want)
 	}
 }
 

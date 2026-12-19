@@ -19,6 +19,7 @@ const (
 	EventTravelDone
 	EventBuildDone
 	EventTerraformDone
+	EventSatiationChanged
 	EventHealthChanged
 )
 
@@ -99,6 +100,8 @@ func DetectEvents(changes []Change, st *Store, static *Static, tracked map[uint6
 			d.terraform(ch)
 		case "resource_health_state":
 			d.resourceHealth(ch)
+		case "satiation_state":
+			d.satiation(ch)
 		case "health_state":
 			d.health(ch)
 		}
@@ -159,6 +162,27 @@ func (d *detector) stamina(ch Change) {
 	if used, full := d.st.staminaRefill(ch.Key, before, after, max); full {
 		d.events = append(d.events, Event{Kind: EventStaminaFull, AccountID: ch.Key, Value: after, Max: max, Used: used})
 	}
+}
+
+func (d *detector) satiation(ch Change) {
+	if !d.tracked[ch.Key] || ch.Before == nil || ch.After == nil {
+		return
+	}
+	before, ok1 := relay.ToFloat64(ch.Before["satiation"])
+	after, ok2 := relay.ToFloat64(ch.After["satiation"])
+	if !ok1 || !ok2 || before == after {
+		return
+	}
+	max := maxSatiation(d.st, ch.Key)
+	if max <= 0 {
+		return
+	}
+	d.events = append(d.events, Event{
+		Kind:      EventSatiationChanged,
+		AccountID: ch.Key,
+		Value:     after,
+		Max:       max,
+	})
 }
 
 func (d *detector) health(ch Change) {

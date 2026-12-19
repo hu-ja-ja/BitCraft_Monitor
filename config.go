@@ -16,8 +16,14 @@ import (
 	"github.com/hu-ja-ja/BitCraft_Monitor/internal/bitcraft"
 )
 
+// configVersion is bumped when a saved config needs a one-time field fill.
+const configVersion = 1
+
+const defaultSatiationThreshold = 10
+
 // Config is the persisted user configuration.
 type Config struct {
+	Version       int                        `json:"version,omitempty"`
 	Accounts      []bitcraft.Account         `json:"accounts"`
 	Notifications NotificationPrefs          `json:"notifications"`
 	Panel         PanelPrefs                 `json:"panel"`
@@ -29,6 +35,7 @@ type Config struct {
 // AccountDisplayPrefs is one account's player card display settings.
 type AccountDisplayPrefs struct {
 	Health       bool `json:"health"`
+	Satiation    bool `json:"satiation"`
 	Current      bool `json:"show_current"`
 	Passive      bool `json:"show_passive"`
 	Placeables   bool `json:"show_placeables"`
@@ -38,14 +45,16 @@ type AccountDisplayPrefs struct {
 // AccountNotificationPrefs is one account's notification event settings. The
 // notification click action stays global in NotificationPrefs.FocusGame.
 type AccountNotificationPrefs struct {
-	Stamina       bool    `json:"stamina"`
-	StaminaMinUse float64 `json:"stamina_min_use"`
-	Health        bool    `json:"health"`
-	HealthMinLoss float64 `json:"health_min_loss"`
-	Passive       bool    `json:"passive"`
-	Placeable     bool    `json:"placeable"`
-	Active        bool    `json:"active"`
-	Travel        bool    `json:"travel"`
+	Stamina            bool    `json:"stamina"`
+	StaminaMinUse      float64 `json:"stamina_min_use"`
+	Health             bool    `json:"health"`
+	HealthMinLoss      float64 `json:"health_min_loss"`
+	Satiation          bool    `json:"satiation"`
+	SatiationThreshold float64 `json:"satiation_threshold"`
+	Passive            bool    `json:"passive"`
+	Placeable          bool    `json:"placeable"`
+	Active             bool    `json:"active"`
+	Travel             bool    `json:"travel"`
 }
 
 // AccountSettings are the notification and display settings one account uses
@@ -57,15 +66,17 @@ type AccountSettings struct {
 
 // NotificationPrefs lets each notification kind be turned off.
 type NotificationPrefs struct {
-	Stamina       bool    `json:"stamina"`
-	StaminaMinUse float64 `json:"stamina_min_use"`
-	Health        bool    `json:"health"`
-	HealthMinLoss float64 `json:"health_min_loss"`
-	Passive       bool    `json:"passive"`
-	Placeable     bool    `json:"placeable"`
-	Active        bool    `json:"active"`
-	Travel        bool    `json:"travel"`
-	FocusGame     bool    `json:"focus_game"`
+	Stamina            bool    `json:"stamina"`
+	StaminaMinUse      float64 `json:"stamina_min_use"`
+	Health             bool    `json:"health"`
+	HealthMinLoss      float64 `json:"health_min_loss"`
+	Satiation          bool    `json:"satiation"`
+	SatiationThreshold float64 `json:"satiation_threshold"`
+	Passive            bool    `json:"passive"`
+	Placeable          bool    `json:"placeable"`
+	Active             bool    `json:"active"`
+	Travel             bool    `json:"travel"`
+	FocusGame          bool    `json:"focus_game"`
 }
 
 // PanelPrefs is the overlay's appearance and behavior.
@@ -75,6 +86,7 @@ type PanelPrefs struct {
 	Locked           bool    `json:"locked"`
 	Positioned       bool    `json:"positioned"`
 	Health           bool    `json:"health"`
+	Satiation        bool    `json:"satiation"`
 	HideOffline      bool    `json:"hide_offline"`
 	Ping             bool    `json:"ping"`
 	ShowCurrent      bool    `json:"show_current"`
@@ -91,14 +103,16 @@ func (c Config) accountNotificationPrefs(id uint64) AccountNotificationPrefs {
 	}
 	g := c.Notifications
 	return AccountNotificationPrefs{
-		Stamina:       g.Stamina,
-		StaminaMinUse: g.StaminaMinUse,
-		Health:        g.Health,
-		HealthMinLoss: g.HealthMinLoss,
-		Passive:       g.Passive,
-		Placeable:     g.Placeable,
-		Active:        g.Active,
-		Travel:        g.Travel,
+		Stamina:            g.Stamina,
+		StaminaMinUse:      g.StaminaMinUse,
+		Health:             g.Health,
+		HealthMinLoss:      g.HealthMinLoss,
+		Satiation:          g.Satiation,
+		SatiationThreshold: g.SatiationThreshold,
+		Passive:            g.Passive,
+		Placeable:          g.Placeable,
+		Active:             g.Active,
+		Travel:             g.Travel,
 	}
 }
 
@@ -130,16 +144,21 @@ func (c *Config) setAccountPrefs(id uint64, v *AccountSettings) {
 }
 
 func clampAccountSettings(v AccountSettings) AccountSettings {
-	v.Notifications.StaminaMinUse = clampStaminaMinUse(v.Notifications.StaminaMinUse)
-	v.Notifications.HealthMinLoss = clampHealthMinLoss(v.Notifications.HealthMinLoss)
+	v.Notifications.StaminaMinUse = clampPercent(v.Notifications.StaminaMinUse)
+	v.Notifications.HealthMinLoss = clampPercent(v.Notifications.HealthMinLoss)
+	v.Notifications.SatiationThreshold = clampPercent(v.Notifications.SatiationThreshold)
 	return v
 }
 
 func defaultConfig() Config {
 	return Config{
-		Notifications: NotificationPrefs{Stamina: true, Health: true, Passive: true, Placeable: true, Active: true, Travel: true, FocusGame: true},
+		Version: configVersion,
+		Notifications: NotificationPrefs{
+			Stamina: true, Health: true, Satiation: true, SatiationThreshold: defaultSatiationThreshold,
+			Passive: true, Placeable: true, Active: true, Travel: true, FocusGame: true,
+		},
 		Panel: PanelPrefs{
-			Opacity: 0.8, AlwaysOnTop: true, Health: true,
+			Opacity: 0.8, AlwaysOnTop: true, Satiation: true,
 			ShowCurrent: true, ShowPassive: true, ShowPlaceables: true,
 			ShowNotifyBadges: true,
 		},
@@ -157,15 +176,25 @@ type settingsStore struct {
 
 func loadSettings(path string, log *slog.Logger) *settingsStore {
 	s := &settingsStore{path: path, cfg: defaultConfig(), log: log}
+	loadedVersion := configVersion
 	b, err := os.ReadFile(path)
 	switch {
 	case err == nil:
+		var meta struct {
+			Version int `json:"version"`
+		}
+		if json.Unmarshal(b, &meta) == nil {
+			loadedVersion = meta.Version
+		} else {
+			loadedVersion = 0
+		}
 		if err := json.Unmarshal(b, &s.cfg); err != nil {
 			s.warn("config unreadable; keeping a backup", err)
 			if err := os.Rename(path, path+".bak"); err != nil {
 				s.warn("config backup failed", err)
 			}
 			s.cfg = defaultConfig()
+			loadedVersion = configVersion
 		}
 	case errors.Is(err, os.ErrNotExist):
 	default:
@@ -192,42 +221,36 @@ func loadSettings(path string, log *slog.Logger) *settingsStore {
 	if s.cfg.Panel.Opacity > 1 {
 		s.cfg.Panel.Opacity = 1
 	}
-	s.cfg.Notifications.StaminaMinUse = clampStaminaMinUse(s.cfg.Notifications.StaminaMinUse)
-	s.cfg.Notifications.HealthMinLoss = clampHealthMinLoss(s.cfg.Notifications.HealthMinLoss)
+	if loadedVersion < configVersion {
+		for id, v := range s.cfg.AccountPrefs {
+			v.Display.Satiation = true
+			v.Notifications.Satiation = true
+			v.Notifications.SatiationThreshold = defaultSatiationThreshold
+			s.cfg.AccountPrefs[id] = v
+		}
+		s.cfg.Version = configVersion
+	}
+	s.cfg.Notifications.StaminaMinUse = clampPercent(s.cfg.Notifications.StaminaMinUse)
+	s.cfg.Notifications.HealthMinLoss = clampPercent(s.cfg.Notifications.HealthMinLoss)
+	s.cfg.Notifications.SatiationThreshold = clampPercent(s.cfg.Notifications.SatiationThreshold)
 	for id, v := range s.cfg.AccountPrefs {
 		s.cfg.AccountPrefs[id] = clampAccountSettings(v)
 	}
 	return s
 }
 
-// clampHealthMinLoss keeps the HP notification line a whole percentage from
-// 0 to 100.
-func clampHealthMinLoss(v float64) float64 {
+// clampPercent keeps a notification percentage a whole number from 0 to 100.
+func clampPercent(v float64) float64 {
 	return min(max(math.Round(v), 0), 100)
 }
 
-// parseHealthMinLoss reads a typed percentage. Non-numbers report false.
-func parseHealthMinLoss(s string) (float64, bool) {
+// parsePercent reads a typed percentage. Non-numbers report false.
+func parsePercent(s string) (float64, bool) {
 	v, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
 	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
 		return 0, false
 	}
-	return clampHealthMinLoss(v), true
-}
-
-// clampStaminaMinUse keeps the stamina notification threshold a whole
-// percentage from 0 to 100.
-func clampStaminaMinUse(v float64) float64 {
-	return min(max(math.Round(v), 0), 100)
-}
-
-// parseStaminaMinUse reads a typed percentage. Non-numbers report false.
-func parseStaminaMinUse(s string) (float64, bool) {
-	v, err := strconv.ParseFloat(strings.TrimSpace(s), 64)
-	if err != nil || math.IsNaN(v) || math.IsInf(v, 0) {
-		return 0, false
-	}
-	return clampStaminaMinUse(v), true
+	return clampPercent(v), true
 }
 
 func (s *settingsStore) warn(msg string, err error) {

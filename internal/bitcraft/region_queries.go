@@ -74,6 +74,9 @@ func (r *Region) queries() []string {
 			"SELECT * FROM mounting_state WHERE "+idCondition("entity_id", live),
 			"SELECT * FROM active_buff_state WHERE "+idCondition("entity_id", live),
 		)
+		if f.Satiation {
+			q = append(q, "SELECT * FROM satiation_state WHERE "+idCondition("entity_id", live))
+		}
 		if f.Health {
 			q = append(q, "SELECT * FROM health_state WHERE "+idCondition("entity_id", live))
 		}

@@ -48,6 +48,7 @@ func (s *Schema) ColumnNames(table string) []string {
 var fallbackColumns = map[string][]string{
 	"player_state":             {"teleport_location", "entity_id", "time_played", "session_start_timestamp", "time_signed_in", "sign_in_timestamp", "signed_in", "traveler_tasks_expiration"},
 	"stamina_state":            {"entity_id", "last_stamina_decrease_timestamp", "stamina"},
+	"satiation_state":          {"entity_id", "satiation"},
 	"health_state":             {"entity_id", "last_health_decrease_timestamp", "health", "died_timestamp"},
 	"mobile_entity_state":      {"entity_id", "chunk_index", "timestamp", "location_x", "location_z", "destination_x", "destination_z", "dimension", "is_walking", "pad_1", "pad_2", "pad_3"},
 	"character_stats_state":    {"entity_id", "values"},
@@ -69,6 +70,7 @@ var fallbackColumns = map[string][]string{
 var fallbackPK = map[string]int{
 	"player_state":             1,
 	"stamina_state":            0,
+	"satiation_state":          0,
 	"health_state":             0,
 	"mobile_entity_state":      0,
 	"character_stats_state":    0,

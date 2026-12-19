@@ -52,7 +52,7 @@ func TestRegionQueriesAllOffKeepOnlyAlwaysNeededTables(t *testing.T) {
 		}
 	}
 	for _, optional := range []string{
-		"health_state", "passive_craft_state", "placeable_state", "placeable_growth_timer",
+		"health_state", "satiation_state", "passive_craft_state", "placeable_state", "placeable_growth_timer",
 		"building_state", "progressive_action_state", "project_site_state",
 		"terraform_progress_state", "resource_health_state", "resource_state",
 	} {
@@ -71,6 +71,15 @@ func TestRegionQueriesFollowEachFetchGroup(t *testing.T) {
 		t.Fatalf("health enabled but missing: %s", q)
 	}
 	if strings.Contains(q, "FROM passive_craft_state ") {
+		t.Fatalf("other groups enabled: %s", q)
+	}
+
+	r = fetchFixture(h, Fetch{Satiation: true})
+	q = strings.Join(r.queries(), "\n")
+	if !strings.Contains(q, "FROM satiation_state ") {
+		t.Fatalf("satiation enabled but missing: %s", q)
+	}
+	if strings.Contains(q, "FROM health_state ") || strings.Contains(q, "FROM passive_craft_state ") {
 		t.Fatalf("other groups enabled: %s", q)
 	}
 

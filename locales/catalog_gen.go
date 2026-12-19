@@ -622,6 +622,30 @@ func (msgs Messages) NotifyHealthBody(name string, loss string, value string, ma
 	return Catalog.Format(msgs.locale, "notifyHealthBody", map[string]any{"name": name, "loss": loss, "value": value, "max": max})
 }
 
+// NotifySatiationTitle says "Satiation low"
+// in the language the app shows.
+func NotifySatiationTitle() string {
+	return i18n.Say(func(l string) string { return In(l).NotifySatiationTitle() })
+}
+
+// NotifySatiationTitle says "Satiation low"
+// in the language of msgs.
+func (msgs Messages) NotifySatiationTitle() string {
+	return Catalog.Format(msgs.locale, "notifySatiationTitle", nil)
+}
+
+// NotifySatiationBody says "{name}: satiation dropped below {threshold}% ({value}/{max})"
+// in the language the app shows.
+func NotifySatiationBody(name string, threshold string, value string, max string) string {
+	return i18n.Say(func(l string) string { return In(l).NotifySatiationBody(name, threshold, value, max) })
+}
+
+// NotifySatiationBody says "{name}: satiation dropped below {threshold}% ({value}/{max})"
+// in the language of msgs.
+func (msgs Messages) NotifySatiationBody(name string, threshold string, value string, max string) string {
+	return Catalog.Format(msgs.locale, "notifySatiationBody", map[string]any{"name": name, "threshold": threshold, "value": value, "max": max})
+}
+
 // NotifyPassiveTitle says "Crafting finished"
 // in the language the app shows.
 func NotifyPassiveTitle() string {
@@ -1210,6 +1234,42 @@ func (msgs Messages) NotifyHealthMinLossHint() string {
 	return Catalog.Format(msgs.locale, "notifyHealthMinLossHint", nil)
 }
 
+// NotifySatiation says "Satiation low"
+// in the language the app shows.
+func NotifySatiation() string {
+	return i18n.Say(func(l string) string { return In(l).NotifySatiation() })
+}
+
+// NotifySatiation says "Satiation low"
+// in the language of msgs.
+func (msgs Messages) NotifySatiation() string {
+	return Catalog.Format(msgs.locale, "notifySatiation", nil)
+}
+
+// NotifySatiationThreshold says "Threshold"
+// in the language the app shows.
+func NotifySatiationThreshold() string {
+	return i18n.Say(func(l string) string { return In(l).NotifySatiationThreshold() })
+}
+
+// NotifySatiationThreshold says "Threshold"
+// in the language of msgs.
+func (msgs Messages) NotifySatiationThreshold() string {
+	return Catalog.Format(msgs.locale, "notifySatiationThreshold", nil)
+}
+
+// NotifySatiationThresholdHint says "Notify once when satiation drops below this share of max satiation; resets when it returns to or above it (0% disables)."
+// in the language the app shows.
+func NotifySatiationThresholdHint() string {
+	return i18n.Say(func(l string) string { return In(l).NotifySatiationThresholdHint() })
+}
+
+// NotifySatiationThresholdHint says "Notify once when satiation drops below this share of max satiation; resets when it returns to or above it (0% disables)."
+// in the language of msgs.
+func (msgs Messages) NotifySatiationThresholdHint() string {
+	return Catalog.Format(msgs.locale, "notifySatiationThresholdHint", nil)
+}
+
 // NotifyPassive says "Passive crafts finished"
 // in the language the app shows.
 func NotifyPassive() string {
@@ -1484,6 +1544,18 @@ func ShowHealth() string {
 // in the language of msgs.
 func (msgs Messages) ShowHealth() string {
 	return Catalog.Format(msgs.locale, "showHealth", nil)
+}
+
+// ShowSatiation says "Show satiation"
+// in the language the app shows.
+func ShowSatiation() string {
+	return i18n.Say(func(l string) string { return In(l).ShowSatiation() })
+}
+
+// ShowSatiation says "Show satiation"
+// in the language of msgs.
+func (msgs Messages) ShowSatiation() string {
+	return Catalog.Format(msgs.locale, "showSatiation", nil)
 }
 
 // HideOffline says "Hide offline players"

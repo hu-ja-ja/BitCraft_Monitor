@@ -56,12 +56,19 @@ func ownerOf(ch Change) uint64 {
 	return 0
 }
 
+// maxSatiationStat is the character_stats_state.values slot for max satiation.
+const maxSatiationStat = 51
+
 func maxHealth(st *Store, account uint64) float64 {
 	return statMax(st, account, 0)
 }
 
 func maxStamina(st *Store, account uint64) float64 {
 	return statMax(st, account, 1)
+}
+
+func maxSatiation(st *Store, account uint64) float64 {
+	return statMax(st, account, maxSatiationStat)
 }
 
 func statMax(st *Store, account uint64, index int) float64 {

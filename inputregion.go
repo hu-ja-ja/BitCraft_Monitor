@@ -60,6 +60,9 @@ func desiredOverlayHeight(accs []bitcraft.AccountView, display func(bitcraft.Acc
 		if !d.Health {
 			h -= 11
 		}
+		if d.Satiation {
+			h += 8
+		}
 		if len(v.Buffs) > 0 {
 			h += 10
 		}

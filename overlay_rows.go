@@ -150,6 +150,10 @@ func iconButton(icon *ui.SVG, label string, click func()) ui.Element {
 }
 
 func progressBar(value, max float64, color s.Color) {
+	progressBarHeight(value, max, color, 5)
+}
+
+func progressBarHeight(value, max float64, color s.Color, height float32) {
 	pct := 0.0
 	if max > 0 {
 		pct = value / max * 100
@@ -163,8 +167,8 @@ func progressBar(value, max float64, color s.Color) {
 	if pct > 0 && pct < 1.5 {
 		pct = 1.5
 	}
-	ui.Box().Style(s.Width(s.Fill), s.Height(5), s.Background(cTrack), s.Align(s.Start)).Children(func() {
-		ui.Box().Style(s.Width(s.Percent(float32(pct))), s.Height(5), s.Background(color))
+	ui.Box().Style(s.Width(s.Fill), s.Height(height), s.Background(cTrack), s.Align(s.Start)).Children(func() {
+		ui.Box().Style(s.Width(s.Percent(float32(pct))), s.Height(height), s.Background(color))
 	})
 }
 

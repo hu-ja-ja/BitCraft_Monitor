@@ -37,6 +37,7 @@ const (
 	notifyTest notifyKind = iota
 	notifyStamina
 	notifyHealth
+	notifySatiation
 	notifyPassive
 	notifyPlaceable
 	notifyPlaceableGone
@@ -63,6 +64,8 @@ func notifyTitle(kind notifyKind) string {
 		return locales.NotifyStaminaTitle()
 	case notifyHealth:
 		return locales.NotifyHealthTitle()
+	case notifySatiation:
+		return locales.NotifySatiationTitle()
 	case notifyPassive:
 		return locales.NotifyPassiveTitle()
 	case notifyPlaceable:
@@ -196,6 +199,12 @@ func (a *App) onEvents(events []bitcraft.Event) {
 			}
 			a.notify("bc/stamina/"+strconv.FormatUint(e.AccountID, 10), notifyStamina,
 				locales.NotifyStaminaBody(name, fmtNum(e.Value), fmtNum(e.Max)), e.AccountID)
+		case bitcraft.EventSatiationChanged:
+			if !a.satiationAlertDue(e, np.Satiation, np.SatiationThreshold) {
+				continue
+			}
+			a.notify("bc/satiation/"+strconv.FormatUint(e.AccountID, 10), notifySatiation,
+				locales.NotifySatiationBody(name, fmtNum(np.SatiationThreshold), fmtNum(e.Value), fmtNum(e.Max)), e.AccountID)
 		case bitcraft.EventHealthChanged:
 			if !a.healthAlertDue(e, np.Health, np.HealthMinLoss) {
 				continue
@@ -301,6 +310,26 @@ func (a *App) healthAlertDue(e bitcraft.Event, enabled bool, minLoss float64) bo
 		return false
 	}
 	a.healthAlerted[e.AccountID] = true
+	return true
+}
+
+// satiationAlertDue updates the per-account low-satiation state and reports
+// whether this change should notify. It notifies once when satiation drops
+// below the configured percentage and re-arms at or above it. Zero disables.
+func (a *App) satiationAlertDue(e bitcraft.Event, enabled bool, threshold float64) bool {
+	if e.Max <= 0 {
+		return false
+	}
+	a.satiationMu.Lock()
+	defer a.satiationMu.Unlock()
+	if threshold <= 0 || e.Value*100 >= threshold*e.Max {
+		delete(a.satiationAlerted, e.AccountID)
+		return false
+	}
+	if !enabled || a.satiationAlerted[e.AccountID] {
+		return false
+	}
+	a.satiationAlerted[e.AccountID] = true
 	return true
 }
 

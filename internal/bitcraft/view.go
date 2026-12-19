@@ -39,13 +39,13 @@ func BuildAccountView(acc Account, st *Store, static *Static, regionName string,
 }
 
 // fillVitals sets the fields that come from the account's current region
-// store: presence, stamina, health, travel, current action and buffs.
+// store: presence, stamina, satiation, health, travel, current action and buffs.
 func fillVitals(v *AccountView, st *Store, static *Static, now time.Time) {
 	if row, ok := st.Row("player_state", v.EntityID); ok {
 		v.HasData = true
 		v.Online, _ = relay.ToBool(row["signed_in"])
 	} else {
-		for _, table := range []string{"stamina_state", "health_state", "character_stats_state", "mobile_entity_state"} {
+		for _, table := range []string{"stamina_state", "satiation_state", "health_state", "character_stats_state", "mobile_entity_state"} {
 			if _, ok := st.Row(table, v.EntityID); ok {
 				v.HasData = true
 				break
@@ -54,6 +54,9 @@ func fillVitals(v *AccountView, st *Store, static *Static, now time.Time) {
 	}
 	if row, ok := st.Row("stamina_state", v.EntityID); ok {
 		v.Stamina, _ = relay.ToFloat64(row["stamina"])
+	}
+	if row, ok := st.Row("satiation_state", v.EntityID); ok {
+		v.Satiation, _ = relay.ToFloat64(row["satiation"])
 	}
 	if row, ok := st.Row("health_state", v.EntityID); ok {
 		v.Health, _ = relay.ToFloat64(row["health"])
@@ -65,6 +68,9 @@ func fillVitals(v *AccountView, st *Store, static *Static, now time.Time) {
 			}
 			if len(values) > 1 {
 				v.MaxStamina, _ = relay.ToFloat64(values[1])
+			}
+			if len(values) > maxSatiationStat {
+				v.MaxSatiation, _ = relay.ToFloat64(values[maxSatiationStat])
 			}
 		}
 	}
