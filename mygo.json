@@ -1,7 +1,7 @@
 {
   "name": "BitCraft Monitor",
   "identifier": "app.hu-ja-ja.bitcraft-monitor",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "out": "build",
   "windows": {
     "installerInclude": "installer.nsh"
