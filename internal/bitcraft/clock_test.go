@@ -41,7 +41,7 @@ func TestRequestClockSync(t *testing.T) {
 	if !h.clockSynced.Load() {
 		t.Fatalf("clock not synced, hits=%d", hits.Load())
 	}
-	if got := h.serverNow(); got.Sub(time.Now()).Abs() > time.Second {
+	if got := h.serverNow(); time.Until(got).Abs() > time.Second {
 		t.Fatalf("serverNow = %v, want near now", got)
 	}
 	if got := hits.Load(); got != clockSamples {

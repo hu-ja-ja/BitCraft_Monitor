@@ -36,7 +36,7 @@ func (h *Hub) noteServerTime(at time.Time) {
 	if h.clockSynced.Load() && at.Sub(h.serverNow()).Abs() <= clockStepTolerance {
 		return
 	}
-	h.setServerOffset(at.Sub(time.Now()))
+	h.setServerOffset(time.Until(at))
 }
 
 // setServerOffset stores a server clock offset and restarts idle clocks when
