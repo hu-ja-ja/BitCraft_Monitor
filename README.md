@@ -120,7 +120,9 @@ Health and stamina values overlap, but BitCraft Monitor shows them continuously.
   stamina is full, HP drops, or travel ends, and click a notification to bring
   the corresponding game window to the foreground.
 - See current activity such as crafting progress, building and terraforming,
-  gathering node health and remaining buff time.
+  gathering node health and remaining buff time. When stamina or a similar
+  pause stops the work, it stays displayed with progress from other players
+  until the character moves.
 
 ## Development
 

@@ -1,6 +1,7 @@
 package bitcraft
 
 import (
+	"math"
 	"sync"
 	"time"
 
@@ -35,6 +36,26 @@ type Store struct {
 	// staminaLow is the lowest stamina seen since the account last stood at
 	// max, so a full notification can require a minimum amount of use.
 	staminaLow map[uint64]float64
+	// sticky remembers each account's latest work action row while a pause
+	// such as stamina recovery keeps the player standing in place.
+	sticky map[uint64]stickyWork
+}
+
+const (
+	// Mobile positions are fixed point in thousandths of a tile, so half a
+	// tile of movement is ignored while deciding whether paused work ended.
+	moveTolerance = 500.0
+)
+
+type mobilePos struct {
+	x, z      float64
+	dimension int
+	ok        bool
+}
+
+type stickyWork struct {
+	row relay.Row
+	pos mobilePos
 }
 
 // NewStore makes an empty cache.
@@ -45,6 +66,7 @@ func NewStore() *Store {
 		lastCraft:    map[uint64]craftRef{},
 		completed:    map[uint64]time.Time{},
 		staminaLow:   map[uint64]float64{},
+		sticky:       map[uint64]stickyWork{},
 	}
 }
 
@@ -64,12 +86,35 @@ func (s *Store) Replace(b relay.Batch) {
 		next[t.Table] = rows
 	}
 	s.mu.Lock()
+	s.applyStickySnapshotLocked(s.tables, next)
 	s.tables = next
 	s.craftProject = map[uint64]uint64{}
-	// completed and staminaLow survive: a reload after completion must not
-	// let the later collection report the same project again, and a refill
-	// cycle can span resubscribes.
+	// completed, staminaLow and sticky survive: a reload after completion
+	// must not let the later collection report the same project again, a
+	// refill cycle and a paused work can span resubscribes.
 	s.mu.Unlock()
+}
+
+// MergeRows folds rows from a targeted snapshot into the cache without
+// touching event detection, sticky state or movement checks.
+func (s *Store) MergeRows(b relay.Batch) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, t := range b.Tables {
+		if t.Table == "craft_event" {
+			continue
+		}
+		rows := s.tables[t.Table]
+		if rows == nil {
+			rows = map[uint64]relay.Row{}
+			s.tables[t.Table] = rows
+		}
+		for _, row := range t.Inserts {
+			if id, ok := rowKey(t.Table, row); ok {
+				rows[id] = row
+			}
+		}
+	}
 }
 
 // rowKey is the primary key the cache uses. Most tables use entity_id;
@@ -142,7 +187,298 @@ func (s *Store) Apply(b relay.Batch) []Change {
 		}
 	}
 	s.noteCraftProject(changes)
+	s.applyStickyChangesLocked(changes)
 	return changes
+}
+
+// applyStickyChangesLocked updates the paused-work memory after one
+// transaction. Movement or going offline clears it; a work action replaces
+// it; other actions leave it alone. Must be called with s.mu held, after the
+// tables hold the transaction's final rows.
+func (s *Store) applyStickyChangesLocked(changes []Change) {
+	if s.sticky == nil {
+		s.sticky = map[uint64]stickyWork{}
+	}
+	moved := map[uint64]bool{}
+	offline := map[uint64]bool{}
+	actionAccounts := map[uint64]bool{}
+	for _, ch := range changes {
+		switch ch.Table {
+		case "mobile_entity_state":
+			if s.mobileMovedLocked(ch.Key, ch.After) {
+				moved[ch.Key] = true
+			}
+		case "player_state":
+			after := ch.After
+			if after == nil {
+				offline[ch.Key] = true
+			} else if signed, ok := relay.ToBool(after["signed_in"]); ok && !signed {
+				offline[ch.Key] = true
+			}
+		case "player_action_state":
+			if id, ok := actionRowEntity(ch.After); ok {
+				actionAccounts[id] = true
+			} else if id, ok := actionRowEntity(ch.Before); ok {
+				actionAccounts[id] = true
+			}
+		}
+	}
+	// A work action starting in the same transaction as the final move step
+	// replaces the movement clear.
+	for id := range moved {
+		delete(s.sticky, id)
+	}
+	rows := s.tables["player_action_state"]
+	mobile := s.tables["mobile_entity_state"]
+	for id := range actionAccounts {
+		s.applyStickyRowsLocked(id, rows, mobile)
+	}
+	for id, work := range s.sticky {
+		if stickyTargetDeleted(changes, work.row) && !workTargetPresentLocked(s, work.row) {
+			delete(s.sticky, id)
+		}
+	}
+	for id := range offline {
+		delete(s.sticky, id)
+	}
+}
+
+// workTargetPresentLocked is the store-locked form of workTargetPresent.
+func workTargetPresentLocked(s *Store, row relay.Row) bool {
+	actionType, _ := relay.EnumIndex(row["action_type"])
+	switch actionType {
+	case ActionExtract:
+		target, ok := actionTarget(row)
+		if !ok {
+			return false
+		}
+		_, ok = s.tables["resource_health_state"][target]
+		return ok
+	case ActionBuild:
+		target, ok := actionTarget(row)
+		if !ok {
+			return false
+		}
+		_, ok = s.tables["project_site_state"][target]
+		return ok
+	case ActionTerraform:
+		target, ok := actionTarget(row)
+		if !ok {
+			return false
+		}
+		_, ok = s.tables["terraform_progress_state"][target]
+		return ok
+	case ActionCraft:
+		_, building, recipe, ok := craftRowTarget(row)
+		if !ok {
+			return false
+		}
+		for _, project := range s.tables["progressive_action_state"] {
+			if b, ok := relay.ToUint64(project["building_entity_id"]); !ok || b != building {
+				continue
+			}
+			if r, ok := relay.ToInt(project["recipe_id"]); ok && r == recipe {
+				return true
+			}
+		}
+		return false
+	}
+	return false
+}
+
+// stickyTargetDeleted reports whether a target row behind the work was
+// deleted in this transaction.
+func stickyTargetDeleted(changes []Change, row relay.Row) bool {
+	actionType, _ := relay.EnumIndex(row["action_type"])
+	target, hasTarget := actionTarget(row)
+	for _, ch := range changes {
+		if ch.After != nil || ch.Before == nil {
+			continue
+		}
+		switch actionType {
+		case ActionExtract:
+			if hasTarget && (ch.Table == "resource_health_state" || ch.Table == "resource_state") && ch.Key == target {
+				return true
+			}
+		case ActionBuild:
+			if hasTarget && ch.Table == "project_site_state" && ch.Key == target {
+				return true
+			}
+		case ActionTerraform:
+			if hasTarget && ch.Table == "terraform_progress_state" && ch.Key == target {
+				return true
+			}
+		case ActionCraft:
+			_, building, recipe, ok := craftRowTarget(row)
+			if !ok || ch.Table != "progressive_action_state" || !hasTarget || building != target {
+				continue
+			}
+			if b, ok := relay.ToUint64(ch.Before["building_entity_id"]); !ok || b != building {
+				continue
+			}
+			if r, ok := relay.ToInt(ch.Before["recipe_id"]); ok && r == recipe {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// applyStickySnapshotLocked compares a new snapshot with the store it
+// replaces. A move or offline row clears remembered work, and an active work
+// action in the snapshot is remembered. Must be called with s.mu held.
+func (s *Store) applyStickySnapshotLocked(_ map[string]map[uint64]relay.Row, next map[string]map[uint64]relay.Row) {
+	if s.sticky == nil {
+		s.sticky = map[uint64]stickyWork{}
+	}
+	newMobile := next["mobile_entity_state"]
+	moved := map[uint64]bool{}
+	offline := map[uint64]bool{}
+	for id, work := range s.sticky {
+		if after, ok := newMobile[id]; ok {
+			pos := mobilePosition(after)
+			if work.pos.ok && pos.ok && movedFrom(work.pos, pos) {
+				moved[id] = true
+			} else if !work.pos.ok && pos.ok {
+				work.pos = pos
+				s.sticky[id] = work
+			}
+		}
+	}
+	for id, after := range next["player_state"] {
+		if signed, ok := relay.ToBool(after["signed_in"]); ok && !signed {
+			offline[id] = true
+		}
+	}
+	for id := range moved {
+		delete(s.sticky, id)
+	}
+	if rows := next["player_action_state"]; len(rows) > 0 {
+		for id := range actionEntities(rows) {
+			s.applyStickyRowsLocked(id, rows, newMobile)
+		}
+	}
+	for id := range offline {
+		delete(s.sticky, id)
+	}
+}
+
+func (s *Store) applyStickyRowsLocked(id uint64, rows map[uint64]relay.Row, mobile map[uint64]relay.Row) {
+	var own []relay.Row
+	for _, row := range rows {
+		if owner, ok := relay.ToUint64(row["entity_id"]); ok && owner == id {
+			own = append(own, row)
+		}
+	}
+	if len(own) == 0 {
+		return
+	}
+	row := selectActionRow(own)
+	if row == nil {
+		return
+	}
+	actionType, _ := relay.EnumIndex(row["action_type"])
+	if isWorkAction(actionType) && !workRowPaused(row) {
+		work := stickyWork{row: row}
+		if mobileRow, ok := mobile[id]; ok {
+			work.pos = mobilePosition(mobileRow)
+		}
+		s.sticky[id] = work
+	}
+}
+
+func actionRowEntity(row relay.Row) (uint64, bool) {
+	return relay.ToUint64(row["entity_id"])
+}
+
+func actionEntities(rows map[uint64]relay.Row) map[uint64]bool {
+	out := map[uint64]bool{}
+	for _, row := range rows {
+		if id, ok := actionRowEntity(row); ok {
+			out[id] = true
+		}
+	}
+	return out
+}
+
+// mobileMovedLocked reports whether a mobile row moved away from the
+// remembered work spot beyond the tolerance. Must be called with s.mu held.
+func (s *Store) mobileMovedLocked(id uint64, after relay.Row) bool {
+	if after == nil {
+		return true
+	}
+	work, ok := s.sticky[id]
+	if !ok || !work.pos.ok {
+		return false
+	}
+	pos := mobilePosition(after)
+	return pos.ok && movedFrom(work.pos, pos)
+}
+
+func mobilePosition(row relay.Row) mobilePos {
+	x, okx := relay.ToFloat64(row["location_x"])
+	z, okz := relay.ToFloat64(row["location_z"])
+	if !okx || !okz {
+		return mobilePos{}
+	}
+	dim, _ := relay.ToInt(row["dimension"])
+	return mobilePos{x: x, z: z, dimension: dim, ok: true}
+}
+
+func movedFrom(from, to mobilePos) bool {
+	if from.dimension != 0 && to.dimension != 0 && from.dimension != to.dimension {
+		return true
+	}
+	return math.Abs(to.x-from.x) >= moveTolerance || math.Abs(to.z-from.z) >= moveTolerance
+}
+
+// StickyAction returns the paused work action row remembered for account.
+func (s *Store) StickyAction(account uint64) (relay.Row, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	work, ok := s.sticky[account]
+	return work.row, ok
+}
+
+// StickyActions returns all remembered paused work action rows.
+func (s *Store) StickyActions() []relay.Row {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]relay.Row, 0, len(s.sticky))
+	for _, work := range s.sticky {
+		out = append(out, work.row)
+	}
+	return out
+}
+
+// StickyAccounts returns the accounts with remembered work.
+func (s *Store) StickyAccounts() []uint64 {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]uint64, 0, len(s.sticky))
+	for id := range s.sticky {
+		out = append(out, id)
+	}
+	return out
+}
+
+// ClearSticky forgets the account's paused work. A new work action already
+// running is kept, since a completion event can belong to the previous job.
+func (s *Store) ClearSticky(account uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var own []relay.Row
+	for _, row := range s.tables["player_action_state"] {
+		if id, ok := actionRowEntity(row); ok && id == account {
+			own = append(own, row)
+		}
+	}
+	if row := selectActionRow(own); row != nil {
+		if actionType, _ := relay.EnumIndex(row["action_type"]); isWorkAction(actionType) && !workRowPaused(row) {
+			return
+		}
+	}
+	delete(s.sticky, account)
 }
 
 // MarkCompleted records that a project's completion was reported.

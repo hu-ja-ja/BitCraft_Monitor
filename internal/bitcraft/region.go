@@ -42,6 +42,9 @@ type Region struct {
 	reloadMu   sync.Mutex
 	reloading  bool
 	lastReload time.Time
+
+	target      targetFetchState
+	targetFetch func(context.Context, string, []string) (relay.Batch, error)
 }
 
 func newRegion(h *Hub, region, port int, accounts []Account, live map[uint64]bool) *Region {

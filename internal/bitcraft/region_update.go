@@ -35,6 +35,7 @@ func (r *Region) onSnapshot(b relay.Batch) {
 	if changed {
 		r.scheduleReload()
 	}
+	r.requestTargetFetch()
 }
 
 func (r *Region) onUpdate(b relay.Batch) {
@@ -59,6 +60,12 @@ func (r *Region) onUpdate(b relay.Batch) {
 			at = b.At
 		}
 		if ev := DetectEvents(changes, r.store, r.hub.Static(), tracked, at); len(ev) > 0 {
+			for _, e := range ev {
+				switch e.Kind {
+				case EventCraftDone, EventGatherDone, EventBuildDone, EventTerraformDone:
+					r.store.ClearSticky(e.AccountID)
+				}
+			}
 			r.hub.notifyEvents(ev)
 		}
 	}
@@ -71,6 +78,18 @@ func (r *Region) onUpdate(b relay.Batch) {
 	if prune {
 		r.hub.pruneAssetRegions(r.region, r.store)
 	}
+	if hasPlayerActionTable(b) {
+		r.requestTargetFetch()
+	}
+}
+
+func hasPlayerActionTable(b relay.Batch) bool {
+	for _, t := range b.Tables {
+		if t.Table == "player_action_state" {
+			return true
+		}
+	}
+	return false
 }
 
 func hasDynamicTable(b relay.Batch) bool {

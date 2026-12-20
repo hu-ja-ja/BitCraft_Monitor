@@ -22,6 +22,7 @@ var (
 	cSuccess   = s.Hex("#4AD69B")
 	cDanger    = s.Hex("#FF6060")
 	cInfo      = s.Hex("#6AB7F2")
+	cPaused    = s.Hex("#8A8F95")
 	cSatiation = s.Hex("#FFFFFF")
 	cBorder    = s.Hex("#2C3744")
 	cTrack     = s.Hex("#26313D")

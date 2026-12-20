@@ -59,6 +59,9 @@ type CurrentAction struct {
 	HasTarget  bool
 	Value      float64
 	Max        float64
+	// Paused is set while the action is only remembered because the player
+	// stopped working without moving, such as during stamina recovery.
+	Paused bool
 }
 
 // ActiveBuff is one buff currently on an account.

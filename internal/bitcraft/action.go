@@ -12,13 +12,9 @@ func attacking(st *Store, id uint64) bool {
 	return false
 }
 
-// currentAction picks the base layer's action, or the upper body's when the
-// base is idle. Crafting, gathering, building and terraforming are shown.
-func currentAction(st *Store, static *Static, id uint64) *CurrentAction {
-	rows := st.RowsWhere("player_action_state", "entity_id", id)
-	if len(rows) == 0 {
-		return nil
-	}
+// selectActionRow picks the base layer's action row, or the upper body's when
+// the base row is absent.
+func selectActionRow(rows []relay.Row) relay.Row {
 	var base, upper relay.Row
 	for _, row := range rows {
 		layer, _ := relay.EnumIndex(row["layer"])
@@ -28,26 +24,187 @@ func currentAction(st *Store, static *Static, id uint64) *CurrentAction {
 			upper = row
 		}
 	}
-	row := base
-	if row == nil {
-		row = upper
+	if base != nil {
+		return base
 	}
-	if row == nil {
-		return nil
+	return upper
+}
+
+func isWorkAction(actionType int) bool {
+	switch actionType {
+	case ActionExtract, ActionBuild, ActionTerraform, ActionCraft:
+		return true
 	}
+	return false
+}
+
+func resolveAction(st *Store, static *Static, owner uint64, row relay.Row) *CurrentAction {
 	actionType, _ := relay.EnumIndex(row["action_type"])
 	switch actionType {
-	case ActionExtract: // extract
+	case ActionExtract:
 		return gatherAction(st, static, row)
-	case ActionBuild: // build
+	case ActionBuild:
 		return buildAction(st, static, row)
-	case ActionTerraform: // terraform
+	case ActionTerraform:
 		return terraformAction(st, static, row)
-	case ActionCraft: // craft
-		return craftAction(st, static, id, row)
+	case ActionCraft:
+		return craftAction(st, static, owner, row)
 	default:
 		return nil
 	}
+}
+
+// workRowPaused reports a work row the player stopped without moving away,
+// such as Esc leaving client_cancel and a cancelled action result behind.
+func workRowPaused(row relay.Row) bool {
+	if cancel, ok := relay.ToBool(row["client_cancel"]); ok && cancel {
+		return true
+	}
+	result, ok := relay.EnumIndex(row["last_action_result"])
+	return ok && result == 3
+}
+
+// currentAction picks the base layer's action, or the upper body's when the
+// base is idle. Crafting, gathering, building and terraforming are shown. When
+// the work pauses without movement, the last work row stays displayed from
+// the store's current target rows.
+func currentAction(st *Store, static *Static, id uint64) *CurrentAction {
+	rows := st.RowsWhere("player_action_state", "entity_id", id)
+	row := selectActionRow(rows)
+	if row != nil {
+		actionType, _ := relay.EnumIndex(row["action_type"])
+		if isWorkAction(actionType) {
+			if !workRowPaused(row) {
+				return resolveAction(st, static, id, row)
+			}
+		} else if actionType != 0 {
+			return nil
+		}
+	}
+	source, ok := st.StickyAction(id)
+	if !ok {
+		return nil
+	}
+	action := resolveAction(st, static, id, source)
+	if action == nil || stickyActionFinished(st, static, id, source) {
+		st.ClearSticky(id)
+		return nil
+	}
+	action.Paused = true
+	return action
+}
+
+// stickyActionFinished reports whether the paused work's target is complete,
+// so another player finishing a helped project clears it too.
+func stickyActionFinished(st *Store, static *Static, owner uint64, row relay.Row) bool {
+	actionType, _ := relay.EnumIndex(row["action_type"])
+	switch actionType {
+	case ActionExtract:
+		target, ok := actionTarget(row)
+		if !ok {
+			return true
+		}
+		health, ok := st.Row("resource_health_state", target)
+		if !ok {
+			// The target may simply not be subscribed yet; target fetch
+			// decides whether a missing row is a completed node.
+			return false
+		}
+		v, _ := relay.ToFloat64(health["health"])
+		return v <= 0
+	case ActionBuild:
+		target, ok := actionTarget(row)
+		if !ok {
+			return true
+		}
+		site, ok := st.Row("project_site_state", target)
+		if !ok {
+			return false
+		}
+		recipe := 0
+		if v, ok := optionValue(row["recipe_id"]); ok {
+			recipe, _ = relay.ToInt(v)
+		}
+		if recipe == 0 {
+			recipe, _ = relay.ToInt(site["construction_recipe_id"])
+		}
+		if recipe == 0 {
+			return true
+		}
+		c, ok := static.Construction(recipe)
+		if !ok || c.Actions <= 0 {
+			return false
+		}
+		progress, _ := relay.ToInt(site["progress"])
+		return progress >= c.Actions
+	case ActionCraft:
+		_, building, recipe, ok := craftRowTarget(row)
+		if !ok {
+			return true
+		}
+		project, ok := resolveCraftProject(st, owner, building, recipe, 0, nil)
+		if !ok {
+			return false
+		}
+		r, ok := static.Recipe(recipe)
+		count, _ := relay.ToInt(project["craft_count"])
+		progress, _ := relay.ToInt(project["progress"])
+		if !ok || r.Actions <= 0 || count <= 0 {
+			return false
+		}
+		return progress >= r.Actions*count
+	case ActionTerraform:
+		if _, ok := actionTarget(row); !ok {
+			return true
+		}
+		return false
+	}
+	return true
+}
+
+func actionTarget(row relay.Row) (uint64, bool) {
+	target, ok := optionValue(row["target"])
+	if !ok {
+		return 0, false
+	}
+	return relay.ToUint64(target)
+}
+
+// workTargetPresent reports whether the target row needed to show a work
+// action exists in the store.
+func workTargetPresent(st *Store, owner uint64, row relay.Row) bool {
+	actionType, _ := relay.EnumIndex(row["action_type"])
+	switch actionType {
+	case ActionExtract:
+		target, ok := actionTarget(row)
+		if !ok {
+			return false
+		}
+		_, ok = st.Row("resource_health_state", target)
+		return ok
+	case ActionBuild:
+		target, ok := actionTarget(row)
+		if !ok {
+			return false
+		}
+		_, ok = st.Row("project_site_state", target)
+		return ok
+	case ActionTerraform:
+		target, ok := actionTarget(row)
+		if !ok {
+			return false
+		}
+		_, ok = st.Row("terraform_progress_state", target)
+		return ok
+	case ActionCraft:
+		_, building, recipe, ok := craftRowTarget(row)
+		if !ok {
+			return false
+		}
+		_, ok = resolveCraftProject(st, owner, building, recipe, 0, nil)
+		return ok
+	}
+	return false
 }
 
 func buildAction(st *Store, static *Static, row relay.Row) *CurrentAction {

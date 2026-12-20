@@ -191,23 +191,30 @@ func (r *Region) terraformIDsLocked() []uint64 {
 	return r.actionTargetIDs(ActionTerraform, r.trackedLocked())
 }
 
-// actionTargetIDs returns the targets of one player action type.
+// actionTargetIDs returns the targets of one player action type, including
+// paused work whose target rows must stay subscribed for progress updates.
 func (r *Region) actionTargetIDs(actionType int, tracked map[uint64]bool) []uint64 {
 	seen := map[uint64]bool{}
-	for _, row := range r.store.Rows("player_action_state") {
+	include := func(row relay.Row) {
 		owner, ok := relay.ToUint64(row["entity_id"])
 		if !ok || !tracked[owner] {
-			continue
+			return
 		}
 		action, _ := relay.EnumIndex(row["action_type"])
 		if action != actionType {
-			continue
+			return
 		}
 		if target, ok := optionValue(row["target"]); ok {
 			if id, ok := relay.ToUint64(target); ok {
 				seen[id] = true
 			}
 		}
+	}
+	for _, row := range r.store.Rows("player_action_state") {
+		include(row)
+	}
+	for _, row := range r.store.StickyActions() {
+		include(row)
 	}
 	return sortedIDs(seen)
 }

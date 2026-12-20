@@ -1,6 +1,7 @@
 package main
 
 import (
+	"image"
 	"path/filepath"
 	"slices"
 	"testing"
@@ -413,6 +414,45 @@ func TestAccountCardSatiationBar(t *testing.T) {
 				t.Fatalf("white satiation pixel remains at %d,%d while hidden", x, y)
 			}
 		}
+	}
+}
+
+func TestCurrentActionPausedBarColor(t *testing.T) {
+	render := func(paused bool) *image.RGBA {
+		c := &bitcraft.CurrentAction{
+			ActionType: bitcraft.ActionCraft, Name: "Plank",
+			Value: 30, Max: 50, Paused: paused,
+		}
+		tt := ui.NewTester(func() {
+			ui.Current().SetTheme(appTheme())
+			ui.Column().Style(s.Width(s.Fill), s.Background(cDark)).Children(func() {
+				currentActionView(c)
+			})
+		}, 320, 120)
+		t.Cleanup(tt.Close)
+		tt.Frame()
+		return tt.Image()
+	}
+	hasColor := func(img *image.RGBA, r, g, b uint8) bool {
+		for y := 0; y < img.Rect.Dy(); y++ {
+			for x := 0; x < img.Rect.Dx(); x++ {
+				c := img.RGBAAt(x, y)
+				if c.R == r && c.G == g && c.B == b && c.A == 255 {
+					return true
+				}
+			}
+		}
+		return false
+	}
+	if !hasColor(render(false), 106, 183, 242) {
+		t.Fatal("active action bar is not cInfo")
+	}
+	paused := render(true)
+	if !hasColor(paused, 138, 143, 149) {
+		t.Fatal("paused action bar is not cPaused")
+	}
+	if hasColor(paused, 106, 183, 242) {
+		t.Fatal("paused action bar still cInfo")
 	}
 }
 

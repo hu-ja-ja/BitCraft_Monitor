@@ -25,7 +25,11 @@ func currentActionView(c *bitcraft.CurrentAction) {
 			ui.Text(text).Style(monoStyle)
 		}
 	})
-	progressBar(c.Value, c.Max, cInfo)
+	color := cInfo
+	if c.Paused {
+		color = cPaused
+	}
+	progressBar(c.Value, c.Max, color)
 }
 
 func progressValue(c *bitcraft.CurrentAction) string {
