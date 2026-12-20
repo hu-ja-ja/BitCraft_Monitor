@@ -17,9 +17,10 @@ import (
 )
 
 // configVersion is bumped when a saved config needs a one-time field fill.
-const configVersion = 1
+const configVersion = 2
 
 const defaultSatiationThreshold = 10
+const defaultIdleSeconds = 30
 
 // Config is the persisted user configuration.
 type Config struct {
@@ -55,6 +56,8 @@ type AccountNotificationPrefs struct {
 	Placeable          bool    `json:"placeable"`
 	Active             bool    `json:"active"`
 	Travel             bool    `json:"travel"`
+	Idle               bool    `json:"idle"`
+	IdleSeconds        int     `json:"idle_seconds"`
 }
 
 // AccountSettings are the notification and display settings one account uses
@@ -76,6 +79,8 @@ type NotificationPrefs struct {
 	Placeable          bool    `json:"placeable"`
 	Active             bool    `json:"active"`
 	Travel             bool    `json:"travel"`
+	Idle               bool    `json:"idle"`
+	IdleSeconds        int     `json:"idle_seconds"`
 	FocusGame          bool    `json:"focus_game"`
 }
 
@@ -113,6 +118,8 @@ func (c Config) accountNotificationPrefs(id uint64) AccountNotificationPrefs {
 		Placeable:          g.Placeable,
 		Active:             g.Active,
 		Travel:             g.Travel,
+		Idle:               g.Idle,
+		IdleSeconds:        g.IdleSeconds,
 	}
 }
 
@@ -147,6 +154,7 @@ func clampAccountSettings(v AccountSettings) AccountSettings {
 	v.Notifications.StaminaMinUse = clampPercent(v.Notifications.StaminaMinUse)
 	v.Notifications.HealthMinLoss = clampPercent(v.Notifications.HealthMinLoss)
 	v.Notifications.SatiationThreshold = clampPercent(v.Notifications.SatiationThreshold)
+	v.Notifications.IdleSeconds = clampIdleSeconds(v.Notifications.IdleSeconds)
 	return v
 }
 
@@ -155,7 +163,8 @@ func defaultConfig() Config {
 		Version: configVersion,
 		Notifications: NotificationPrefs{
 			Stamina: true, Health: true, Satiation: true, SatiationThreshold: defaultSatiationThreshold,
-			Passive: true, Placeable: true, Active: true, Travel: true, FocusGame: true,
+			Passive: true, Placeable: true, Active: true, Travel: true,
+			IdleSeconds: defaultIdleSeconds, FocusGame: true,
 		},
 		Panel: PanelPrefs{
 			Opacity: 0.8, AlwaysOnTop: true, Satiation: true,
@@ -223,9 +232,16 @@ func loadSettings(path string, log *slog.Logger) *settingsStore {
 	}
 	if loadedVersion < configVersion {
 		for id, v := range s.cfg.AccountPrefs {
-			v.Display.Satiation = true
-			v.Notifications.Satiation = true
-			v.Notifications.SatiationThreshold = defaultSatiationThreshold
+			if loadedVersion < 1 {
+				v.Display.Satiation = true
+				v.Notifications.Satiation = true
+				v.Notifications.SatiationThreshold = defaultSatiationThreshold
+			}
+			if loadedVersion < 2 {
+				// Idle notifications stay off by default; only seed the
+				// duration that did not exist yet.
+				v.Notifications.IdleSeconds = defaultIdleSeconds
+			}
 			s.cfg.AccountPrefs[id] = v
 		}
 		s.cfg.Version = configVersion
@@ -233,6 +249,7 @@ func loadSettings(path string, log *slog.Logger) *settingsStore {
 	s.cfg.Notifications.StaminaMinUse = clampPercent(s.cfg.Notifications.StaminaMinUse)
 	s.cfg.Notifications.HealthMinLoss = clampPercent(s.cfg.Notifications.HealthMinLoss)
 	s.cfg.Notifications.SatiationThreshold = clampPercent(s.cfg.Notifications.SatiationThreshold)
+	s.cfg.Notifications.IdleSeconds = clampIdleSeconds(s.cfg.Notifications.IdleSeconds)
 	for id, v := range s.cfg.AccountPrefs {
 		s.cfg.AccountPrefs[id] = clampAccountSettings(v)
 	}
@@ -242,6 +259,20 @@ func loadSettings(path string, log *slog.Logger) *settingsStore {
 // clampPercent keeps a notification percentage a whole number from 0 to 100.
 func clampPercent(v float64) float64 {
 	return min(max(math.Round(v), 0), 100)
+}
+
+// clampIdleSeconds keeps the idle threshold between one second and a day.
+func clampIdleSeconds(v int) int {
+	return min(max(v, 1), 86400)
+}
+
+// parseIdleSeconds reads a typed whole number of seconds. Non-numbers report false.
+func parseIdleSeconds(s string) (int, bool) {
+	v, err := strconv.Atoi(strings.TrimSpace(s))
+	if err != nil {
+		return 0, false
+	}
+	return clampIdleSeconds(v), true
 }
 
 // parsePercent reads a typed percentage. Non-numbers report false.

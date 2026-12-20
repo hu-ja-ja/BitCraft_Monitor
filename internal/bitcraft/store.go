@@ -2,6 +2,7 @@ package bitcraft
 
 import (
 	"math"
+	"reflect"
 	"sync"
 	"time"
 
@@ -39,6 +40,10 @@ type Store struct {
 	// sticky remembers each account's latest work action row while a pause
 	// such as stamina recovery keeps the player standing in place.
 	sticky map[uint64]stickyWork
+	// lastActive remembers when each account last moved, acted or recovered.
+	// The view compares it with now to tell how long the player has been
+	// standing idle.
+	lastActive map[uint64]time.Time
 }
 
 const (
@@ -67,11 +72,16 @@ func NewStore() *Store {
 		completed:    map[uint64]time.Time{},
 		staminaLow:   map[uint64]float64{},
 		sticky:       map[uint64]stickyWork{},
+		lastActive:   map[uint64]time.Time{},
 	}
 }
 
 // Replace installs a subscription snapshot.
 func (s *Store) Replace(b relay.Batch) {
+	at := b.At
+	if at.IsZero() {
+		at = time.Now()
+	}
 	next := make(map[string]map[uint64]relay.Row, len(b.Tables))
 	for _, t := range b.Tables {
 		if t.Table == "craft_event" {
@@ -86,13 +96,79 @@ func (s *Store) Replace(b relay.Batch) {
 		next[t.Table] = rows
 	}
 	s.mu.Lock()
+	s.applyIdleSnapshotLocked(s.tables, next, at)
 	s.applyStickySnapshotLocked(s.tables, next)
 	s.tables = next
 	s.craftProject = map[uint64]uint64{}
-	// completed, staminaLow and sticky survive: a reload after completion
-	// must not let the later collection report the same project again, a
-	// refill cycle and a paused work can span resubscribes.
+	// completed, staminaLow, sticky and lastActive survive: a reload after
+	// completion must not let the later collection report the same project
+	// again, a refill cycle, paused work and an idle spell can span
+	// resubscribes.
 	s.mu.Unlock()
+}
+
+// applyIdleSnapshotLocked carries the idle clock across a resubscribe
+// snapshot. Accounts whose activity rows did not change keep their last
+// activity time; new accounts and accounts that changed while a snapshot was
+// pending start counting from the snapshot time. Must be called with s.mu
+// held, before the tables are replaced.
+func (s *Store) applyIdleSnapshotLocked(old, next map[string]map[uint64]relay.Row, at time.Time) {
+	if s.lastActive == nil {
+		s.lastActive = map[uint64]time.Time{}
+	}
+	ids := map[uint64]bool{}
+	for id := range s.lastActive {
+		ids[id] = true
+	}
+	for id := range old["player_state"] {
+		ids[id] = true
+	}
+	for id := range next["player_state"] {
+		ids[id] = true
+	}
+	for id := range ids {
+		if !signedIn(next["player_state"][id]) {
+			delete(s.lastActive, id)
+			continue
+		}
+		if _, ok := s.lastActive[id]; !ok || !signedIn(old["player_state"][id]) || idleActivityChanged(old, next, id) {
+			s.lastActive[id] = at
+		}
+	}
+}
+
+func signedIn(row relay.Row) bool {
+	if row == nil {
+		return false
+	}
+	v, ok := relay.ToBool(row["signed_in"])
+	return ok && v
+}
+
+// idleActivityChanged reports whether the rows that show movement, actions or
+// recovery differ between two snapshots.
+func idleActivityChanged(old, next map[string]map[uint64]relay.Row, id uint64) bool {
+	if !reflect.DeepEqual(old["mobile_entity_state"][id], next["mobile_entity_state"][id]) {
+		return true
+	}
+	if !reflect.DeepEqual(old["stamina_state"][id], next["stamina_state"][id]) {
+		return true
+	}
+	if !reflect.DeepEqual(old["health_state"][id], next["health_state"][id]) {
+		return true
+	}
+	return !reflect.DeepEqual(actionRowsByLayer(old["player_action_state"], id), actionRowsByLayer(next["player_action_state"], id))
+}
+
+func actionRowsByLayer(rows map[uint64]relay.Row, id uint64) map[int]relay.Row {
+	out := map[int]relay.Row{}
+	for _, row := range rows {
+		if owner, ok := actionRowEntity(row); ok && owner == id {
+			layer, _ := relay.EnumIndex(row["layer"])
+			out[layer] = row
+		}
+	}
+	return out
 }
 
 // MergeRows folds rows from a targeted snapshot into the cache without
@@ -188,7 +264,44 @@ func (s *Store) Apply(b relay.Batch) []Change {
 	}
 	s.noteCraftProject(changes)
 	s.applyStickyChangesLocked(changes)
+	s.noteIdleActivityLocked(changes, at)
 	return changes
+}
+
+// noteIdleActivityLocked resets the idle clock for each account in the
+// transaction that moved, acted, signed in or recovered stamina or health.
+// Must be called with s.mu held.
+func (s *Store) noteIdleActivityLocked(changes []Change, at time.Time) {
+	for _, ch := range changes {
+		switch ch.Table {
+		case "mobile_entity_state", "stamina_state", "health_state":
+			s.noteActiveLocked(ch.Key, at)
+		case "player_action_state":
+			if id, ok := actionRowEntity(ch.After); ok {
+				s.noteActiveLocked(id, at)
+			} else if id, ok := actionRowEntity(ch.Before); ok {
+				s.noteActiveLocked(id, at)
+			}
+		case "player_state":
+			if (ch.Before == nil) != (ch.After == nil) || signedIn(ch.Before) != signedIn(ch.After) {
+				s.noteActiveLocked(ch.Key, at)
+			}
+		}
+	}
+}
+
+// noteActiveLocked advances the account's last activity time. Must be called
+// with s.mu held.
+func (s *Store) noteActiveLocked(account uint64, at time.Time) {
+	if s.lastActive == nil {
+		s.lastActive = map[uint64]time.Time{}
+	}
+	if at.IsZero() {
+		at = time.Now()
+	}
+	if prev, ok := s.lastActive[account]; !ok || at.After(prev) {
+		s.lastActive[account] = at
+	}
 }
 
 // applyStickyChangesLocked updates the paused-work memory after one
@@ -460,6 +573,27 @@ func (s *Store) StickyAccounts() []uint64 {
 		out = append(out, id)
 	}
 	return out
+}
+
+// LastActive returns when the account last moved, acted or recovered.
+func (s *Store) LastActive(account uint64) (time.Time, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	at, ok := s.lastActive[account]
+	return at, ok
+}
+
+// RebaseIdle moves the remembered activity times to at after a server clock
+// correction, so an offset jump neither adds nor hides idle time.
+func (s *Store) RebaseIdle(at time.Time) {
+	if at.IsZero() {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id := range s.lastActive {
+		s.lastActive[id] = at
+	}
 }
 
 // ClearSticky forgets the account's paused work. A new work action already

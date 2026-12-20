@@ -41,6 +41,8 @@ type prefs struct {
 	placeable        bool
 	active           bool
 	travel           bool
+	idle             bool
+	idleSeconds      int
 	focusGame        bool
 }
 
@@ -129,6 +131,8 @@ func (a *App) settingsView() {
 			placeable:        a.notifyPlaceable.Get(),
 			active:           a.notifyActive.Get(),
 			travel:           a.notifyTravel.Get(),
+			idle:             a.notifyIdle.Get(),
+			idleSeconds:      a.notifyIdleSeconds.Get(),
 			focusGame:        a.notifyFocus.Get(),
 		}
 	}, func(p, prev prefs) {
@@ -601,6 +605,7 @@ func accountSettingsPanel(st *accountSignals) {
 			switchRow(locales.NotifyPassive, st.notifyPassive)
 			switchRow(locales.NotifyPlaceable, st.notifyPlaceable)
 			switchRow(locales.NotifyTravel, st.notifyTravel)
+			secondsNotifyRow(locales.NotifyIdle(), locales.NotifyIdleSeconds(), st.notifyIdle, st.notifyIdleSeconds)
 			ui.Box().Style(separatorStyle)
 			ui.Text(locales.PlayerCardSection).Style(groupTitleStyle)
 			switchRow(locales.ShowNotifyBadges, st.showNotifyBadges)
@@ -658,6 +663,8 @@ func (a *App) notificationsTab() {
 			switchRow(locales.NotifyPassive, a.notifyPassive)
 			switchRow(locales.NotifyPlaceable, a.notifyPlaceable)
 			switchRow(locales.NotifyTravel, a.notifyTravel)
+			secondsNotifyRow(locales.NotifyIdle(), locales.NotifyIdleSeconds(), a.notifyIdle, a.notifyIdleSeconds)
+			ui.Text(locales.NotifyIdleSecondsHint()).Style(mutedStyle)
 		})
 
 		settingsGroup(locales.NotifyClickSection(), func() {
@@ -682,25 +689,38 @@ func percentNotifyRow(label, field string, on *ui.Signal[bool], value *ui.Signal
 	})
 }
 
-// percentField is a whole-percentage input bound to value, with the arrow keys
-// stepping by one and invalid text reverting on commit.
-func percentField(label string, value *ui.Signal[float64]) ui.Element {
-	text := ui.NewSignal(strconv.Itoa(int(value.Peek())))
+func secondsNotifyRow(label, field string, on *ui.Signal[bool], value *ui.Signal[int]) {
+	ui.Row().Style(settingRowStyle).Children(func() {
+		ui.Text(label).Style(s.Grow(1))
+		ui.Text(field).Style(mutedStyle, s.NoWrap(true))
+		ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+			secondsField(field, value)
+			ui.Text(locales.SecondsUnit()).Style(mutedStyle, s.NoWrap(true))
+		})
+		squareSwitch(on).Label(label)
+	})
+}
+
+// stepperField is a numeric input bound to value. parse validates and clamps
+// typed text; format renders the value. Arrow keys step by one and invalid
+// text reverts on commit.
+func stepperField[T ~int | ~float64](label string, value *ui.Signal[T], parse func(string) (T, bool), format func(T) string) ui.Element {
+	text := ui.NewSignal(format(value.Peek()))
 	commit := func() {
-		v, ok := parsePercent(text.Peek())
+		v, ok := parse(text.Peek())
 		if !ok {
 			v = value.Peek()
 		}
 		value.Set(v)
-		text.Set(strconv.Itoa(int(v)))
+		text.Set(format(v))
 	}
 	step := func(delta int) {
-		v, ok := parsePercent(strconv.Itoa(int(value.Peek()) + delta))
+		v, ok := parse(format(value.Peek() + T(delta)))
 		if !ok {
 			return
 		}
 		value.Set(v)
-		text.Set(strconv.Itoa(int(v)))
+		text.Set(format(v))
 	}
 	return ui.TextInput(text).
 		OnTextKey(func(k ui.TextKey) bool {
@@ -719,13 +739,23 @@ func percentField(label string, value *ui.Signal[float64]) ui.Element {
 		}).
 		OnSubmit(commit).
 		OnChange(func() {
-			if v, ok := parsePercent(text.Peek()); ok {
+			if v, ok := parse(text.Peek()); ok {
 				value.Set(v)
 			}
 		}).
 		Label(label).
 		Style(s.Width(48), s.MinWidth(0), s.Padding(6, 8), s.Radius(0)).
 		OnFocusLeave(commit)
+}
+
+// percentField is a whole-percentage input bound to value.
+func percentField(label string, value *ui.Signal[float64]) ui.Element {
+	return stepperField(label, value, parsePercent, func(v float64) string { return strconv.Itoa(int(v)) })
+}
+
+// secondsField is a whole-second input bound to value.
+func secondsField(label string, value *ui.Signal[int]) ui.Element {
+	return stepperField(label, value, parseIdleSeconds, strconv.Itoa)
 }
 
 func (a *App) appearanceTab() {

@@ -74,6 +74,8 @@ the data is available, the overlay displays IDs instead of names.
 - Get notified when building or terraforming finishes.
 - Get notified when a gathering node is depleted.
 - Get notified when travel ends.
+- Get notified when an account stays idle with no input, movement, work or
+  stamina recovery for a set time. Idle notifications are off by default.
 - Click a notification to bring the corresponding game window to the
   foreground.
 - If window focusing is disabled or no matching window is found, the overlay
@@ -117,8 +119,8 @@ Health and stamina values overlap, but BitCraft Monitor shows them continuously.
   panel without opening a browser. When locked, clicks pass through to the game
   underneath.
 - Get notified when crafting or building finishes, a gathering node is depleted,
-  stamina is full, HP drops, or travel ends, and click a notification to bring
-  the corresponding game window to the foreground.
+  stamina is full, HP drops, travel ends, or an account stays idle, and click a
+  notification to bring the corresponding game window to the foreground.
 - See current activity such as crafting progress, building and terraforming,
   gathering node health and remaining buff time. When stamina or a similar
   pause stops the work, it stays displayed with progress from other players

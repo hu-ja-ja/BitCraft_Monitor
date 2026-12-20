@@ -8,6 +8,9 @@ import (
 )
 
 func (r *Region) onSnapshot(b relay.Batch) {
+	if b.At.IsZero() && r.hub != nil {
+		b.At = r.hub.serverNow()
+	}
 	changed := func() bool {
 		r.mu.Lock()
 		defer r.mu.Unlock()

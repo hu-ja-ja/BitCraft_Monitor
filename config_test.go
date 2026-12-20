@@ -241,6 +241,77 @@ func TestParsePercent(t *testing.T) {
 	}
 }
 
+func TestParseIdleSeconds(t *testing.T) {
+	cases := []struct {
+		in   string
+		want int
+		ok   bool
+	}{
+		{"30", 30, true},
+		{" 5 ", 5, true},
+		{"0", 1, true},
+		{"-5", 1, true},
+		{"999999", 86400, true},
+		{"12.6", 0, false},
+		{"", 0, false},
+		{"abc", 0, false},
+	}
+	for _, tc := range cases {
+		if got, ok := parseIdleSeconds(tc.in); ok != tc.ok || got != tc.want {
+			t.Errorf("parseIdleSeconds(%q) = %v, %v, want %v, %v", tc.in, got, ok, tc.want, tc.ok)
+		}
+	}
+}
+
+func TestSettingsIdle(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	load := func(raw string) Config {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(raw), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return loadSettings(path, testLogger()).Get()
+	}
+	c := load(`{"notifications":{"stamina":true}}`)
+	if c.Notifications.Idle || c.Notifications.IdleSeconds != defaultIdleSeconds {
+		t.Fatalf("idle defaults = %+v, want off and %d seconds", c.Notifications, defaultIdleSeconds)
+	}
+	if got := load(`{"notifications":{"idle_seconds":999999}}`).Notifications.IdleSeconds; got != 86400 {
+		t.Fatalf("high idle seconds = %d, want 86400", got)
+	}
+	if got := load(`{"notifications":{"idle_seconds":0}}`).Notifications.IdleSeconds; got != 1 {
+		t.Fatalf("low idle seconds = %d, want 1", got)
+	}
+	s := loadSettings(path, testLogger())
+	s.Update(func(c *Config) {
+		c.Notifications.Idle = true
+		c.Notifications.IdleSeconds = 45
+	})
+	c = loadSettings(path, testLogger()).Get()
+	if !c.Notifications.Idle || c.Notifications.IdleSeconds != 45 {
+		t.Fatalf("round trip idle = %+v", c.Notifications)
+	}
+}
+
+func TestSettingsIdleMigratesAccountPrefs(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	old := `{"version":1,"account_prefs":{"42":{"notifications":{"health":false,"health_min_loss":25,"satiation":false,"satiation_threshold":0},"display":{"health":false,"show_current":true,"satiation":false}}}}`
+	if err := os.WriteFile(path, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := loadSettings(path, testLogger()).Get()
+	v := c.AccountPrefs[42]
+	if v.Notifications.Idle || v.Notifications.IdleSeconds != defaultIdleSeconds {
+		t.Fatalf("migrated idle settings = %+v, want off and %d seconds", v.Notifications, defaultIdleSeconds)
+	}
+	if v.Notifications.Satiation || v.Notifications.SatiationThreshold != 0 || v.Display.Satiation {
+		t.Fatalf("migration overwrote satiation settings: %+v", v)
+	}
+	if c.Version != configVersion {
+		t.Fatalf("migrated version = %d, want %d", c.Version, configVersion)
+	}
+}
+
 func TestSettingsSatiation(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
 	load := func(raw string) Config {

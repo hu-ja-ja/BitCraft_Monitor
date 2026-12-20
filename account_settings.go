@@ -20,6 +20,8 @@ type accountSignals struct {
 	notifyPlaceable    *ui.Signal[bool]
 	notifyActive       *ui.Signal[bool]
 	notifyTravel       *ui.Signal[bool]
+	notifyIdle         *ui.Signal[bool]
+	notifyIdleSeconds  *ui.Signal[int]
 	showHealth         *ui.Signal[bool]
 	showSatiation      *ui.Signal[bool]
 	showCurrent        *ui.Signal[bool]
@@ -50,6 +52,8 @@ func newAccountSignals(custom bool, v AccountSettings) *accountSignals {
 		notifyPlaceable:    ui.NewSignal(v.Notifications.Placeable),
 		notifyActive:       ui.NewSignal(v.Notifications.Active),
 		notifyTravel:       ui.NewSignal(v.Notifications.Travel),
+		notifyIdle:         ui.NewSignal(v.Notifications.Idle),
+		notifyIdleSeconds:  ui.NewSignal(v.Notifications.IdleSeconds),
 		showHealth:         ui.NewSignal(v.Display.Health),
 		showSatiation:      ui.NewSignal(v.Display.Satiation),
 		showCurrent:        ui.NewSignal(v.Display.Current),
@@ -74,6 +78,8 @@ func (s *accountSignals) state() accountSettingsState {
 				Placeable:          s.notifyPlaceable.Get(),
 				Active:             s.notifyActive.Get(),
 				Travel:             s.notifyTravel.Get(),
+				Idle:               s.notifyIdle.Get(),
+				IdleSeconds:        s.notifyIdleSeconds.Get(),
 			},
 			Display: AccountDisplayPrefs{
 				Health:       s.showHealth.Get(),
@@ -104,6 +110,8 @@ func (s *accountSignals) load(v AccountSettings) {
 	s.notifyPlaceable.Set(v.Notifications.Placeable)
 	s.notifyActive.Set(v.Notifications.Active)
 	s.notifyTravel.Set(v.Notifications.Travel)
+	s.notifyIdle.Set(v.Notifications.Idle)
+	s.notifyIdleSeconds.Set(v.Notifications.IdleSeconds)
 	s.showHealth.Set(v.Display.Health)
 	s.showSatiation.Set(v.Display.Satiation)
 	s.showCurrent.Set(v.Display.Current)
@@ -142,6 +150,8 @@ func (a *App) globalAccountSettingsPeek() AccountSettings {
 			Placeable:          a.notifyPlaceable.Peek(),
 			Active:             a.notifyActive.Peek(),
 			Travel:             a.notifyTravel.Peek(),
+			Idle:               a.notifyIdle.Peek(),
+			IdleSeconds:        a.notifyIdleSeconds.Peek(),
 		},
 		Display: AccountDisplayPrefs{
 			Health:       a.showHealth.Peek(),

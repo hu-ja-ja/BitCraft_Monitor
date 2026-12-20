@@ -36,7 +36,33 @@ func (h *Hub) noteServerTime(at time.Time) {
 	if h.clockSynced.Load() && at.Sub(h.serverNow()).Abs() <= clockStepTolerance {
 		return
 	}
-	h.serverOffset.Store(int64(at.Sub(time.Now())))
+	h.setServerOffset(at.Sub(time.Now()))
+}
+
+// setServerOffset stores a server clock offset and restarts idle clocks when
+// it changes, so a clock correction cannot add or hide idle time.
+func (h *Hub) setServerOffset(offset time.Duration) {
+	if h.serverOffset.Swap(int64(offset)) == int64(offset) {
+		return
+	}
+	h.rebaseIdleClocks()
+}
+
+// rebaseIdleClocks restarts every region's idle activity times at the
+// freshly corrected server time.
+func (h *Hub) rebaseIdleClocks() {
+	at := h.serverNow()
+	h.mu.Lock()
+	regions := make([]*Region, 0, len(h.regions))
+	for _, r := range h.regions {
+		regions = append(regions, r)
+	}
+	h.mu.Unlock()
+	for _, r := range regions {
+		if st := r.Store(); st != nil {
+			st.RebaseIdle(at)
+		}
+	}
 }
 
 // serverNow is the current time on the game server, or the local clock until
@@ -75,7 +101,7 @@ func (h *Hub) requestClockSync(port int, db string) {
 			h.log.Debug("clock sync failed", "url", url)
 			return
 		}
-		h.serverOffset.Store(int64(offset))
+		h.setServerOffset(offset)
 		h.clockSynced.Store(true)
 		h.log.Debug("clock sync", "offsetMs", offset.Milliseconds())
 	}()

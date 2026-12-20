@@ -43,6 +43,7 @@ const (
 	notifyPlaceableGone
 	notifyActive
 	notifyTravel
+	notifyIdle
 )
 
 // notifyBadgeDuration is how long a card shows its account's last notification.
@@ -76,6 +77,8 @@ func notifyTitle(kind notifyKind) string {
 		return locales.NotifyActiveTitle()
 	case notifyTravel:
 		return locales.NotifyTravelTitle()
+	case notifyIdle:
+		return locales.NotifyIdleTitle()
 	}
 	return locales.AppTitle()
 }
@@ -366,6 +369,77 @@ func (a *App) notifyTravelDone(prev, next []bitcraft.AccountView, now time.Time)
 	for _, id := range travelDue(prev, next, now, a.travelPending) {
 		a.onEvents([]bitcraft.Event{{Kind: bitcraft.EventTravelDone, AccountID: id}})
 	}
+}
+
+// notifyIdleAccounts reports accounts that have stood idle for their configured
+// threshold. The overlay loop is the only place that sees time pass without a
+// relay update, so idle detection runs here.
+func (a *App) notifyIdleAccounts(views []bitcraft.AccountView, now time.Time) {
+	if a.idleAlerted == nil {
+		a.idleAlerted = map[uint64]time.Time{}
+	}
+	cfg := a.cfg.Get()
+	due := idleDue(views, now, a.idleAlerted, func(id uint64) (bool, int) {
+		np := cfg.accountNotificationPrefs(id)
+		return np.Idle, np.IdleSeconds
+	})
+	if len(due) == 0 {
+		return
+	}
+	names := map[uint64]string{}
+	for _, v := range views {
+		names[v.EntityID] = v.Username
+	}
+	for _, id := range due {
+		name := names[id]
+		if name == "" {
+			name = strconv.FormatUint(id, 10)
+		}
+		seconds := cfg.accountNotificationPrefs(id).IdleSeconds
+		a.notify("bc/idle/"+strconv.FormatUint(id, 10), notifyIdle,
+			locales.NotifyIdleBody(name, seconds), id)
+	}
+}
+
+// idleDue updates the per-account idle alert state and returns the accounts
+// whose idle time just reached their enabled threshold. It records which
+// idle spell (its IdleSince) was notified: a new spell re-arms, while a
+// temporary disconnect keeps the record so reconnecting does not repeat it.
+func idleDue(views []bitcraft.AccountView, now time.Time, alerted map[uint64]time.Time, prefs func(uint64) (bool, int)) []uint64 {
+	var due []uint64
+	idle := map[uint64]bool{}
+	for _, v := range views {
+		if !v.HasData || !v.Online || v.IdleSince.IsZero() {
+			delete(alerted, v.EntityID)
+			continue
+		}
+		idle[v.EntityID] = true
+		if at, ok := alerted[v.EntityID]; ok && !at.Equal(v.IdleSince) {
+			delete(alerted, v.EntityID)
+		}
+		enabled, seconds := prefs(v.EntityID)
+		if !enabled || seconds <= 0 {
+			delete(alerted, v.EntityID)
+			continue
+		}
+		if !v.Connected {
+			continue
+		}
+		if _, ok := alerted[v.EntityID]; ok {
+			continue
+		}
+		if now.Sub(v.IdleSince) < time.Duration(seconds)*time.Second {
+			continue
+		}
+		alerted[v.EntityID] = v.IdleSince
+		due = append(due, v.EntityID)
+	}
+	for id := range alerted {
+		if !idle[id] {
+			delete(alerted, id)
+		}
+	}
+	return due
 }
 
 // travelDue updates the pending arrivals and returns the accounts whose grace

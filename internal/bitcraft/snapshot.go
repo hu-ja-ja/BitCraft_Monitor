@@ -104,6 +104,9 @@ type AccountView struct {
 	Buffs        []ActiveBuff
 	Travel       *Travel
 	Attacking    bool
+	// IdleSince is when the player started standing still without work or
+	// other activity. Zero while moving, working, offline or unknown.
+	IdleSince time.Time
 }
 
 // Snapshot is everything the overlay needs for one frame.

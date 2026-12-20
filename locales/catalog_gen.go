@@ -802,6 +802,30 @@ func (msgs Messages) NotifyTravelBody(name string) string {
 	return Catalog.Format(msgs.locale, "notifyTravelBody", map[string]any{"name": name})
 }
 
+// NotifyIdleTitle says "Idle detected"
+// in the language the app shows.
+func NotifyIdleTitle() string {
+	return i18n.Say(func(l string) string { return In(l).NotifyIdleTitle() })
+}
+
+// NotifyIdleTitle says "Idle detected"
+// in the language of msgs.
+func (msgs Messages) NotifyIdleTitle() string {
+	return Catalog.Format(msgs.locale, "notifyIdleTitle", nil)
+}
+
+// NotifyIdleBody says "{name}: no activity for {seconds, plural, one {# second} other {# seconds}}"
+// in the language the app shows.
+func NotifyIdleBody(name string, seconds int) string {
+	return i18n.Say(func(l string) string { return In(l).NotifyIdleBody(name, seconds) })
+}
+
+// NotifyIdleBody says "{name}: no activity for {seconds, plural, one {# second} other {# seconds}}"
+// in the language of msgs.
+func (msgs Messages) NotifyIdleBody(name string, seconds int) string {
+	return Catalog.Format(msgs.locale, "notifyIdleBody", map[string]any{"name": name, "seconds": seconds})
+}
+
 // SettingsTitle says "Settings"
 // in the language the app shows.
 func SettingsTitle() string {
@@ -1316,6 +1340,54 @@ func NotifyTravel() string {
 // in the language of msgs.
 func (msgs Messages) NotifyTravel() string {
 	return Catalog.Format(msgs.locale, "notifyTravel", nil)
+}
+
+// NotifyIdle says "Idle"
+// in the language the app shows.
+func NotifyIdle() string {
+	return i18n.Say(func(l string) string { return In(l).NotifyIdle() })
+}
+
+// NotifyIdle says "Idle"
+// in the language of msgs.
+func (msgs Messages) NotifyIdle() string {
+	return Catalog.Format(msgs.locale, "notifyIdle", nil)
+}
+
+// NotifyIdleSeconds says "Idle time"
+// in the language the app shows.
+func NotifyIdleSeconds() string {
+	return i18n.Say(func(l string) string { return In(l).NotifyIdleSeconds() })
+}
+
+// NotifyIdleSeconds says "Idle time"
+// in the language of msgs.
+func (msgs Messages) NotifyIdleSeconds() string {
+	return Catalog.Format(msgs.locale, "notifyIdleSeconds", nil)
+}
+
+// NotifyIdleSecondsHint says "Notify once after this many seconds without input, movement, work or stamina recovery. Resets when activity resumes."
+// in the language the app shows.
+func NotifyIdleSecondsHint() string {
+	return i18n.Say(func(l string) string { return In(l).NotifyIdleSecondsHint() })
+}
+
+// NotifyIdleSecondsHint says "Notify once after this many seconds without input, movement, work or stamina recovery. Resets when activity resumes."
+// in the language of msgs.
+func (msgs Messages) NotifyIdleSecondsHint() string {
+	return Catalog.Format(msgs.locale, "notifyIdleSecondsHint", nil)
+}
+
+// SecondsUnit says "s"
+// in the language the app shows.
+func SecondsUnit() string {
+	return i18n.Say(func(l string) string { return In(l).SecondsUnit() })
+}
+
+// SecondsUnit says "s"
+// in the language of msgs.
+func (msgs Messages) SecondsUnit() string {
+	return Catalog.Format(msgs.locale, "secondsUnit", nil)
 }
 
 // NotifyFocusGame says "Click notification to focus the game window"

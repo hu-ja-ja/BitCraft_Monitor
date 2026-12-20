@@ -78,6 +78,72 @@ func fillVitals(v *AccountView, st *Store, static *Static, now time.Time) {
 	v.Attacking = attacking(st, v.EntityID)
 	v.Current = currentAction(st, static, v.EntityID)
 	v.Buffs = activeBuffs(st, static, v.EntityID, now)
+	v.IdleSince = idleSince(st, v, now)
+}
+
+// idleSince returns when the account began standing still without work, or
+// zero while it is moving, working or acting. Paused work kept in the sticky
+// memory does not prevent idling: the work has stopped even though its bar
+// stays displayed as paused.
+func idleSince(st *Store, v *AccountView, now time.Time) time.Time {
+	if !v.Online || (v.Current != nil && !v.Current.Paused) || v.Attacking || (v.Travel != nil && v.Travel.Walking) {
+		return time.Time{}
+	}
+	if hasActiveAction(st, v.EntityID, now) {
+		return time.Time{}
+	}
+	at, ok := st.LastActive(v.EntityID)
+	if !ok || at.IsZero() {
+		return time.Time{}
+	}
+	// A walk whose action row outlives its leg must not count the walk
+	// itself as idle time.
+	if end, ok := lastMoveEnd(st, v.EntityID); ok && end.After(at) {
+		at = end
+	}
+	if at.After(now) {
+		return now
+	}
+	return at
+}
+
+// hasActiveAction reports whether the account has an action row running other
+// than idle or paused work. Move rows only count while their leg and grace
+// are still running; travelState owns the display and timing of walks.
+func hasActiveAction(st *Store, id uint64, now time.Time) bool {
+	for _, row := range st.RowsWhere("player_action_state", "entity_id", id) {
+		actionType, _ := relay.EnumIndex(row["action_type"])
+		if actionType == 0 {
+			continue
+		}
+		if actionType == ActionPlayerMove || actionType == ActionDeployableMove {
+			if end, ok := moveEnd(row); ok && !now.After(end.Add(travelGrace)) {
+				return true
+			}
+			continue
+		}
+		if isWorkAction(actionType) && workRowPaused(row) {
+			continue
+		}
+		return true
+	}
+	return false
+}
+
+// lastMoveEnd returns the latest end of a stored move leg.
+func lastMoveEnd(st *Store, id uint64) (time.Time, bool) {
+	var latest time.Time
+	for _, row := range st.RowsWhere("player_action_state", "entity_id", id) {
+		actionType, _ := relay.EnumIndex(row["action_type"])
+		if actionType != ActionPlayerMove && actionType != ActionDeployableMove {
+			continue
+		}
+		end, ok := moveEnd(row)
+		if ok && (latest.IsZero() || end.After(latest)) {
+			latest = end
+		}
+	}
+	return latest, !latest.IsZero()
 }
 
 // passiveCrafts reads the account's passive crafts across stores and merges

@@ -66,6 +66,8 @@ type App struct {
 	notifyPlaceable     *ui.Signal[bool]
 	notifyActive        *ui.Signal[bool]
 	notifyTravel        *ui.Signal[bool]
+	notifyIdle          *ui.Signal[bool]
+	notifyIdleSeconds   *ui.Signal[int]
 	notifyFocus         *ui.Signal[bool]
 
 	windowKeys    map[uint64]*ui.Signal[string]
@@ -105,6 +107,7 @@ type App struct {
 	searchPending string
 
 	travelPending    map[uint64]time.Time
+	idleAlerted      map[uint64]time.Time
 	healthMu         sync.Mutex
 	healthAlerted    map[uint64]bool
 	satiationMu      sync.Mutex
@@ -168,6 +171,8 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 		notifyPlaceable:     ui.NewSignal(c.Notifications.Placeable),
 		notifyActive:        ui.NewSignal(c.Notifications.Active),
 		notifyTravel:        ui.NewSignal(c.Notifications.Travel),
+		notifyIdle:          ui.NewSignal(c.Notifications.Idle),
+		notifyIdleSeconds:   ui.NewSignal(c.Notifications.IdleSeconds),
 		notifyFocus:         ui.NewSignal(c.Notifications.FocusGame),
 		windowKeys:          map[uint64]*ui.Signal[string]{},
 		accountPrefs:        map[uint64]*accountSignals{},
@@ -181,6 +186,7 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 		searched:         ui.NewSignal(false),
 		cardEls:          map[uint64]ui.Element{},
 		travelPending:    map[uint64]time.Time{},
+		idleAlerted:      map[uint64]time.Time{},
 		healthAlerted:    map[uint64]bool{},
 		satiationAlerted: map[uint64]bool{},
 		recentNotify:     map[uint64][]recentNotify{},
@@ -306,6 +312,7 @@ func (a *App) loop() {
 			}
 			mygo.RunOnMain(func() {
 				a.notifyTravelDone(a.snap.Peek().Accounts, snap.Accounts, snap.Now)
+				a.notifyIdleAccounts(snap.Accounts, snap.Now)
 				a.notifyTick.Set(a.notifyTick.Peek() + 1)
 				visible := visibleAccounts(snap.Accounts, a.hideOffline.Peek())
 				a.snap.Set(snap)

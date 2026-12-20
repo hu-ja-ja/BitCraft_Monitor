@@ -25,6 +25,19 @@ func scheduleAtMicros(v any) (int64, bool) {
 // update arrives.
 const travelGrace = 3 * time.Second
 
+// moveEnd returns when a move action row's leg ends.
+func moveEnd(row relay.Row) (time.Time, bool) {
+	start, ok := relay.ToUint64(row["start_time"])
+	if !ok {
+		return time.Time{}, false
+	}
+	duration, ok := relay.ToInt(row["duration"])
+	if !ok || duration < 0 {
+		return time.Time{}, false
+	}
+	return time.UnixMilli(int64(start)).Add(time.Duration(duration) * time.Millisecond), true
+}
+
 // travelState returns the current walk, if the base action is a move whose
 // leg has not ended yet. Travel is client-driven: the server never reports
 // arrival, only the end time of the last leg.
@@ -50,15 +63,10 @@ func travelState(st *Store, id uint64, now time.Time) *Travel {
 	if row == nil {
 		return nil
 	}
-	start, ok := relay.ToUint64(row["start_time"])
+	end, ok := moveEnd(row)
 	if !ok {
 		return nil
 	}
-	duration, ok := relay.ToInt(row["duration"])
-	if !ok || duration < 0 {
-		return nil
-	}
-	end := time.UnixMilli(int64(start)).Add(time.Duration(duration) * time.Millisecond)
 	if now.After(end.Add(travelGrace)) {
 		return nil
 	}
