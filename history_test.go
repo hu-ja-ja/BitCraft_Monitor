@@ -223,6 +223,75 @@ func newHistoryTestApp(t *testing.T) *App {
 	return a
 }
 
+func TestNoticeGameNamesFollowStatic(t *testing.T) {
+	tt := ui.NewTester(func() {}, 1, 1)
+	t.Cleanup(tt.Close)
+	tt.SetLocale("ja")
+	st := &bitcraft.Static{
+		Buildings:     map[int]string{10: "織機"},
+		Recipes:       map[int]bitcraft.Recipe{5: {ID: 5, Name: "板を作る", Actions: 10}},
+		Constructions: map[int]bitcraft.Construction{500: {Name: "Wall", BuildingID: 10}},
+		Resources:     map[int]bitcraft.Resource{42: {Name: "鉱石"}},
+	}
+	cases := []struct {
+		name string
+		n    notice
+		want string
+	}{
+		{
+			"craft building",
+			notice{account: "Alice", action: bitcraft.ActionCraft, recipeID: 5, buildingDesc: 10, building: "Loom"},
+			"Alice: クラフト · 板を作る · 織機 が終了しました",
+		},
+		{
+			"build construction",
+			notice{account: "Alice", action: bitcraft.ActionBuild, recipeID: 500, building: "Old Wall"},
+			"Alice: 建築 · 織機 が終了しました",
+		},
+		{
+			"gather resource",
+			notice{account: "Alice", action: bitcraft.ActionExtract, resourceID: 42, target: "Old Ore"},
+			"Alice: 採集 · 鉱石 が終了しました",
+		},
+	}
+	for _, tc := range cases {
+		if got := tc.n.body(notifyActive, st); got != tc.want {
+			t.Errorf("%s body = %q, want %q", tc.name, got, tc.want)
+		}
+	}
+	st.Buildings[10] = "Loom"
+	st.Recipes[5] = bitcraft.Recipe{ID: 5, Name: "Make Plank", Actions: 10}
+	st.Resources[42] = bitcraft.Resource{Name: "Ore"}
+	tt.SetLocale("en")
+	if got := cases[0].n.body(notifyActive, st); got != "Alice: Crafting · Make Plank · Loom finished" {
+		t.Fatalf("switched craft = %q", got)
+	}
+	if got := cases[1].n.body(notifyActive, st); got != "Alice: Building · Loom finished" {
+		t.Fatalf("switched build = %q", got)
+	}
+	if got := cases[2].n.body(notifyActive, st); got != "Alice: Extracting · Ore finished" {
+		t.Fatalf("switched gather = %q", got)
+	}
+}
+
+func TestPlaceableUnknownKindRechecksStatic(t *testing.T) {
+	tt := ui.NewTester(func() {}, 1, 1)
+	t.Cleanup(tt.Close)
+	tt.SetLocale("en")
+	kind, n := placeableNotice(nil, bitcraft.Event{PlaceableID: 10, Count: 1}, "Alice")
+	if kind != notifyPlaceable || !n.placeableUnknown {
+		t.Fatalf("unloaded placeable notice = %d %+v", kind, n)
+	}
+	gone := &bitcraft.Static{Placeables: map[int]string{10: "Tomato"}, PlaceableGrowth: map[int]bool{10: false}}
+	if body := n.body(kind, gone); body != "Alice: Tomato disappeared" {
+		t.Fatalf("rechecked gone body = %q", body)
+	}
+	grown := &bitcraft.Static{Placeables: map[int]string{10: "Tomato"}, PlaceableGrowth: map[int]bool{10: true}}
+	if body := n.body(kind, grown); body != "Alice: Tomato finished growing" {
+		t.Fatalf("rechecked grown body = %q", body)
+	}
+}
+
 func TestNotifyHistoryViewFiltersLocales(t *testing.T) {
 	a := newHistoryTestApp(t)
 	a.historyBottomUp.Set(false)

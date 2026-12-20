@@ -141,6 +141,21 @@ func extractOwnerFromChanges(changes []Change, target uint64, tracked map[uint64
 	return 0
 }
 
+// buildingDescriptionID resolves the building description behind a row with
+// a building_entity_id. It returns 0 when the building is not in the store.
+func buildingDescriptionID(st *Store, row relay.Row) int {
+	buildingID, ok := relay.ToUint64(row["building_entity_id"])
+	if !ok {
+		return 0
+	}
+	building, ok := st.Row("building_state", buildingID)
+	if !ok {
+		return 0
+	}
+	descID, _ := relay.ToInt(building["building_description_id"])
+	return descID
+}
+
 // resourceNameOfRow resolves a resource_state row to its display name.
 func resourceNameOfRow(row relay.Row, static *Static) (string, bool) {
 	if row == nil {
@@ -164,6 +179,35 @@ func resourceName(st *Store, static *Static, target uint64) string {
 	}
 	name, _ := resourceNameOfRow(state, static)
 	return name
+}
+
+// resourceIDFromChanges reads a resource_state row's description id from the
+// transaction, when the depletion removes the row.
+func resourceIDFromChanges(changes []Change, target uint64) int {
+	for _, ch := range changes {
+		if ch.Table != "resource_state" {
+			continue
+		}
+		for _, row := range []relay.Row{ch.Before, ch.After} {
+			if row == nil {
+				continue
+			}
+			if id, ok := relay.ToInt(row["resource_id"]); ok {
+				return id
+			}
+		}
+	}
+	return 0
+}
+
+// resourceIDOf returns the description id of a stored resource_state row.
+func resourceIDOf(st *Store, target uint64) int {
+	row, ok := st.Row("resource_state", target)
+	if !ok {
+		return 0
+	}
+	id, _ := relay.ToInt(row["resource_id"])
+	return id
 }
 
 // resourceNameFromChanges reads the node's description from the row as it

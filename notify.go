@@ -66,14 +66,19 @@ type notice struct {
 	action      int
 	recipeID    int
 	placeableID int
-	value       float64
-	max         float64
-	threshold   float64
-	count       int
-	seconds     int
-	building    string
-	target      string
-	spawn       bitcraft.SpawnRef
+	// placeableUnknown remembers that the expiry data was not loaded when
+	// the placeable event fired, so the history can reword it once it is.
+	placeableUnknown bool
+	buildingDesc     int
+	resourceID       int
+	value            float64
+	max              float64
+	threshold        float64
+	count            int
+	seconds          int
+	building         string
+	target           string
+	spawn            bitcraft.SpawnRef
 }
 
 // notifyRecord is one entry of the session's notification history.
@@ -127,7 +132,7 @@ func (n notice) body(kind notifyKind, st *bitcraft.Static) string {
 	case notifySatiation:
 		return locales.NotifySatiationBody(n.account, fmtNum(n.threshold), fmtNum(n.value), fmtNum(n.max))
 	case notifyPassive:
-		building := n.building
+		building := n.buildingText(st)
 		if building == "" {
 			building = locales.StationFallback()
 		}
@@ -139,6 +144,11 @@ func (n notice) body(kind notifyKind, st *bitcraft.Static) string {
 	case notifyPlaceable, notifyPlaceableGone:
 		placeable := placeableName(st, n.placeableID)
 		gone := kind == notifyPlaceableGone
+		if n.placeableUnknown && st != nil {
+			if grows, ok := st.PlaceableGrowth[n.placeableID]; ok {
+				gone = !grows
+			}
+		}
 		switch {
 		case gone && n.count > 1:
 			return locales.NotifyPlaceableGoneBodyMany(n.account, placeable, n.count)
@@ -199,17 +209,64 @@ func (n notice) logParts(kind notifyKind, st *bitcraft.Static) (name, message st
 	return "", text
 }
 
+// buildingText resolves the building description in the current game data,
+// keeping the stored name as a fallback while the data is loading.
+func (n notice) buildingText(st *bitcraft.Static) string {
+	if n.buildingDesc != 0 && st != nil {
+		if name := st.BuildingName(n.buildingDesc); name != "" {
+			return name
+		}
+	}
+	return n.building
+}
+
+// constructionText resolves a built building or construction recipe name.
+func (n notice) constructionText(st *bitcraft.Static) string {
+	if n.recipeID != 0 && st != nil {
+		if name := st.ConstructionName(n.recipeID); name != "" {
+			return name
+		}
+	}
+	return n.building
+}
+
+// resourceText resolves a gathering target's resource name.
+func (n notice) resourceText(st *bitcraft.Static) string {
+	if n.resourceID != 0 && st != nil {
+		if res, ok := st.Resource(n.resourceID); ok && res.Name != "" {
+			return res.Name
+		}
+	}
+	return n.target
+}
+
 // actionText names the finished action with the game names that went with it.
 func (n notice) actionText(st *bitcraft.Static) string {
 	action := actionLabel(n.action)
-	if n.recipeID != 0 || n.action == bitcraft.ActionCraft {
+	switch n.action {
+	case bitcraft.ActionCraft:
 		action += " · " + recipeName(st, n.recipeID)
-	}
-	if n.building != "" {
-		action += " · " + n.building
-	}
-	if n.target != "" {
-		action += " · " + n.target
+		if building := n.buildingText(st); building != "" {
+			action += " · " + building
+		}
+	case bitcraft.ActionBuild:
+		if building := n.constructionText(st); building != "" {
+			action += " · " + building
+		}
+	case bitcraft.ActionExtract:
+		if target := n.resourceText(st); target != "" {
+			action += " · " + target
+		}
+	default:
+		if n.recipeID != 0 {
+			action += " · " + recipeName(st, n.recipeID)
+		}
+		if building := n.buildingText(st); building != "" {
+			action += " · " + building
+		}
+		if target := n.resourceText(st); target != "" {
+			action += " · " + target
+		}
 	}
 	return action
 }
@@ -313,13 +370,28 @@ func (a *App) badgeTickDue(now time.Time) bool {
 	return due
 }
 
+const (
+	deferredSpawnTTL   = 2 * time.Minute
+	deferredSpawnLimit = 64
+)
+
+type deferredSpawn struct {
+	event bitcraft.Event
+	at    time.Time
+}
+
 func (a *App) onEvents(events []bitcraft.Event) {
+	a.dispatchEvents(events, a.staticData(), time.Now())
+}
+
+func (a *App) dispatchEvents(events []bitcraft.Event, st *bitcraft.Static, now time.Time) {
 	cfg := a.cfg.Get()
 	names := map[uint64]string{}
-	for _, acc := range a.hub.Accounts() {
-		names[acc.EntityID] = acc.Username
+	if a.hub != nil {
+		for _, acc := range a.hub.Accounts() {
+			names[acc.EntityID] = acc.Username
+		}
 	}
-	st := a.hub.Static()
 	for _, e := range events {
 		name := names[e.AccountID]
 		if name == "" {
@@ -351,7 +423,8 @@ func (a *App) onEvents(events []bitcraft.Event) {
 			}
 			id := "bc/passive/" + strconv.FormatUint(e.AccountID, 10) + "/" + strconv.Itoa(e.RecipeID)
 			a.notify(id, notifyPassive,
-				notice{account: name, building: e.BuildingName, recipeID: e.RecipeID, count: e.Count}, e.AccountID)
+				notice{account: name, building: e.BuildingName, buildingDesc: e.BuildingDescriptionID,
+					recipeID: e.RecipeID, count: e.Count}, e.AccountID)
 		case bitcraft.EventPlaceableGrown:
 			if !np.Placeable {
 				continue
@@ -364,13 +437,14 @@ func (a *App) onEvents(events []bitcraft.Event) {
 				continue
 			}
 			a.notify("bc/craft/"+strconv.FormatUint(e.AccountID, 10)+"/"+strconv.Itoa(e.RecipeID), notifyActive,
-				notice{account: name, action: bitcraft.ActionCraft, recipeID: e.RecipeID, building: e.BuildingName}, e.AccountID)
+				notice{account: name, action: bitcraft.ActionCraft, recipeID: e.RecipeID,
+					building: e.BuildingName, buildingDesc: e.BuildingDescriptionID}, e.AccountID)
 		case bitcraft.EventBuildDone:
 			if !np.Active {
 				continue
 			}
 			a.notify("bc/build/"+strconv.FormatUint(e.AccountID, 10)+"/"+strconv.FormatUint(e.Building, 10), notifyActive,
-				notice{account: name, action: bitcraft.ActionBuild, building: e.BuildingName}, e.AccountID)
+				notice{account: name, action: bitcraft.ActionBuild, recipeID: e.RecipeID, building: e.BuildingName}, e.AccountID)
 		case bitcraft.EventTerraformDone:
 			if !np.Active {
 				continue
@@ -382,7 +456,7 @@ func (a *App) onEvents(events []bitcraft.Event) {
 				continue
 			}
 			a.notify("bc/gather/"+strconv.FormatUint(e.AccountID, 10)+"/"+strconv.FormatUint(e.Building, 10), notifyActive,
-				notice{account: name, action: bitcraft.ActionExtract, target: e.TargetName}, e.AccountID)
+				notice{account: name, action: bitcraft.ActionExtract, resourceID: e.ResourceID, target: e.TargetName}, e.AccountID)
 		case bitcraft.EventTravelDone:
 			if !np.Travel {
 				continue
@@ -390,13 +464,71 @@ func (a *App) onEvents(events []bitcraft.Event) {
 			a.notify("bc/travel/"+strconv.FormatUint(e.AccountID, 10), notifyTravel,
 				notice{account: name}, e.AccountID)
 		case bitcraft.EventSpawn:
-			if !spawnAlertEnabled(np, cfg.Notifications.SilencedSpawns, e.Spawn) {
+			ref := e.Spawn
+			if ref.Type == bitcraft.SpawnPlaceable {
+				if !st.SpawnDataReady() {
+					a.deferSpawn(e, now)
+					continue
+				}
+				resolved, ok := st.PersonalSpawnRef(ref.ID)
+				if !ok {
+					continue
+				}
+				ref = resolved
+			}
+			if !spawnAlertEnabled(np, cfg.Notifications.SilencedSpawns, ref) {
 				continue
 			}
 			a.notify("bc/spawn/"+strconv.FormatUint(e.AccountID, 10)+"/"+strconv.FormatUint(e.EntityID, 10),
-				notifySpawn, notice{account: name, spawn: e.Spawn}, e.AccountID)
+				notifySpawn, notice{account: name, spawn: ref}, e.AccountID)
 		}
 	}
+}
+
+// deferSpawn keeps a personal placeable spawn until the static spawn
+// metadata loads, so the first launch does not miss it. The queue is bounded
+// and old entries are dropped when the game data never arrives.
+func (a *App) deferSpawn(e bitcraft.Event, at time.Time) {
+	a.deferredMu.Lock()
+	defer a.deferredMu.Unlock()
+	if len(a.deferredSpawns) >= deferredSpawnLimit {
+		a.deferredSpawns = a.deferredSpawns[1:]
+	}
+	a.deferredSpawns = append(a.deferredSpawns, deferredSpawn{event: e, at: at})
+}
+
+// flushDeferredSpawns runs on the main thread after the static data view is
+// refreshed, and dispatches queued spawns once the metadata is available.
+func (a *App) flushDeferredSpawns() {
+	now := time.Now()
+	st := a.staticData()
+	ready := st.SpawnDataReady()
+	a.deferredMu.Lock()
+	if len(a.deferredSpawns) == 0 {
+		a.deferredMu.Unlock()
+		return
+	}
+	var pending, run []deferredSpawn
+	for _, d := range a.deferredSpawns {
+		if now.Sub(d.at) > deferredSpawnTTL {
+			continue
+		}
+		if !ready {
+			pending = append(pending, d)
+			continue
+		}
+		run = append(run, d)
+	}
+	a.deferredSpawns = pending
+	a.deferredMu.Unlock()
+	if len(run) == 0 {
+		return
+	}
+	events := make([]bitcraft.Event, len(run))
+	for i, d := range run {
+		events[i] = d.event
+	}
+	a.dispatchEvents(events, st, now)
 }
 
 // staminaNotifyDue reports whether a full-stamina notification passes the
@@ -646,8 +778,17 @@ func (a *App) testNotification() {
 
 // placeableNotice returns the notification kind and data for a grown
 // placeable: ones that only disappear are worded as expired, others as grown.
+// Without growth metadata the notice stays marked unknown so the history can
+// reword it once the data is loaded.
 func placeableNotice(st *bitcraft.Static, e bitcraft.Event, name string) (notifyKind, notice) {
-	n := notice{account: name, placeableID: e.PlaceableID, count: e.Count}
+	var known bool
+	if st != nil {
+		_, known = st.PlaceableGrowth[e.PlaceableID]
+	}
+	n := notice{account: name, placeableID: e.PlaceableID, count: e.Count, placeableUnknown: !known}
+	if !known {
+		return notifyPlaceable, n
+	}
 	if st.PlaceableExpires(e.PlaceableID) {
 		return notifyPlaceableGone, n
 	}

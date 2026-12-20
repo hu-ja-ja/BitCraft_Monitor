@@ -37,8 +37,9 @@ SmartScreen may show "Windows protected your PC". Select "More info" and then
 - A player name to add in Settings.
 
 On first launch, the app downloads approximately 11 MB of static game data
-(recipes, items, buildings, buffs and creatures) from the relay and caches it
-locally. Subsequent launches use the cache and refresh it when outdated. Until
+(recipes, items, buildings, placeables, resources and buffs) from the relay
+and caches it locally. Subsequent launches use the cache and refresh it when
+outdated. Until
 the data is available, the overlay displays IDs instead of names.
 
 **Local files**
@@ -53,7 +54,7 @@ the data is available, the overlay displays IDs instead of names.
 
 - Monitor multiple accounts across one or more relay regions in a single
   panel.
-- View each account's online status, health and stamina.
+- View each account's online status, health, satiation and stamina.
 - See current crafting projects and their progress.
 - See building and terraforming progress.
 - See gathering nodes and their health.
@@ -69,13 +70,15 @@ the data is available, the overlay displays IDs instead of names.
 
 - Get notified when HP drops by a set share of max HP.
 - Get notified when stamina is full.
+- Get notified when satiation drops below a set share of max satiation.
 - Get notified when a passive craft finishes.
 - Get notified when a craft finishes.
 - Get notified when building or terraforming finishes.
 - Get notified when a gathering node is depleted.
 - Get notified when travel ends.
-- Get notified when an account stays idle with no input, movement, work or
-  stamina recovery for a set time. Idle notifications are off by default.
+- Get notified when an account stays idle with no movement, work, stamina
+  recovery or other activity for a set time. Idle notifications are off by
+  default.
 - Get notified when one of your accounts spawns a Geode, Magnetic Rock,
   Trophy Fish, Gypsite Pit, Mud Hole or another extraction spawn. A shared
   spawn filter lets you choose which spawns alert you. Spawn alerts are off

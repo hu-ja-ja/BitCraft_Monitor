@@ -1,6 +1,36 @@
 package main
 
-import "testing"
+import (
+	"testing"
+	"time"
+
+	"github.com/hu-ja-ja/BitCraft_Monitor/internal/bitcraft"
+)
+
+func TestDeferredPersonalSpawnWaitsForStaticData(t *testing.T) {
+	a := newSettingsTestApp(t)
+	a.dispatchEvents([]bitcraft.Event{{
+		Kind:      bitcraft.EventSpawn,
+		AccountID: 7,
+		EntityID:  500,
+		Spawn:     bitcraft.SpawnRef{Type: bitcraft.SpawnPlaceable, ID: 543204533},
+	}}, &bitcraft.Static{}, time.Now())
+	a.deferredMu.Lock()
+	n := len(a.deferredSpawns)
+	a.deferredMu.Unlock()
+	if n != 1 {
+		t.Fatalf("deferred spawns = %d, want 1", n)
+	}
+	// Without static data the queued spawn stays pending rather than being
+	// dispatched with the wrong classification.
+	a.flushDeferredSpawns()
+	a.deferredMu.Lock()
+	n = len(a.deferredSpawns)
+	a.deferredMu.Unlock()
+	if n != 1 {
+		t.Fatalf("deferred spawns after flush = %d, want 1", n)
+	}
+}
 
 func TestParseToastLaunch(t *testing.T) {
 	cases := []struct {

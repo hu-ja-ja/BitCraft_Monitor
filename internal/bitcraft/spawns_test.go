@@ -112,6 +112,30 @@ func TestDetectSpawnsPersonalPlaceables(t *testing.T) {
 	}
 }
 
+func TestDetectSpawnsWaitsForSpawnData(t *testing.T) {
+	s := NewStore()
+	tracked := map[uint64]bool{7: true}
+	rowInsert := row("entity_id", 500, "owner_entity_id", 7, "placeable_id", 543204533)
+	// Before the spawn metadata loads, a tracked personal placeable insert is
+	// queued as a candidate; shared spawns still work without the metadata.
+	changes := s.Apply(relay.Batch{Tables: []relay.TableUpdate{{
+		Table: "placeable_state", Inserts: []relay.Row{rowInsert},
+	}}})
+	ev := DetectSpawns(changes, &Static{}, tracked)
+	if len(ev) != 1 || ev[0].Kind != EventSpawn || ev[0].Spawn.Type != SpawnPlaceable || ev[0].Spawn.ID != 543204533 {
+		t.Fatalf("unloaded spawn metadata events = %+v", ev)
+	}
+	// Once loaded, only real extraction spawns resolve; ordinary placeables
+	// are dropped.
+	st := spawnTestStatic()
+	if ref, ok := st.PersonalSpawnRef(543204533); !ok || ref.Group != "Geode" {
+		t.Fatalf("resolved spawn = %+v, %v", ref, ok)
+	}
+	if _, ok := st.PersonalSpawnRef(226430448); ok {
+		t.Fatal("ordinary placeable resolved as a spawn")
+	}
+}
+
 func TestDetectSpawnsGypsitePit(t *testing.T) {
 	st := spawnTestStatic()
 	tracked := map[uint64]bool{7: true}

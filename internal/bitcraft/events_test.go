@@ -258,7 +258,7 @@ func TestPassiveQueue(t *testing.T) {
 	}}}
 	changes := s.Apply(b)
 	ev := DetectEvents(changes, s, testStatic(), tracked, time.Now())
-	if len(ev) != 1 || ev[0].Kind != EventPassiveDone || ev[0].BuildingName != "Forge" {
+	if len(ev) != 1 || ev[0].Kind != EventPassiveDone || ev[0].BuildingName != "Forge" || ev[0].BuildingDescriptionID != 123 {
 		t.Fatalf("events = %+v", ev)
 	}
 
@@ -381,7 +381,7 @@ func TestCraftDone(t *testing.T) {
 	}}}
 	changes := s.Apply(b)
 	ev := DetectEvents(changes, s, testStatic(), tracked, time.Now())
-	if len(ev) != 1 || ev[0].Kind != EventCraftDone || ev[0].RecipeID != 5 || ev[0].BuildingName != "Forge" {
+	if len(ev) != 1 || ev[0].Kind != EventCraftDone || ev[0].RecipeID != 5 || ev[0].BuildingName != "Forge" || ev[0].BuildingDescriptionID != 123 {
 		t.Fatalf("events = %+v", ev)
 	}
 }
@@ -566,7 +566,7 @@ func TestGatherDone(t *testing.T) {
 	}}
 	changes := s.Apply(b)
 	ev := DetectEvents(changes, s, testStatic(), tracked, time.Now())
-	if len(ev) != 1 || ev[0].Kind != EventGatherDone || ev[0].AccountID != 7 || ev[0].TargetName != "Ore" {
+	if len(ev) != 1 || ev[0].Kind != EventGatherDone || ev[0].AccountID != 7 || ev[0].TargetName != "Ore" || ev[0].ResourceID != 42 {
 		t.Fatalf("events = %+v", ev)
 	}
 }

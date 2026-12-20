@@ -2,6 +2,7 @@ package bitcraft
 
 import (
 	"encoding/json"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -42,6 +43,100 @@ func stickyCraftView(s *Store) *CurrentAction {
 	static := testStatic()
 	static.Recipes[5] = Recipe{ID: 5, Name: "Make Plank", Actions: 50}
 	return BuildAccountView(Account{EntityID: 7, Username: "X", Region: 12}, s, static, "", time.Now()).Current
+}
+
+func TestStickyAttackTakesPriorityOverPausedWork(t *testing.T) {
+	s := stickyCraftStore(t)
+	pauseStickyAction(s, 7, 1)
+	if c := stickyCraftView(s); c == nil || !c.Paused {
+		t.Fatalf("paused craft = %+v, want paused", c)
+	}
+	s.Apply(relay.Batch{Tables: []relay.TableUpdate{{Table: "player_action_state", Inserts: []relay.Row{row(
+		"auto_id", 2, "entity_id", 7, "action_type", enum(ActionAttack), "layer", enum(1),
+	)}}}})
+	if c := stickyCraftView(s); c != nil {
+		t.Fatalf("paused craft shown while attacking: %+v", c)
+	}
+	if v := BuildAccountView(Account{EntityID: 7, Username: "X"}, s, testStatic(), "", time.Now()); !v.Attacking || v.Current != nil {
+		t.Fatalf("attacking view = %+v, current %+v", v, v.Current)
+	}
+	s.Apply(relay.Batch{Tables: []relay.TableUpdate{{Table: "player_action_state", Deletes: []uint64{2}}}})
+	if c := stickyCraftView(s); c == nil || !c.Paused {
+		t.Fatalf("paused craft after attack = %+v, want restored", c)
+	}
+}
+
+func TestStickyCraftStaysPinnedToItsProject(t *testing.T) {
+	project := func(id, owner uint64, progress, lock int) relay.Row {
+		return row("entity_id", id, "building_entity_id", 900, "recipe_id", 5,
+			"owner_entity_id", owner, "craft_count", 1, "progress", progress,
+			"lock_expiration", map[string]any{"__timestamp_micros_since_unix_epoch__": json.Number(strconv.Itoa(lock))})
+	}
+	static := testStatic()
+	static.Recipes[5] = Recipe{ID: 5, Name: "Make Plank", Actions: 50}
+	view := func(s *Store) *CurrentAction {
+		return BuildAccountView(Account{EntityID: 7, Username: "X"}, s, static, "", time.Now()).Current
+	}
+	reload := func(s *Store, active bool) {
+		action := row("auto_id", 1, "entity_id", 7, "action_type", enum(0), "layer", enum(0))
+		if active {
+			action = row("auto_id", 1, "entity_id", 7, "action_type", enum(ActionCraft), "layer", enum(0),
+				"target", []any{json.Number("0"), json.Number("900")},
+				"recipe_id", []any{json.Number("0"), json.Number("5")})
+		}
+		s.Replace(relay.Batch{Tables: []relay.TableUpdate{
+			{Table: "player_state", Inserts: []relay.Row{row("entity_id", 7, "signed_in", true)}},
+			{Table: "mobile_entity_state", Inserts: []relay.Row{row(
+				"entity_id", 7, "location_x", json.Number("100000"), "location_z", json.Number("200000"), "dimension", 0,
+			)}},
+			{Table: "player_action_state", Inserts: []relay.Row{action}},
+			{Table: "progressive_action_state", Inserts: []relay.Row{
+				project(200, 7, 10, 100),
+				project(201, 8, 30, 200),
+			}},
+		}})
+	}
+	s := NewStore()
+	reload(s, true)
+	s.Apply(relay.Batch{Tables: []relay.TableUpdate{{Table: "craft_event", Inserts: []relay.Row{row(
+		"actor_entity_id", 7, "target_entity_id", 200, "progress", 3, "is_crit", false,
+	)}}}})
+	pauseStickyAction(s, 7, 1)
+	if c := view(s); c == nil || !c.Paused || c.Value != 10 {
+		t.Fatalf("pinned paused craft = %+v, want project 200 at 10", c)
+	}
+	// Resubscribing keeps the pinned project even though project 201 has the
+	// higher lock value.
+	reload(s, false)
+	if c := view(s); c == nil || !c.Paused || c.Value != 10 {
+		t.Fatalf("paused craft after reload = %+v, want project 200 at 10", c)
+	}
+	// Deleting the pinned project clears the paused work even while another
+	// matching project still exists.
+	s.Apply(relay.Batch{Tables: []relay.TableUpdate{{Table: "progressive_action_state", Deletes: []uint64{200}}}})
+	if _, ok := s.StickyAction(7); ok {
+		t.Fatal("deleted pinned project left sticky")
+	}
+	if c := view(s); c != nil {
+		t.Fatalf("deleted pinned project showed %+v", c)
+	}
+}
+
+func TestStickyClearedWhenAccountLeavesRegion(t *testing.T) {
+	s := stickyCraftStore(t)
+	pauseStickyAction(s, 7, 1)
+	h := testHub([]Account{{EntityID: 7, Username: "X", Region: 12}})
+	defer h.cancel()
+	r := newRegion(h, 12, 3012, []Account{{EntityID: 7, Region: 12}}, map[uint64]bool{7: true})
+	r.store = s
+	r.SetAccounts([]Account{{EntityID: 7, Region: 12}}, nil)
+	if _, ok := s.StickyAction(7); !ok {
+		t.Fatal("sticky cleared while the account is still live")
+	}
+	r.SetAccounts([]Account{{EntityID: 7, Region: 12}}, map[uint64]bool{})
+	if _, ok := s.StickyAction(7); ok {
+		t.Fatal("sticky survived leaving the region as an asset owner")
+	}
 }
 
 func TestStickyCraftReflectsHelperProgressAndCompletion(t *testing.T) {

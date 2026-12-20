@@ -57,6 +57,7 @@ func (r *Region) runTargetFetch() {
 		if fetch == nil {
 			fetch = relay.FetchSnapshot
 		}
+		epoch, seq := r.store.targetFetchToken()
 		ctx, cancel := context.WithTimeout(r.ctx, targetFetchTimeout)
 		batch, err := fetch(ctx, websocketURL(r.region, r.port, false), queries)
 		cancel()
@@ -65,10 +66,16 @@ func (r *Region) runTargetFetch() {
 				r.hub.log.Debug("target fetch", "region", r.region, "err", err)
 			}
 		} else if r.ctx.Err() == nil {
-			r.store.MergeRows(batch)
-			for _, id := range r.store.StickyAccounts() {
-				if row, ok := r.store.StickyAction(id); ok && !workTargetPresent(r.store, id, row) {
-					r.store.ClearSticky(id)
+			if !r.store.mergeTargetRows(batch, epoch, seq) {
+				// A snapshot replaced the cache while fetching. The
+				// pending flag schedules a fresh fetch for what is still
+				// missing.
+				r.requestTargetFetch()
+			} else {
+				for _, e := range r.store.stickyEntries() {
+					if !workTargetPresent(r.store, e.account, e.work.row, e.work.project) {
+						r.store.ClearSticky(e.account)
+					}
 				}
 			}
 		}
@@ -97,20 +104,27 @@ func (r *Region) missingTargetQueries() []string {
 			byEntity[id] = append(byEntity[id], row)
 		}
 	}
-	var work []relay.Row
+	type targetWork struct {
+		row     relay.Row
+		project uint64
+	}
+	var work []targetWork
 	for _, rows := range byEntity {
 		row := selectActionRow(rows)
 		if row == nil {
 			continue
 		}
 		if actionType, _ := relay.EnumIndex(row["action_type"]); isWorkAction(actionType) {
-			work = append(work, row)
+			work = append(work, targetWork{row: row})
 		}
 	}
-	work = append(work, st.StickyActions()...)
+	for _, e := range st.stickyEntries() {
+		work = append(work, targetWork{row: e.work.row, project: e.work.project})
+	}
 
 	seen := map[string]bool{}
-	for _, row := range work {
+	for _, w := range work {
+		row := w.row
 		actionType, _ := relay.EnumIndex(row["action_type"])
 		switch actionType {
 		case ActionExtract:
@@ -146,7 +160,7 @@ func (r *Region) missingTargetQueries() []string {
 			if !ok {
 				continue
 			}
-			if _, ok := resolveCraftProject(st, owner, building, recipe, 0, nil); !ok {
+			if _, ok := resolveCraftProjectFor(st, owner, building, recipe, w.project); !ok {
 				seen["SELECT * FROM progressive_action_state WHERE building_entity_id = "+strconv.FormatUint(building, 10)] = true
 			}
 		}

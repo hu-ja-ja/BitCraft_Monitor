@@ -244,6 +244,57 @@ func TestTargetFetchCoalescesRapidTargetChanges(t *testing.T) {
 	}
 }
 
+func TestTargetMergeIgnoresNewerRowsAndSnapshots(t *testing.T) {
+	s := buildActionStore()
+	site := func(progress int) relay.Batch {
+		return relay.Batch{Tables: []relay.TableUpdate{{
+			Table: "project_site_state",
+			Inserts: []relay.Row{row(
+				"entity_id", 700, "construction_recipe_id", 500, "progress", progress,
+			)},
+		}}}
+	}
+	s.Apply(site(10))
+	epoch, seq := s.targetFetchToken()
+	s.Apply(site(20))
+	if !s.mergeTargetRows(site(15), epoch, seq) {
+		t.Fatal("merge rejected a store with the same epoch")
+	}
+	if row, _ := s.Row("project_site_state", 700); row == nil {
+		t.Fatal("target row missing")
+	} else if progress, _ := relay.ToInt(row["progress"]); progress != 20 {
+		t.Fatalf("progress = %d, want the newer 20", progress)
+	}
+
+	// A row deleted while the fetch was running must not be resurrected from
+	// the stale snapshot.
+	epoch, seq = s.targetFetchToken()
+	s.Apply(relay.Batch{Tables: []relay.TableUpdate{{Table: "project_site_state", Deletes: []uint64{700}}}})
+	if !s.mergeTargetRows(site(20), epoch, seq) {
+		t.Fatal("delete merge rejected same epoch")
+	}
+	if _, ok := s.Row("project_site_state", 700); ok {
+		t.Fatal("stale target merge resurrected a deleted row")
+	}
+
+	// A full snapshot replacement discards the fetch entirely.
+	epoch, seq = s.targetFetchToken()
+	s.Replace(relay.Batch{Tables: []relay.TableUpdate{{
+		Table: "project_site_state",
+		Inserts: []relay.Row{row(
+			"entity_id", 700, "construction_recipe_id", 500, "progress", 50,
+		)},
+	}}})
+	if s.mergeTargetRows(site(99), epoch, seq) {
+		t.Fatal("merge accepted a fetch from before the snapshot replacement")
+	}
+	if row, _ := s.Row("project_site_state", 700); row == nil {
+		t.Fatal("snapshot target row missing")
+	} else if progress, _ := relay.ToInt(row["progress"]); progress != 50 {
+		t.Fatalf("progress = %d, want snapshot value 50", progress)
+	}
+}
+
 func TestTargetFetchQueuesWhileRunning(t *testing.T) {
 	s := buildActionStore()
 	_, r := targetTestRegion(t, s)

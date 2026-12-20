@@ -1474,13 +1474,13 @@ func (msgs Messages) NotifyIdleSeconds() string {
 	return Catalog.Format(msgs.locale, "notifyIdleSeconds", nil)
 }
 
-// NotifyIdleSecondsHint says "Notify once after this many seconds without input, movement, work or stamina recovery. Resets when activity resumes."
+// NotifyIdleSecondsHint says "Notify once after this many seconds without movement, work, stamina recovery or other activity. Resets when activity …"
 // in the language the app shows.
 func NotifyIdleSecondsHint() string {
 	return i18n.Say(func(l string) string { return In(l).NotifyIdleSecondsHint() })
 }
 
-// NotifyIdleSecondsHint says "Notify once after this many seconds without input, movement, work or stamina recovery. Resets when activity resumes."
+// NotifyIdleSecondsHint says "Notify once after this many seconds without movement, work, stamina recovery or other activity. Resets when activity …"
 // in the language of msgs.
 func (msgs Messages) NotifyIdleSecondsHint() string {
 	return Catalog.Format(msgs.locale, "notifyIdleSecondsHint", nil)
@@ -2122,13 +2122,13 @@ func (msgs Messages) GameDataLanguageLabel() string {
 	return Catalog.Format(msgs.locale, "gameDataLanguageLabel", nil)
 }
 
-// GameDataLanguageHint says "Uses the game's official translations for the names of items, cargo, resources, recipes, buildings, placeables, buffs…"
+// GameDataLanguageHint says "Uses the game's official translations for the names of items, cargo, resources, recipes, buildings, placeables and bu…"
 // in the language the app shows.
 func GameDataLanguageHint() string {
 	return i18n.Say(func(l string) string { return In(l).GameDataLanguageHint() })
 }
 
-// GameDataLanguageHint says "Uses the game's official translations for the names of items, cargo, resources, recipes, buildings, placeables, buffs…"
+// GameDataLanguageHint says "Uses the game's official translations for the names of items, cargo, resources, recipes, buildings, placeables and bu…"
 // in the language of msgs.
 func (msgs Messages) GameDataLanguageHint() string {
 	return Catalog.Format(msgs.locale, "gameDataLanguageHint", nil)

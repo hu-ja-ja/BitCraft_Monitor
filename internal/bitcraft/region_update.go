@@ -15,6 +15,13 @@ func (r *Region) onSnapshot(b relay.Batch) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
 		r.store.Replace(b)
+		if r.liveIDs != nil {
+			for _, id := range r.store.StickyAccounts() {
+				if !r.liveIDs[id] {
+					r.store.DropSticky(id)
+				}
+			}
+		}
 		if r.staminaStale {
 			r.store.ResetStaminaCycles()
 			r.staminaStale = false

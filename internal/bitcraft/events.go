@@ -26,17 +26,19 @@ const (
 
 // Event is a notification candidate.
 type Event struct {
-	Kind         EventKind
-	AccountID    uint64
-	RecipeID     int
-	PlaceableID  int
-	Building     uint64
-	BuildingName string
-	TargetName   string
-	Count        int
-	Value        float64
-	Max          float64
-	Used         float64
+	Kind                  EventKind
+	AccountID             uint64
+	RecipeID              int
+	PlaceableID           int
+	Building              uint64
+	BuildingName          string
+	BuildingDescriptionID int
+	ResourceID            int
+	TargetName            string
+	Count                 int
+	Value                 float64
+	Max                   float64
+	Used                  float64
 	// Loss is the previous HP minus the current HP; negative on healing.
 	Loss float64
 	// Spawn identifies the spawned row, with EntityID naming the newly
@@ -49,6 +51,7 @@ type passiveCandidate struct {
 	account      uint64
 	building     uint64
 	buildingName string
+	buildingDesc int
 	recipe       int
 }
 
@@ -116,12 +119,13 @@ func DetectEvents(changes []Change, st *Store, static *Static, tracked map[uint6
 			continue
 		}
 		d.events = append(d.events, Event{
-			Kind:         EventPassiveDone,
-			AccountID:    c.account,
-			RecipeID:     c.recipe,
-			Building:     c.building,
-			BuildingName: c.buildingName,
-			Count:        completedPassives(st, c.account, c.recipe),
+			Kind:                  EventPassiveDone,
+			AccountID:             c.account,
+			RecipeID:              c.recipe,
+			Building:              c.building,
+			BuildingName:          c.buildingName,
+			BuildingDescriptionID: c.buildingDesc,
+			Count:                 completedPassives(st, c.account, c.recipe),
 		})
 	}
 	for p, count := range d.placeables {
@@ -236,6 +240,7 @@ func (d *detector) passiveCraft(ch Change) {
 			account:      owner,
 			building:     building,
 			buildingName: buildingName(d.st, d.static, after),
+			buildingDesc: buildingDescriptionID(d.st, after),
 			recipe:       recipe,
 		}
 	}
@@ -346,6 +351,7 @@ func (d *detector) progressive(ch Change) {
 	}
 	building, _ := relay.ToUint64(row["building_entity_id"])
 	label := buildingName(d.st, d.static, row)
+	buildingDesc := buildingDescriptionID(d.st, row)
 	accounts := map[uint64]bool{}
 	if d.tracked[owner] {
 		accounts[owner] = true
@@ -355,11 +361,12 @@ func (d *detector) progressive(ch Change) {
 	}
 	for account := range accounts {
 		d.events = append(d.events, Event{
-			Kind:         EventCraftDone,
-			AccountID:    account,
-			RecipeID:     recipeID,
-			Building:     building,
-			BuildingName: label,
+			Kind:                  EventCraftDone,
+			AccountID:             account,
+			RecipeID:              recipeID,
+			Building:              building,
+			BuildingName:          label,
+			BuildingDescriptionID: buildingDesc,
 		})
 	}
 	d.st.MarkCompleted(ch.Key)
@@ -448,10 +455,15 @@ func (d *detector) resourceHealth(ch Change) {
 	if name == "" {
 		name = resourceName(d.st, d.static, ch.Key)
 	}
+	resourceID := resourceIDFromChanges(d.changes, ch.Key)
+	if resourceID == 0 {
+		resourceID = resourceIDOf(d.st, ch.Key)
+	}
 	d.events = append(d.events, Event{
 		Kind:       EventGatherDone,
 		AccountID:  owner,
 		Building:   ch.Key,
+		ResourceID: resourceID,
 		TargetName: name,
 	})
 }

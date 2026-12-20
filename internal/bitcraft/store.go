@@ -44,6 +44,12 @@ type Store struct {
 	// The view compares it with now to tell how long the player has been
 	// standing idle.
 	lastActive map[uint64]time.Time
+	// epoch advances on every snapshot replacement. seq and stamps track
+	// row changes applied since then so a targeted fetch started before a
+	// change cannot overwrite or resurrect the newer row.
+	epoch  uint64
+	seq    uint64
+	stamps map[string]map[uint64]uint64
 }
 
 const (
@@ -61,6 +67,9 @@ type mobilePos struct {
 type stickyWork struct {
 	row relay.Row
 	pos mobilePos
+	// project pins a craft to the project its action had reached so a
+	// multi-project building does not switch to another project later.
+	project uint64
 }
 
 // NewStore makes an empty cache.
@@ -73,6 +82,7 @@ func NewStore() *Store {
 		staminaLow:   map[uint64]float64{},
 		sticky:       map[uint64]stickyWork{},
 		lastActive:   map[uint64]time.Time{},
+		stamps:       map[string]map[uint64]uint64{},
 	}
 }
 
@@ -97,9 +107,12 @@ func (s *Store) Replace(b relay.Batch) {
 	}
 	s.mu.Lock()
 	s.applyIdleSnapshotLocked(s.tables, next, at)
-	s.applyStickySnapshotLocked(s.tables, next)
+	oldProjects := s.craftProject
 	s.tables = next
 	s.craftProject = map[uint64]uint64{}
+	s.epoch++
+	s.stamps = map[string]map[uint64]uint64{}
+	s.applyStickySnapshotLocked(next, oldProjects)
 	// completed, staminaLow, sticky and lastActive survive: a reload after
 	// completion must not let the later collection report the same project
 	// again, a refill cycle, paused work and an idle spell can span
@@ -171,11 +184,23 @@ func actionRowsByLayer(rows map[uint64]relay.Row, id uint64) map[int]relay.Row {
 	return out
 }
 
-// MergeRows folds rows from a targeted snapshot into the cache without
-// touching event detection, sticky state or movement checks.
-func (s *Store) MergeRows(b relay.Batch) {
+// targetFetchToken captures the store state before a targeted fetch starts.
+func (s *Store) targetFetchToken() (epoch, seq uint64) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.epoch, s.seq
+}
+
+// mergeTargetRows folds rows from a targeted snapshot into the cache without
+// touching event detection, sticky state or movement checks. It reports
+// false when a full snapshot replaced the cache since the fetch started.
+// Rows changed after the token or already present are left alone.
+func (s *Store) mergeTargetRows(b relay.Batch, epoch, seq uint64) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	if s.epoch != epoch {
+		return false
+	}
 	for _, t := range b.Tables {
 		if t.Table == "craft_event" {
 			continue
@@ -186,11 +211,20 @@ func (s *Store) MergeRows(b relay.Batch) {
 			s.tables[t.Table] = rows
 		}
 		for _, row := range t.Inserts {
-			if id, ok := rowKey(t.Table, row); ok {
-				rows[id] = row
+			id, ok := rowKey(t.Table, row)
+			if !ok {
+				continue
 			}
+			if _, exists := rows[id]; exists {
+				continue
+			}
+			if s.stamps[t.Table][id] > seq {
+				continue
+			}
+			rows[id] = row
 		}
 	}
+	return true
 }
 
 // rowKey is the primary key the cache uses. Most tables use entity_id;
@@ -263,9 +297,49 @@ func (s *Store) Apply(b relay.Batch) []Change {
 		}
 	}
 	s.noteCraftProject(changes)
+	s.recordRowStampsLocked(changes)
 	s.applyStickyChangesLocked(changes)
 	s.noteIdleActivityLocked(changes, at)
 	return changes
+}
+
+// recordRowStampsLocked remembers deletions of target rows so an in-flight
+// targeted fetch cannot resurrect them. Existing rows are protected by the
+// merge's insert-only rule. Must be called with s.mu held.
+func (s *Store) recordRowStampsLocked(changes []Change) {
+	if len(changes) == 0 {
+		return
+	}
+	if s.stamps == nil {
+		s.stamps = map[string]map[uint64]uint64{}
+	}
+	s.seq++
+	for _, ch := range changes {
+		if !targetFetchTable(ch.Table) {
+			continue
+		}
+		if ch.After != nil {
+			if m := s.stamps[ch.Table]; m != nil {
+				delete(m, ch.Key)
+			}
+			continue
+		}
+		m := s.stamps[ch.Table]
+		if m == nil {
+			m = map[uint64]uint64{}
+			s.stamps[ch.Table] = m
+		}
+		m[ch.Key] = s.seq
+	}
+}
+
+func targetFetchTable(table string) bool {
+	switch table {
+	case "resource_state", "resource_health_state", "project_site_state",
+		"terraform_progress_state", "progressive_action_state":
+		return true
+	}
+	return false
 }
 
 // noteIdleActivityLocked resets the idle clock for each account in the
@@ -344,10 +418,11 @@ func (s *Store) applyStickyChangesLocked(changes []Change) {
 	rows := s.tables["player_action_state"]
 	mobile := s.tables["mobile_entity_state"]
 	for id := range actionAccounts {
-		s.applyStickyRowsLocked(id, rows, mobile)
+		s.applyStickyRowsLocked(id, rows, mobile, nil)
 	}
+	s.syncStickyProjectsLocked()
 	for id, work := range s.sticky {
-		if stickyTargetDeleted(changes, work.row) && !workTargetPresentLocked(s, work.row) {
+		if stickyTargetDeleted(changes, work) && !workTargetPresentLocked(s, work) {
 			delete(s.sticky, id)
 		}
 	}
@@ -356,8 +431,63 @@ func (s *Store) applyStickyChangesLocked(changes []Change) {
 	}
 }
 
+// syncStickyProjectsLocked keeps a paused craft pinned to the project its
+// last craft event named. Must be called with s.mu held.
+func (s *Store) syncStickyProjectsLocked() {
+	for id, work := range s.sticky {
+		actionType, _ := relay.EnumIndex(work.row["action_type"])
+		if actionType != ActionCraft {
+			continue
+		}
+		project, ok := s.craftProject[id]
+		if !ok || project == 0 {
+			continue
+		}
+		row, ok := s.tables["progressive_action_state"][project]
+		_, building, recipe, targetOK := craftRowTarget(work.row)
+		if !ok || !targetOK || !projectMatches(row, building, recipe) {
+			continue
+		}
+		work.project = project
+		s.sticky[id] = work
+	}
+}
+
+// resolveCraftProjectLocked picks the project a craft row refers to without
+// taking the store lock. preferred keeps the project known before a
+// resubscribe snapshot. Must be called with s.mu held.
+func (s *Store) resolveCraftProjectLocked(owner, building uint64, recipeID int, preferred map[uint64]uint64) uint64 {
+	for _, projects := range []map[uint64]uint64{s.craftProject, preferred} {
+		id, ok := projects[owner]
+		if !ok || id == 0 {
+			continue
+		}
+		if row, exists := s.tables["progressive_action_state"][id]; exists && projectMatches(row, building, recipeID) {
+			return id
+		}
+	}
+	var bestID uint64
+	var bestLock int64 = -1
+	for id, row := range s.tables["progressive_action_state"] {
+		if !projectMatches(row, building, recipeID) {
+			continue
+		}
+		if owner != 0 {
+			if ownerID, _ := relay.ToUint64(row["owner_entity_id"]); ownerID == owner {
+				return id
+			}
+		}
+		lock, _ := relay.TimestampMicros(row["lock_expiration"])
+		if bestID == 0 || lock > bestLock {
+			bestID, bestLock = id, lock
+		}
+	}
+	return bestID
+}
+
 // workTargetPresentLocked is the store-locked form of workTargetPresent.
-func workTargetPresentLocked(s *Store, row relay.Row) bool {
+func workTargetPresentLocked(s *Store, work stickyWork) bool {
+	row := work.row
 	actionType, _ := relay.EnumIndex(row["action_type"])
 	switch actionType {
 	case ActionExtract:
@@ -386,11 +516,12 @@ func workTargetPresentLocked(s *Store, row relay.Row) bool {
 		if !ok {
 			return false
 		}
+		if work.project != 0 {
+			project, exists := s.tables["progressive_action_state"][work.project]
+			return exists && projectMatches(project, building, recipe)
+		}
 		for _, project := range s.tables["progressive_action_state"] {
-			if b, ok := relay.ToUint64(project["building_entity_id"]); !ok || b != building {
-				continue
-			}
-			if r, ok := relay.ToInt(project["recipe_id"]); ok && r == recipe {
+			if projectMatches(project, building, recipe) {
 				return true
 			}
 		}
@@ -401,7 +532,8 @@ func workTargetPresentLocked(s *Store, row relay.Row) bool {
 
 // stickyTargetDeleted reports whether a target row behind the work was
 // deleted in this transaction.
-func stickyTargetDeleted(changes []Change, row relay.Row) bool {
+func stickyTargetDeleted(changes []Change, work stickyWork) bool {
+	row := work.row
 	actionType, _ := relay.EnumIndex(row["action_type"])
 	target, hasTarget := actionTarget(row)
 	for _, ch := range changes {
@@ -422,8 +554,17 @@ func stickyTargetDeleted(changes []Change, row relay.Row) bool {
 				return true
 			}
 		case ActionCraft:
+			if ch.Table != "progressive_action_state" {
+				continue
+			}
+			if work.project != 0 {
+				if ch.Key == work.project {
+					return true
+				}
+				continue
+			}
 			_, building, recipe, ok := craftRowTarget(row)
-			if !ok || ch.Table != "progressive_action_state" || !hasTarget || building != target {
+			if !ok || !hasTarget || building != target {
 				continue
 			}
 			if b, ok := relay.ToUint64(ch.Before["building_entity_id"]); !ok || b != building {
@@ -439,8 +580,10 @@ func stickyTargetDeleted(changes []Change, row relay.Row) bool {
 
 // applyStickySnapshotLocked compares a new snapshot with the store it
 // replaces. A move or offline row clears remembered work, and an active work
-// action in the snapshot is remembered. Must be called with s.mu held.
-func (s *Store) applyStickySnapshotLocked(_ map[string]map[uint64]relay.Row, next map[string]map[uint64]relay.Row) {
+// action in the snapshot is remembered. oldProjects carries the exact craft
+// projects known before the snapshot. Must be called with s.mu held and
+// s.tables already replaced with next.
+func (s *Store) applyStickySnapshotLocked(next map[string]map[uint64]relay.Row, oldProjects map[uint64]uint64) {
 	if s.sticky == nil {
 		s.sticky = map[uint64]stickyWork{}
 	}
@@ -468,7 +611,22 @@ func (s *Store) applyStickySnapshotLocked(_ map[string]map[uint64]relay.Row, nex
 	}
 	if rows := next["player_action_state"]; len(rows) > 0 {
 		for id := range actionEntities(rows) {
-			s.applyStickyRowsLocked(id, rows, newMobile)
+			s.applyStickyRowsLocked(id, rows, newMobile, oldProjects)
+		}
+	}
+	if projects, ok := next["progressive_action_state"]; ok {
+		for id, work := range s.sticky {
+			actionType, _ := relay.EnumIndex(work.row["action_type"])
+			if actionType != ActionCraft || work.project == 0 {
+				continue
+			}
+			project, exists := projects[work.project]
+			_, building, recipe, targetOK := craftRowTarget(work.row)
+			if !exists || !targetOK || !projectMatches(project, building, recipe) {
+				delete(s.sticky, id)
+				continue
+			}
+			s.craftProject[id] = work.project
 		}
 	}
 	for id := range offline {
@@ -476,7 +634,7 @@ func (s *Store) applyStickySnapshotLocked(_ map[string]map[uint64]relay.Row, nex
 	}
 }
 
-func (s *Store) applyStickyRowsLocked(id uint64, rows map[uint64]relay.Row, mobile map[uint64]relay.Row) {
+func (s *Store) applyStickyRowsLocked(id uint64, rows map[uint64]relay.Row, mobile map[uint64]relay.Row, preferred map[uint64]uint64) {
 	var own []relay.Row
 	for _, row := range rows {
 		if owner, ok := relay.ToUint64(row["entity_id"]); ok && owner == id {
@@ -493,6 +651,14 @@ func (s *Store) applyStickyRowsLocked(id uint64, rows map[uint64]relay.Row, mobi
 	actionType, _ := relay.EnumIndex(row["action_type"])
 	if isWorkAction(actionType) && !workRowPaused(row) {
 		work := stickyWork{row: row}
+		if actionType == ActionCraft {
+			if _, building, recipe, ok := craftRowTarget(row); ok {
+				work.project = s.resolveCraftProjectLocked(id, building, recipe, preferred)
+				if work.project != 0 {
+					s.craftProject[id] = work.project
+				}
+			}
+		}
 		if mobileRow, ok := mobile[id]; ok {
 			work.pos = mobilePosition(mobileRow)
 		}
@@ -545,6 +711,31 @@ func movedFrom(from, to mobilePos) bool {
 	return math.Abs(to.x-from.x) >= moveTolerance || math.Abs(to.z-from.z) >= moveTolerance
 }
 
+// stickyWorkFor returns the remembered work and its pinned craft project.
+func (s *Store) stickyWorkFor(account uint64) (stickyWork, bool) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	work, ok := s.sticky[account]
+	return work, ok
+}
+
+// stickyEntry is one account's remembered work.
+type stickyEntry struct {
+	account uint64
+	work    stickyWork
+}
+
+// stickyEntries returns a snapshot of all remembered work.
+func (s *Store) stickyEntries() []stickyEntry {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	out := make([]stickyEntry, 0, len(s.sticky))
+	for id, work := range s.sticky {
+		out = append(out, stickyEntry{account: id, work: work})
+	}
+	return out
+}
+
 // StickyAction returns the paused work action row remembered for account.
 func (s *Store) StickyAction(account uint64) (relay.Row, bool) {
 	s.mu.RLock()
@@ -594,6 +785,14 @@ func (s *Store) RebaseIdle(at time.Time) {
 	for id := range s.lastActive {
 		s.lastActive[id] = at
 	}
+}
+
+// DropSticky forgets the account's paused work unconditionally, such as
+// when the account moves to another region or is no longer live here.
+func (s *Store) DropSticky(account uint64) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	delete(s.sticky, account)
 }
 
 // ClearSticky forgets the account's paused work. A new work action already

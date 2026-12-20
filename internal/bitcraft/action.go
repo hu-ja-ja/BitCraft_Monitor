@@ -38,7 +38,7 @@ func isWorkAction(actionType int) bool {
 	return false
 }
 
-func resolveAction(st *Store, static *Static, owner uint64, row relay.Row) *CurrentAction {
+func resolveAction(st *Store, static *Static, owner uint64, row relay.Row, project uint64) *CurrentAction {
 	actionType, _ := relay.EnumIndex(row["action_type"])
 	switch actionType {
 	case ActionExtract:
@@ -48,7 +48,7 @@ func resolveAction(st *Store, static *Static, owner uint64, row relay.Row) *Curr
 	case ActionTerraform:
 		return terraformAction(st, static, row)
 	case ActionCraft:
-		return craftAction(st, static, owner, row)
+		return craftAction(st, static, owner, row, project)
 	default:
 		return nil
 	}
@@ -69,24 +69,29 @@ func workRowPaused(row relay.Row) bool {
 // the work pauses without movement, the last work row stays displayed from
 // the store's current target rows.
 func currentAction(st *Store, static *Static, id uint64) *CurrentAction {
+	// Attack has priority over paused work and any other action row so the
+	// status line shows ATTACKING instead of a paused work bar.
+	if attacking(st, id) {
+		return nil
+	}
 	rows := st.RowsWhere("player_action_state", "entity_id", id)
 	row := selectActionRow(rows)
 	if row != nil {
 		actionType, _ := relay.EnumIndex(row["action_type"])
 		if isWorkAction(actionType) {
 			if !workRowPaused(row) {
-				return resolveAction(st, static, id, row)
+				return resolveAction(st, static, id, row, 0)
 			}
 		} else if actionType != 0 {
 			return nil
 		}
 	}
-	source, ok := st.StickyAction(id)
+	work, ok := st.stickyWorkFor(id)
 	if !ok {
 		return nil
 	}
-	action := resolveAction(st, static, id, source)
-	if action == nil || stickyActionFinished(st, static, id, source) {
+	action := resolveAction(st, static, id, work.row, work.project)
+	if action == nil || stickyActionFinished(st, static, id, work.row, work.project) {
 		st.ClearSticky(id)
 		return nil
 	}
@@ -96,7 +101,7 @@ func currentAction(st *Store, static *Static, id uint64) *CurrentAction {
 
 // stickyActionFinished reports whether the paused work's target is complete,
 // so another player finishing a helped project clears it too.
-func stickyActionFinished(st *Store, static *Static, owner uint64, row relay.Row) bool {
+func stickyActionFinished(st *Store, static *Static, owner uint64, row relay.Row, project uint64) bool {
 	actionType, _ := relay.EnumIndex(row["action_type"])
 	switch actionType {
 	case ActionExtract:
@@ -142,13 +147,13 @@ func stickyActionFinished(st *Store, static *Static, owner uint64, row relay.Row
 		if !ok {
 			return true
 		}
-		project, ok := resolveCraftProject(st, owner, building, recipe, 0, nil)
+		projectRow, ok := resolveCraftProjectFor(st, owner, building, recipe, project)
 		if !ok {
 			return false
 		}
 		r, ok := static.Recipe(recipe)
-		count, _ := relay.ToInt(project["craft_count"])
-		progress, _ := relay.ToInt(project["progress"])
+		count, _ := relay.ToInt(projectRow["craft_count"])
+		progress, _ := relay.ToInt(projectRow["progress"])
 		if !ok || r.Actions <= 0 || count <= 0 {
 			return false
 		}
@@ -171,8 +176,8 @@ func actionTarget(row relay.Row) (uint64, bool) {
 }
 
 // workTargetPresent reports whether the target row needed to show a work
-// action exists in the store.
-func workTargetPresent(st *Store, owner uint64, row relay.Row) bool {
+// action exists in the store. A paused craft checks its pinned project only.
+func workTargetPresent(st *Store, owner uint64, row relay.Row, project uint64) bool {
 	actionType, _ := relay.EnumIndex(row["action_type"])
 	switch actionType {
 	case ActionExtract:
@@ -200,6 +205,10 @@ func workTargetPresent(st *Store, owner uint64, row relay.Row) bool {
 		_, building, recipe, ok := craftRowTarget(row)
 		if !ok {
 			return false
+		}
+		if project != 0 {
+			projectRow, ok := st.Row("progressive_action_state", project)
+			return ok && projectMatches(projectRow, building, recipe)
 		}
 		_, ok = resolveCraftProject(st, owner, building, recipe, 0, nil)
 		return ok
@@ -272,7 +281,7 @@ func terraformAction(st *Store, static *Static, row relay.Row) *CurrentAction {
 	return action
 }
 
-func craftAction(st *Store, static *Static, owner uint64, row relay.Row) *CurrentAction {
+func craftAction(st *Store, static *Static, owner uint64, row relay.Row, project uint64) *CurrentAction {
 	action := &CurrentAction{ActionType: ActionCraft, RecipeID: -1}
 	if recipe, ok := optionValue(row["recipe_id"]); ok {
 		if id, ok := relay.ToInt(recipe); ok {
@@ -286,18 +295,32 @@ func craftAction(st *Store, static *Static, owner uint64, row relay.Row) *Curren
 			action.HasTarget = true
 		}
 	}
-	project, ok := resolveCraftProject(st, owner, action.Target, action.RecipeID, 0, nil)
+	projectRow, ok := resolveCraftProjectFor(st, owner, action.Target, action.RecipeID, project)
 	if !ok {
 		return action
 	}
-	count, _ := relay.ToInt(project["craft_count"])
-	progress, _ := relay.ToInt(project["progress"])
+	count, _ := relay.ToInt(projectRow["craft_count"])
+	progress, _ := relay.ToInt(projectRow["progress"])
 	recipe, ok := static.Recipe(action.RecipeID)
 	if ok && recipe.Actions > 0 && count > 0 {
 		action.Value = float64(progress)
 		action.Max = float64(recipe.Actions * count)
 	}
 	return action
+}
+
+// resolveCraftProjectFor resolves a craft action's project. A non-zero
+// project pins paused work to the exact project it belonged to and never
+// falls back to another project in the same building and recipe.
+func resolveCraftProjectFor(st *Store, owner, building uint64, recipeID int, project uint64) (relay.Row, bool) {
+	if project == 0 {
+		return resolveCraftProject(st, owner, building, recipeID, 0, nil)
+	}
+	row, ok := st.Row("progressive_action_state", project)
+	if !ok || !projectMatches(row, building, recipeID) {
+		return nil, false
+	}
+	return row, true
 }
 
 func gatherAction(st *Store, static *Static, row relay.Row) *CurrentAction {

@@ -146,6 +146,25 @@ func spawnBuildingIDs() []uint64 {
 	return ids
 }
 
+// SpawnDataReady reports whether the spawn metadata needed to classify
+// personal placeable spawns has been loaded.
+func (s *Static) SpawnDataReady() bool {
+	return s != nil && len(s.SpawnPlaceables) > 0
+}
+
+// PersonalSpawnRef resolves a placeable to a personal spawn reference when it
+// is a live extraction spawn.
+func (s *Static) PersonalSpawnRef(id int) (SpawnRef, bool) {
+	if !s.spawnPlaceable(id) {
+		return SpawnRef{}, false
+	}
+	group := s.PlaceableTags[id]
+	if group == "" {
+		group = "Other"
+	}
+	return SpawnRef{Type: SpawnPlaceable, ID: id, Group: group}, true
+}
+
 // SpawnGroupName returns group's label in the current game language.
 func (s *Static) SpawnGroupName(group string) string {
 	if s != nil && s.SpawnGroupLabels != nil {
@@ -356,20 +375,27 @@ func DetectSpawns(changes []Change, st *Static, tracked map[uint64]bool) []Event
 		switch ch.Table {
 		case "placeable_state":
 			placeableID, ok := relay.ToInt(ch.After["placeable_id"])
-			if !ok || !st.spawnPlaceable(placeableID) {
+			if !ok {
 				continue
 			}
 			owner, ok := relay.ToUint64(ch.After["owner_entity_id"])
 			if !ok || !tracked[owner] {
 				continue
 			}
-			group := st.PlaceableTags[placeableID]
-			if group == "" {
-				group = "Other"
+			var ref SpawnRef
+			if st.SpawnDataReady() {
+				resolved, ok := st.PersonalSpawnRef(placeableID)
+				if !ok {
+					continue
+				}
+				ref = resolved
+			} else {
+				// Classify once the spawn metadata loads.
+				ref = SpawnRef{Type: SpawnPlaceable, ID: placeableID}
 			}
 			events = append(events, Event{
 				Kind:      EventSpawn,
-				Spawn:     SpawnRef{Type: SpawnPlaceable, ID: placeableID, Group: group},
+				Spawn:     ref,
 				EntityID:  ch.Key,
 				AccountID: owner,
 			})

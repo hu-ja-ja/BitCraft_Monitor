@@ -130,6 +130,9 @@ type App struct {
 	notifyHistorySeq uint64
 	historyHeight    int
 	historyStatic    *ui.Signal[*bitcraft.Static]
+
+	deferredMu     sync.Mutex
+	deferredSpawns []deferredSpawn
 }
 
 func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
@@ -337,6 +340,7 @@ func (a *App) loop() {
 			mygo.RunOnMain(func() {
 				a.syncHistoryDay()
 				a.syncHistoryStatic()
+				a.flushDeferredSpawns()
 				a.notifyTravelDone(a.snap.Peek().Accounts, snap.Accounts, snap.Now)
 				a.notifyIdleAccounts(snap.Accounts, snap.Now)
 				a.notifyTick.Set(a.notifyTick.Peek() + 1)

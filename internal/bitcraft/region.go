@@ -119,19 +119,34 @@ func (r *Region) SetAccounts(accounts []Account, live map[uint64]bool) {
 	}
 	changed := !sameIDs(old, next) || !sameLive(r.liveIDs, live, next)
 	r.accounts = append([]Account(nil), accounts...)
+	var liveCopy map[uint64]bool
 	if live == nil {
 		r.liveIDs = nil
 	} else {
+		liveCopy = make(map[uint64]bool, len(live))
 		r.liveIDs = make(map[uint64]bool, len(live))
 		for id, v := range live {
 			r.liveIDs[id] = v
+			if v {
+				liveCopy[id] = true
+			}
 		}
 	}
 	if changed {
 		r.synced = false
 	}
 	client := r.client
+	store := r.store
 	r.mu.Unlock()
+	// An account that left this region for another one must not keep its
+	// paused work subscribed as an asset owner here.
+	if store != nil && liveCopy != nil {
+		for _, id := range store.StickyAccounts() {
+			if !liveCopy[id] {
+				store.DropSticky(id)
+			}
+		}
+	}
 	if changed && client != nil {
 		r.scheduleReload()
 	}
