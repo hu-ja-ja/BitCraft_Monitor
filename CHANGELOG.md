@@ -1,5 +1,27 @@
 # Changelog
 
+## 0.4.0
+
+- Show satiation and notify when it runs low.
+- Add buff expiry notifications with a shared buff filter showing buff effects
+  and sources.
+- Add spawn notifications with a shared spawn filter.
+- Add idle notifications.
+
+Buff expiry, idle and spawn notifications are off by default.
+
+- Add a notification history window; each account can be hidden from it.
+- Improve desktop notifications with native Windows toasts.
+- Keep showing the current action until the character moves.
+- Show attacking as a status like walking and idle.
+- Refine the overlay layout and status row.
+- Allow accounts to be reordered and confirm before removal.
+- Notify when expiring placeables disappear.
+- Improve game name translations with relay corrections.
+
+**Note: if you updated automatically from 0.3.0, run the new installer once so
+  that uninstalling also removes the notification registration.**
+
 ## 0.3.0
 
 - Add HP decrease notifications.
