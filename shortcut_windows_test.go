@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"syscall"
 	"testing"
 	"unsafe"
@@ -130,7 +129,7 @@ func readTestShortcut(t *testing.T, path, exe string) (string, windows.GUID, boo
 	if uint32(hr) != 0 {
 		t.Fatalf("IShellLink.GetPath: %#x", uint32(hr))
 	}
-	if !strings.EqualFold(windows.UTF16ToString(buf), exe) {
+	if !sameFilePath(windows.UTF16ToString(buf), exe) {
 		t.Fatalf("shortcut target = %q, want %q", windows.UTF16ToString(buf), exe)
 	}
 	ps, hr := comQueryInterface(link, &iidPropertyStore)

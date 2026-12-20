@@ -69,6 +69,15 @@ func updateStartMenuShortcut(aumid string, clsid windows.GUID) error {
 	return setShortcutAUMID(path, exe, aumid, clsid)
 }
 
+func sameFilePath(a, b string) bool {
+	ai, errA := os.Stat(a)
+	bi, errB := os.Stat(b)
+	if errA == nil && errB == nil {
+		return os.SameFile(ai, bi)
+	}
+	return strings.EqualFold(a, b)
+}
+
 func setShortcutAUMID(path, exe, aumid string, clsid windows.GUID) error {
 	if _, err := os.Stat(path); err != nil {
 		if os.IsNotExist(err) {
@@ -106,7 +115,7 @@ func setShortcutAUMID(path, exe, aumid string, clsid windows.GUID) error {
 	if uint32(hr) != 0 {
 		return fmt.Errorf("IShellLink.GetPath: %#x", uint32(hr))
 	}
-	if !strings.EqualFold(windows.UTF16ToString(buf), exe) {
+	if !sameFilePath(windows.UTF16ToString(buf), exe) {
 		return nil
 	}
 
