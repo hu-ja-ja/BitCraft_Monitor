@@ -142,25 +142,25 @@ func (msgs Messages) TooltipSettings() string {
 	return Catalog.Format(msgs.locale, "tooltipSettings", nil)
 }
 
-// TooltipLock says "Lock overlay (click-through)"
+// TooltipLock says "Lock (click-through)"
 // in the language the app shows.
 func TooltipLock() string {
 	return i18n.Say(func(l string) string { return In(l).TooltipLock() })
 }
 
-// TooltipLock says "Lock overlay (click-through)"
+// TooltipLock says "Lock (click-through)"
 // in the language of msgs.
 func (msgs Messages) TooltipLock() string {
 	return Catalog.Format(msgs.locale, "tooltipLock", nil)
 }
 
-// TooltipUnlock says "Unlock overlay"
+// TooltipUnlock says "Unlock"
 // in the language the app shows.
 func TooltipUnlock() string {
 	return i18n.Say(func(l string) string { return In(l).TooltipUnlock() })
 }
 
-// TooltipUnlock says "Unlock overlay"
+// TooltipUnlock says "Unlock"
 // in the language of msgs.
 func (msgs Messages) TooltipUnlock() string {
 	return Catalog.Format(msgs.locale, "tooltipUnlock", nil)
@@ -824,6 +824,90 @@ func NotifyIdleBody(name string, seconds int) string {
 // in the language of msgs.
 func (msgs Messages) NotifyIdleBody(name string, seconds int) string {
 	return Catalog.Format(msgs.locale, "notifyIdleBody", map[string]any{"name": name, "seconds": seconds})
+}
+
+// NotifyHistoryTitle says "Notification history"
+// in the language the app shows.
+func NotifyHistoryTitle() string {
+	return i18n.Say(func(l string) string { return In(l).NotifyHistoryTitle() })
+}
+
+// NotifyHistoryTitle says "Notification history"
+// in the language of msgs.
+func (msgs Messages) NotifyHistoryTitle() string {
+	return Catalog.Format(msgs.locale, "notifyHistoryTitle", nil)
+}
+
+// NotifyHistoryWindowTitle says "Notification history - BitCraft Monitor"
+// in the language the app shows.
+func NotifyHistoryWindowTitle() string {
+	return i18n.Say(func(l string) string { return In(l).NotifyHistoryWindowTitle() })
+}
+
+// NotifyHistoryWindowTitle says "Notification history - BitCraft Monitor"
+// in the language of msgs.
+func (msgs Messages) NotifyHistoryWindowTitle() string {
+	return Catalog.Format(msgs.locale, "notifyHistoryWindowTitle", nil)
+}
+
+// NotifyHistoryEmpty says "No notifications yet"
+// in the language the app shows.
+func NotifyHistoryEmpty() string {
+	return i18n.Say(func(l string) string { return In(l).NotifyHistoryEmpty() })
+}
+
+// NotifyHistoryEmpty says "No notifications yet"
+// in the language of msgs.
+func (msgs Messages) NotifyHistoryEmpty() string {
+	return Catalog.Format(msgs.locale, "notifyHistoryEmpty", nil)
+}
+
+// NotifyHistoryEmptyHint says "Notifications appear here, newest first."
+// in the language the app shows.
+func NotifyHistoryEmptyHint() string {
+	return i18n.Say(func(l string) string { return In(l).NotifyHistoryEmptyHint() })
+}
+
+// NotifyHistoryEmptyHint says "Notifications appear here, newest first."
+// in the language of msgs.
+func (msgs Messages) NotifyHistoryEmptyHint() string {
+	return Catalog.Format(msgs.locale, "notifyHistoryEmptyHint", nil)
+}
+
+// NotifyHistoryResize says "Drag to resize height"
+// in the language the app shows.
+func NotifyHistoryResize() string {
+	return i18n.Say(func(l string) string { return In(l).NotifyHistoryResize() })
+}
+
+// NotifyHistoryResize says "Drag to resize height"
+// in the language of msgs.
+func (msgs Messages) NotifyHistoryResize() string {
+	return Catalog.Format(msgs.locale, "notifyHistoryResize", nil)
+}
+
+// NotifyHistoryClose says "Close"
+// in the language the app shows.
+func NotifyHistoryClose() string {
+	return i18n.Say(func(l string) string { return In(l).NotifyHistoryClose() })
+}
+
+// NotifyHistoryClose says "Close"
+// in the language of msgs.
+func (msgs Messages) NotifyHistoryClose() string {
+	return Catalog.Format(msgs.locale, "notifyHistoryClose", nil)
+}
+
+// NotifyHistoryCount says "{count, plural, one {# item} other {# items}}"
+// in the language the app shows.
+func NotifyHistoryCount(count int) string {
+	return i18n.Say(func(l string) string { return In(l).NotifyHistoryCount(count) })
+}
+
+// NotifyHistoryCount says "{count, plural, one {# item} other {# items}}"
+// in the language of msgs.
+func (msgs Messages) NotifyHistoryCount(count int) string {
+	return Catalog.Format(msgs.locale, "notifyHistoryCount", map[string]any{"count": count})
 }
 
 // SettingsTitle says "Settings"
@@ -1690,16 +1774,100 @@ func (msgs Messages) ShowPlaceables() string {
 	return Catalog.Format(msgs.locale, "showPlaceables", nil)
 }
 
-// ShowNotifyBadges says "Show notification history on player cards"
+// ShowNotifyBadges says "Show notification badges on player cards"
 // in the language the app shows.
 func ShowNotifyBadges() string {
 	return i18n.Say(func(l string) string { return In(l).ShowNotifyBadges() })
 }
 
-// ShowNotifyBadges says "Show notification history on player cards"
+// ShowNotifyBadges says "Show notification badges on player cards"
 // in the language of msgs.
 func (msgs Messages) ShowNotifyBadges() string {
 	return Catalog.Format(msgs.locale, "showNotifyBadges", nil)
+}
+
+// NotifyHistorySection says "Notification history"
+// in the language the app shows.
+func NotifyHistorySection() string {
+	return i18n.Say(func(l string) string { return In(l).NotifyHistorySection() })
+}
+
+// NotifyHistorySection says "Notification history"
+// in the language of msgs.
+func (msgs Messages) NotifyHistorySection() string {
+	return Catalog.Format(msgs.locale, "notifyHistorySection", nil)
+}
+
+// NotifyHistoryOpacityLabel says "History window opacity"
+// in the language the app shows.
+func NotifyHistoryOpacityLabel() string {
+	return i18n.Say(func(l string) string { return In(l).NotifyHistoryOpacityLabel() })
+}
+
+// NotifyHistoryOpacityLabel says "History window opacity"
+// in the language of msgs.
+func (msgs Messages) NotifyHistoryOpacityLabel() string {
+	return Catalog.Format(msgs.locale, "notifyHistoryOpacityLabel", nil)
+}
+
+// NotifyHistoryStackBottom says "Stack from bottom"
+// in the language the app shows.
+func NotifyHistoryStackBottom() string {
+	return i18n.Say(func(l string) string { return In(l).NotifyHistoryStackBottom() })
+}
+
+// NotifyHistoryStackBottom says "Stack from bottom"
+// in the language of msgs.
+func (msgs Messages) NotifyHistoryStackBottom() string {
+	return Catalog.Format(msgs.locale, "notifyHistoryStackBottom", nil)
+}
+
+// NotifyHistoryStackHint says "On puts the newest notification at the bottom; off keeps it at the top."
+// in the language the app shows.
+func NotifyHistoryStackHint() string {
+	return i18n.Say(func(l string) string { return In(l).NotifyHistoryStackHint() })
+}
+
+// NotifyHistoryStackHint says "On puts the newest notification at the bottom; off keeps it at the top."
+// in the language of msgs.
+func (msgs Messages) NotifyHistoryStackHint() string {
+	return Catalog.Format(msgs.locale, "notifyHistoryStackHint", nil)
+}
+
+// NotifyHistoryOpenOnStart says "Open on startup"
+// in the language the app shows.
+func NotifyHistoryOpenOnStart() string {
+	return i18n.Say(func(l string) string { return In(l).NotifyHistoryOpenOnStart() })
+}
+
+// NotifyHistoryOpenOnStart says "Open on startup"
+// in the language of msgs.
+func (msgs Messages) NotifyHistoryOpenOnStart() string {
+	return Catalog.Format(msgs.locale, "notifyHistoryOpenOnStart", nil)
+}
+
+// NotifyHistoryShow says "Show in notification history"
+// in the language the app shows.
+func NotifyHistoryShow() string {
+	return i18n.Say(func(l string) string { return In(l).NotifyHistoryShow() })
+}
+
+// NotifyHistoryShow says "Show in notification history"
+// in the language of msgs.
+func (msgs Messages) NotifyHistoryShow() string {
+	return Catalog.Format(msgs.locale, "notifyHistoryShow", nil)
+}
+
+// NotifyHistoryShowHint says "When off, this account's notifications are hidden from the history."
+// in the language the app shows.
+func NotifyHistoryShowHint() string {
+	return i18n.Say(func(l string) string { return In(l).NotifyHistoryShowHint() })
+}
+
+// NotifyHistoryShowHint says "When off, this account's notifications are hidden from the history."
+// in the language of msgs.
+func (msgs Messages) NotifyHistoryShowHint() string {
+	return Catalog.Format(msgs.locale, "notifyHistoryShowHint", nil)
 }
 
 // ResetPositionAction says "Reset position"
@@ -1952,6 +2120,18 @@ func TrayUnlock() string {
 // in the language of msgs.
 func (msgs Messages) TrayUnlock() string {
 	return Catalog.Format(msgs.locale, "trayUnlock", nil)
+}
+
+// TrayNotifyHistory says "Notification history..."
+// in the language the app shows.
+func TrayNotifyHistory() string {
+	return i18n.Say(func(l string) string { return In(l).TrayNotifyHistory() })
+}
+
+// TrayNotifyHistory says "Notification history..."
+// in the language of msgs.
+func (msgs Messages) TrayNotifyHistory() string {
+	return Catalog.Format(msgs.locale, "trayNotifyHistory", nil)
 }
 
 // TraySettings says "Settings..."

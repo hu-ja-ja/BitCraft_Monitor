@@ -28,6 +28,9 @@ func (a *App) persistPrefsSoon() {
 func (a *App) persistPrefs() {
 	a.cfg.Update(func(c *Config) {
 		c.Panel.Opacity = a.opacity.Peek()
+		c.Panel.HistoryOpacity = a.historyOpacity.Peek()
+		c.Panel.HistoryBottomUp = a.historyBottomUp.Peek()
+		c.Panel.HistoryOpenOnStart = a.historyOpenOnStart.Peek()
 		c.Panel.AlwaysOnTop = a.alwaysOnTop.Peek()
 		c.Panel.Locked = a.locked.Peek()
 		c.Panel.Health = a.showHealth.Peek()
@@ -62,6 +65,12 @@ func (a *App) applyPrefs(p, prev prefs) {
 	if a.overlay != nil {
 		a.overlay.SetAlwaysOnTop(p.alwaysOnTop)
 	}
+	if a.notifyHistoryWin != nil {
+		a.notifyHistoryWin.SetAlwaysOnTop(p.alwaysOnTop)
+	}
+	a.historyOpacity.Set(p.historyOpacity)
+	a.historyBottomUp.Set(p.historyBottomUp)
+	a.historyOpenOnStart.Set(p.historyOpenOnStart)
 	a.applyLock(p.locked)
 	if a.locale.Peek() != p.locale {
 		a.locale.Set(p.locale)
@@ -85,6 +94,7 @@ func (a *App) applyPrefs(p, prev prefs) {
 	if p.gameLocale != prev.gameLocale {
 		a.gameLocale.Set(p.gameLocale)
 		a.hub.SetGameLocale(p.gameLocale)
+		a.syncHistoryStatic()
 	}
 	a.syncInheritedAccountSettings()
 	a.persistPrefsSoon()

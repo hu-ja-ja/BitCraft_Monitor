@@ -95,6 +95,7 @@ func (a *App) menuView() {
 		}
 		ui.Box().Style(separatorStyle)
 		a.menuItem(lock, a.toggleLock)
+		a.menuItem(locales.TrayNotifyHistory(), a.openNotifyHistory)
 		a.menuItem(locales.TraySettings(), a.openSettings)
 		ui.Box().Style(separatorStyle)
 		a.menuItem(locales.TrayQuit(), a.quit)

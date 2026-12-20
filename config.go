@@ -17,10 +17,11 @@ import (
 )
 
 // configVersion is bumped when a saved config needs a one-time field fill.
-const configVersion = 2
+const configVersion = 4
 
 const defaultSatiationThreshold = 10
 const defaultIdleSeconds = 30
+const defaultHistoryOpacity = 0.8
 
 // Config is the persisted user configuration.
 type Config struct {
@@ -65,6 +66,7 @@ type AccountNotificationPrefs struct {
 type AccountSettings struct {
 	Notifications AccountNotificationPrefs `json:"notifications"`
 	Display       AccountDisplayPrefs      `json:"display"`
+	ShowHistory   bool                     `json:"show_history"`
 }
 
 // NotificationPrefs lets each notification kind be turned off.
@@ -84,20 +86,24 @@ type NotificationPrefs struct {
 	FocusGame          bool    `json:"focus_game"`
 }
 
-// PanelPrefs is the overlay's appearance and behavior.
+// PanelPrefs is the overlay's and the notification history's appearance and
+// behavior.
 type PanelPrefs struct {
-	Opacity          float64 `json:"opacity"`
-	AlwaysOnTop      bool    `json:"always_on_top"`
-	Locked           bool    `json:"locked"`
-	Positioned       bool    `json:"positioned"`
-	Health           bool    `json:"health"`
-	Satiation        bool    `json:"satiation"`
-	HideOffline      bool    `json:"hide_offline"`
-	Ping             bool    `json:"ping"`
-	ShowCurrent      bool    `json:"show_current"`
-	ShowPassive      bool    `json:"show_passive"`
-	ShowPlaceables   bool    `json:"show_placeables"`
-	ShowNotifyBadges bool    `json:"show_notify_badges"`
+	Opacity            float64 `json:"opacity"`
+	AlwaysOnTop        bool    `json:"always_on_top"`
+	Locked             bool    `json:"locked"`
+	Positioned         bool    `json:"positioned"`
+	Health             bool    `json:"health"`
+	Satiation          bool    `json:"satiation"`
+	HideOffline        bool    `json:"hide_offline"`
+	Ping               bool    `json:"ping"`
+	ShowCurrent        bool    `json:"show_current"`
+	ShowPassive        bool    `json:"show_passive"`
+	ShowPlaceables     bool    `json:"show_placeables"`
+	ShowNotifyBadges   bool    `json:"show_notify_badges"`
+	HistoryOpacity     float64 `json:"history_opacity"`
+	HistoryBottomUp    bool    `json:"history_bottom_up"`
+	HistoryOpenOnStart bool    `json:"history_open_on_start"`
 }
 
 // accountNotificationPrefs returns id's custom notification settings, or the
@@ -169,7 +175,8 @@ func defaultConfig() Config {
 		Panel: PanelPrefs{
 			Opacity: 0.8, AlwaysOnTop: true, Satiation: true,
 			ShowCurrent: true, ShowPassive: true, ShowPlaceables: true,
-			ShowNotifyBadges: true,
+			ShowNotifyBadges: true, HistoryOpacity: defaultHistoryOpacity,
+			HistoryBottomUp: true,
 		},
 		GameLocale: "en",
 	}
@@ -231,6 +238,12 @@ func loadSettings(path string, log *slog.Logger) *settingsStore {
 		s.cfg.Panel.Opacity = 1
 	}
 	if loadedVersion < configVersion {
+		if loadedVersion < 3 {
+			s.cfg.Panel.HistoryOpacity = defaultHistoryOpacity
+		}
+		if loadedVersion < 4 {
+			s.cfg.Panel.HistoryBottomUp = true
+		}
 		for id, v := range s.cfg.AccountPrefs {
 			if loadedVersion < 1 {
 				v.Display.Satiation = true
@@ -242,9 +255,19 @@ func loadSettings(path string, log *slog.Logger) *settingsStore {
 				// duration that did not exist yet.
 				v.Notifications.IdleSeconds = defaultIdleSeconds
 			}
+			if loadedVersion < 3 {
+				// History preferences did not exist yet; accounts opt out.
+				v.ShowHistory = true
+			}
 			s.cfg.AccountPrefs[id] = v
 		}
 		s.cfg.Version = configVersion
+	}
+	if s.cfg.Panel.HistoryOpacity < 0.35 {
+		s.cfg.Panel.HistoryOpacity = 0.35
+	}
+	if s.cfg.Panel.HistoryOpacity > 1 {
+		s.cfg.Panel.HistoryOpacity = 1
 	}
 	s.cfg.Notifications.StaminaMinUse = clampPercent(s.cfg.Notifications.StaminaMinUse)
 	s.cfg.Notifications.HealthMinLoss = clampPercent(s.cfg.Notifications.HealthMinLoss)

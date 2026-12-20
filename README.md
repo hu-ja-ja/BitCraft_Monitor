@@ -80,6 +80,9 @@ the data is available, the overlay displays IDs instead of names.
   foreground.
 - If window focusing is disabled or no matching window is found, the overlay
   is shown instead.
+- Review this session's notifications in a separate history window whose
+  text follows the interface language. Each account can be hidden from the
+  history.
 
 ### Localization
 

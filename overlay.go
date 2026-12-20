@@ -48,7 +48,7 @@ func (a *App) overlayHeader() {
 	}))
 	a.headerEl = header
 	header.Children(func() {
-		ui.Row().Style(s.Grow(1), s.Height(s.Fill), s.Gap(7), s.Align(s.Center)).DragWindow().Children(func() {
+		ui.Row().Style(s.Grow(1), s.MinWidth(0), s.Height(s.Fill), s.Gap(6), s.Align(s.Center), s.Overflow(s.ClipX)).DragWindow().Children(func() {
 			ui.Box().Style(s.Width(9), s.Height(18), s.Background(cAccent))
 			ui.Text(locales.AppTitle).Style(
 				s.FontSize(11), s.FontWeight(s.Bold), s.LetterSpacing(1.1),
@@ -82,13 +82,16 @@ func (a *App) overlayHeader() {
 			})
 		})
 
-		ui.Show(func() bool { return a.locked.Get() }, func() {
-			a.unlockEl = iconButton(iconLock, locales.TooltipUnlock(), a.toggleLock)
-		})
-		ui.Show(func() bool { return !a.locked.Get() }, func() {
-			iconButton(iconSettings, locales.TooltipSettings(), a.openSettings)
-			iconButton(iconUnlock, locales.TooltipLock(), a.toggleLock)
-			iconButton(iconPower, locales.TrayQuit(), a.quit)
+		ui.Row().Style(s.Gap(3), s.Align(s.Center)).Children(func() {
+			ui.Show(func() bool { return a.locked.Get() }, func() {
+				a.unlockEl = iconButton(iconLock, locales.TooltipUnlock(), a.toggleLock)
+			})
+			ui.Show(func() bool { return !a.locked.Get() }, func() {
+				iconButton(iconHistory, locales.NotifyHistoryTitle(), a.openNotifyHistory)
+				iconButton(iconSettings, locales.TooltipSettings(), a.openSettings)
+				iconButton(iconUnlock, locales.TooltipLock(), a.toggleLock)
+				iconButton(iconPower, locales.TrayQuit(), a.quit)
+			})
 		})
 	})
 }

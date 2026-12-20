@@ -58,6 +58,34 @@ type recentNotify struct {
 	until time.Time
 }
 
+// notice is the data behind one notification. It stays structured so the
+// history can render the same event in whatever language is current.
+type notice struct {
+	account     string
+	action      int
+	recipeID    int
+	placeableID int
+	value       float64
+	max         float64
+	threshold   float64
+	count       int
+	seconds     int
+	building    string
+	target      string
+}
+
+// notifyRecord is one entry of the session's notification history.
+type notifyRecord struct {
+	id        uint64
+	at        time.Time
+	accountID uint64
+	kind      notifyKind
+	notice
+}
+
+// notifyHistoryLimit bounds the in-memory history. Oldest entries go first.
+const notifyHistoryLimit = 500
+
 // notifyTitle returns kind's title in the app's current language.
 func notifyTitle(kind notifyKind) string {
 	switch kind {
@@ -81,6 +109,78 @@ func notifyTitle(kind notifyKind) string {
 		return locales.NotifyIdleTitle()
 	}
 	return locales.AppTitle()
+}
+
+// body renders n's notification text in the current language. Names that
+// follow the game data language are resolved now, so a language change
+// updates existing history entries too.
+func (n notice) body(kind notifyKind, st *bitcraft.Static) string {
+	switch kind {
+	case notifyStamina:
+		return locales.NotifyStaminaBody(n.account, fmtNum(n.value), fmtNum(n.max))
+	case notifyHealth:
+		return locales.NotifyHealthBody(n.account, fmtNum(n.max-n.value), fmtNum(n.value), fmtNum(n.max))
+	case notifySatiation:
+		return locales.NotifySatiationBody(n.account, fmtNum(n.threshold), fmtNum(n.value), fmtNum(n.max))
+	case notifyPassive:
+		building := n.building
+		if building == "" {
+			building = locales.StationFallback()
+		}
+		recipe := recipeName(st, n.recipeID)
+		if n.count > 1 {
+			return locales.NotifyPassiveBodyMany(n.account, building, recipe, n.count)
+		}
+		return locales.NotifyPassiveBodyOne(n.account, building, recipe)
+	case notifyPlaceable, notifyPlaceableGone:
+		placeable := placeableName(st, n.placeableID)
+		gone := kind == notifyPlaceableGone
+		switch {
+		case gone && n.count > 1:
+			return locales.NotifyPlaceableGoneBodyMany(n.account, placeable, n.count)
+		case gone:
+			return locales.NotifyPlaceableGoneBodyOne(n.account, placeable)
+		case n.count > 1:
+			return locales.NotifyPlaceableBodyMany(n.account, placeable, n.count)
+		default:
+			return locales.NotifyPlaceableBodyOne(n.account, placeable)
+		}
+	case notifyActive:
+		return locales.NotifyActiveBody(n.account, n.actionText(st))
+	case notifyTravel:
+		return locales.NotifyTravelBody(n.account)
+	case notifyIdle:
+		return locales.NotifyIdleBody(n.account, n.seconds)
+	}
+	return ""
+}
+
+// logParts splits the rendered text into the account name and the rest of
+// the message, so the history can set the name apart. Current catalogs all
+// start with "{name}: "; without that prefix the whole text stays the message.
+func (n notice) logParts(kind notifyKind, st *bitcraft.Static) (name, message string) {
+	text := n.body(kind, st)
+	if n.account != "" {
+		if rest, ok := strings.CutPrefix(text, n.account+": "); ok {
+			return n.account, rest
+		}
+	}
+	return "", text
+}
+
+// actionText names the finished action with the game names that went with it.
+func (n notice) actionText(st *bitcraft.Static) string {
+	action := actionLabel(n.action)
+	if n.recipeID != 0 || n.action == bitcraft.ActionCraft {
+		action += " · " + recipeName(st, n.recipeID)
+	}
+	if n.building != "" {
+		action += " · " + n.building
+	}
+	if n.target != "" {
+		action += " · " + n.target
+	}
+	return action
 }
 
 // rememberNotify pushes the account's latest notification to the front of
@@ -201,88 +301,63 @@ func (a *App) onEvents(events []bitcraft.Event) {
 				continue
 			}
 			a.notify("bc/stamina/"+strconv.FormatUint(e.AccountID, 10), notifyStamina,
-				locales.NotifyStaminaBody(name, fmtNum(e.Value), fmtNum(e.Max)), e.AccountID)
+				notice{account: name, value: e.Value, max: e.Max}, e.AccountID)
 		case bitcraft.EventSatiationChanged:
 			if !a.satiationAlertDue(e, np.Satiation, np.SatiationThreshold) {
 				continue
 			}
 			a.notify("bc/satiation/"+strconv.FormatUint(e.AccountID, 10), notifySatiation,
-				locales.NotifySatiationBody(name, fmtNum(np.SatiationThreshold), fmtNum(e.Value), fmtNum(e.Max)), e.AccountID)
+				notice{account: name, threshold: np.SatiationThreshold, value: e.Value, max: e.Max}, e.AccountID)
 		case bitcraft.EventHealthChanged:
 			if !a.healthAlertDue(e, np.Health, np.HealthMinLoss) {
 				continue
 			}
 			a.notify("bc/health/"+strconv.FormatUint(e.AccountID, 10), notifyHealth,
-				locales.NotifyHealthBody(name, fmtNum(e.Max-e.Value), fmtNum(e.Value), fmtNum(e.Max)), e.AccountID)
+				notice{account: name, value: e.Value, max: e.Max}, e.AccountID)
 		case bitcraft.EventPassiveDone:
 			if !np.Passive {
 				continue
 			}
-			building := e.BuildingName
-			if building == "" {
-				building = locales.StationFallback()
-			}
-			recipe := recipeName(st, e.RecipeID)
 			id := "bc/passive/" + strconv.FormatUint(e.AccountID, 10) + "/" + strconv.Itoa(e.RecipeID)
-			if e.Count > 1 {
-				a.notify(id, notifyPassive,
-					locales.NotifyPassiveBodyMany(name, building, recipe, e.Count), e.AccountID)
-			} else {
-				a.notify(id, notifyPassive,
-					locales.NotifyPassiveBodyOne(name, building, recipe), e.AccountID)
-			}
+			a.notify(id, notifyPassive,
+				notice{account: name, building: e.BuildingName, recipeID: e.RecipeID, count: e.Count}, e.AccountID)
 		case bitcraft.EventPlaceableGrown:
 			if !np.Placeable {
 				continue
 			}
-			kind, body := placeableNotice(st, e, name)
+			kind, notice := placeableNotice(st, e, name)
 			id := "bc/placeable/" + strconv.FormatUint(e.AccountID, 10) + "/" + strconv.Itoa(e.PlaceableID)
-			a.notify(id, kind, body, e.AccountID)
+			a.notify(id, kind, notice, e.AccountID)
 		case bitcraft.EventCraftDone:
 			if !np.Active {
 				continue
 			}
-			action := actionLabel(bitcraft.ActionCraft)
-			if rn := recipeName(st, e.RecipeID); rn != "" {
-				action += " · " + rn
-			}
-			if e.BuildingName != "" {
-				action += " · " + e.BuildingName
-			}
 			a.notify("bc/craft/"+strconv.FormatUint(e.AccountID, 10)+"/"+strconv.Itoa(e.RecipeID), notifyActive,
-				locales.NotifyActiveBody(name, action), e.AccountID)
+				notice{account: name, action: bitcraft.ActionCraft, recipeID: e.RecipeID, building: e.BuildingName}, e.AccountID)
 		case bitcraft.EventBuildDone:
 			if !np.Active {
 				continue
 			}
-			action := actionLabel(bitcraft.ActionBuild)
-			if e.BuildingName != "" {
-				action += " · " + e.BuildingName
-			}
 			a.notify("bc/build/"+strconv.FormatUint(e.AccountID, 10)+"/"+strconv.FormatUint(e.Building, 10), notifyActive,
-				locales.NotifyActiveBody(name, action), e.AccountID)
+				notice{account: name, action: bitcraft.ActionBuild, building: e.BuildingName}, e.AccountID)
 		case bitcraft.EventTerraformDone:
 			if !np.Active {
 				continue
 			}
 			a.notify("bc/terraform/"+strconv.FormatUint(e.AccountID, 10)+"/"+strconv.FormatUint(e.Building, 10), notifyActive,
-				locales.NotifyActiveBody(name, actionLabel(bitcraft.ActionTerraform)), e.AccountID)
+				notice{account: name, action: bitcraft.ActionTerraform}, e.AccountID)
 		case bitcraft.EventGatherDone:
 			if !np.Active {
 				continue
 			}
-			action := actionLabel(bitcraft.ActionExtract)
-			if e.TargetName != "" {
-				action += " · " + e.TargetName
-			}
 			a.notify("bc/gather/"+strconv.FormatUint(e.AccountID, 10)+"/"+strconv.FormatUint(e.Building, 10), notifyActive,
-				locales.NotifyActiveBody(name, action), e.AccountID)
+				notice{account: name, action: bitcraft.ActionExtract, target: e.TargetName}, e.AccountID)
 		case bitcraft.EventTravelDone:
 			if !np.Travel {
 				continue
 			}
 			a.notify("bc/travel/"+strconv.FormatUint(e.AccountID, 10), notifyTravel,
-				locales.NotifyTravelBody(name), e.AccountID)
+				notice{account: name}, e.AccountID)
 		}
 	}
 }
@@ -336,11 +411,59 @@ func (a *App) satiationAlertDue(e bitcraft.Event, enabled bool, threshold float6
 	return true
 }
 
-func (a *App) notify(id string, kind notifyKind, body string, accountID uint64) {
+func (a *App) notify(id string, kind notifyKind, n notice, accountID uint64) {
+	now := time.Now()
 	if accountID != 0 {
-		a.rememberNotify(accountID, kind, time.Now())
+		a.rememberNotify(accountID, kind, now)
 	}
-	a.showSystemNotification(id, notifyTitle(kind), body, accountID)
+	title := notifyTitle(kind)
+	body := n.body(kind, a.staticData())
+	a.rememberHistory(kind, n, accountID, now)
+	a.showSystemNotification(id, title, body, accountID)
+}
+
+// staticData returns the current game data, or nil while it is loading.
+func (a *App) staticData() *bitcraft.Static {
+	if a.hub == nil {
+		return nil
+	}
+	return a.hub.Static()
+}
+
+// rememberHistory queues a record for the main thread, where the history
+// signal is owned. The time is the moment the notification fired.
+func (a *App) rememberHistory(kind notifyKind, n notice, accountID uint64, at time.Time) {
+	mygo.RunOnMain(func() {
+		a.appendHistoryRecord(kind, n, accountID, at)
+	})
+}
+
+// appendHistoryRecord adds one entry on the main thread. Test notifications
+// never enter the history.
+func (a *App) appendHistoryRecord(kind notifyKind, n notice, accountID uint64, at time.Time) {
+	if kind == notifyTest || a.notifyHistory == nil {
+		return
+	}
+	a.notifyHistorySeq++
+	rec := notifyRecord{
+		id:        a.notifyHistorySeq,
+		at:        at,
+		accountID: accountID,
+		kind:      kind,
+		notice:    n,
+	}
+	a.notifyHistory.Set(appendNotifyRecord(a.notifyHistory.Peek(), rec, notifyHistoryLimit))
+}
+
+// appendNotifyRecord puts rec in front of list and keeps at most limit items.
+func appendNotifyRecord(list []notifyRecord, rec notifyRecord, limit int) []notifyRecord {
+	if limit <= 0 {
+		return nil
+	}
+	out := make([]notifyRecord, 0, min(len(list)+1, limit))
+	out = append(out, rec)
+	out = append(out, list[:min(len(list), limit-1)]...)
+	return out
 }
 
 // notificationClicked applies the configured click action: focus the
@@ -397,7 +520,7 @@ func (a *App) notifyIdleAccounts(views []bitcraft.AccountView, now time.Time) {
 		}
 		seconds := cfg.accountNotificationPrefs(id).IdleSeconds
 		a.notify("bc/idle/"+strconv.FormatUint(id, 10), notifyIdle,
-			locales.NotifyIdleBody(name, seconds), id)
+			notice{account: name, seconds: seconds}, id)
 	}
 }
 
@@ -481,23 +604,17 @@ func travelEnded(t *bitcraft.Travel, now time.Time) bool {
 }
 
 func (a *App) testNotification() {
-	a.notify("bc/test", notifyTest, locales.TestNotificationBody(), 0)
+	a.showSystemNotification("bc/test", locales.AppTitle(), locales.TestNotificationBody(), 0)
 }
 
-// placeableNotice returns the notification kind and body for a grown
+// placeableNotice returns the notification kind and data for a grown
 // placeable: ones that only disappear are worded as expired, others as grown.
-func placeableNotice(st *bitcraft.Static, e bitcraft.Event, name string) (notifyKind, string) {
-	placeable := placeableName(st, e.PlaceableID)
+func placeableNotice(st *bitcraft.Static, e bitcraft.Event, name string) (notifyKind, notice) {
+	n := notice{account: name, placeableID: e.PlaceableID, count: e.Count}
 	if st.PlaceableExpires(e.PlaceableID) {
-		if e.Count > 1 {
-			return notifyPlaceableGone, locales.NotifyPlaceableGoneBodyMany(name, placeable, e.Count)
-		}
-		return notifyPlaceableGone, locales.NotifyPlaceableGoneBodyOne(name, placeable)
+		return notifyPlaceableGone, n
 	}
-	if e.Count > 1 {
-		return notifyPlaceable, locales.NotifyPlaceableBodyMany(name, placeable, e.Count)
-	}
-	return notifyPlaceable, locales.NotifyPlaceableBodyOne(name, placeable)
+	return notifyPlaceable, n
 }
 
 // focusGameWindow brings the game window belonging to accountID to the

@@ -33,28 +33,32 @@ type App struct {
 	settingsAccounts *ui.Signal[[]settingsAccount]
 	settingsTab      *ui.Signal[int]
 
-	locked           *ui.Signal[bool]
-	opacity          *ui.Signal[float64]
-	alwaysOnTop      *ui.Signal[bool]
-	showHealth       *ui.Signal[bool]
-	showSatiation    *ui.Signal[bool]
-	hideOffline      *ui.Signal[bool]
-	showPing         *ui.Signal[bool]
-	showCurrent      *ui.Signal[bool]
-	showPassive      *ui.Signal[bool]
-	showPlaceables   *ui.Signal[bool]
-	showNotifyBadges *ui.Signal[bool]
-	locale           *ui.Signal[string]
-	gameLocale       *ui.Signal[string]
-	buffTip          *ui.Signal[buffTip]
-	buffTipRect      ui.Rect
-	buffTipW         int
-	buffTipH         int
-	buffHideSeq      int
-	buffSeq          int
-	buffPending      *buffTarget
-	buffFadeSeq      int
-	buffTipAlpha     float64
+	locked             *ui.Signal[bool]
+	opacity            *ui.Signal[float64]
+	historyOpacity     *ui.Signal[float64]
+	historyBottomUp    *ui.Signal[bool]
+	historyOpenOnStart *ui.Signal[bool]
+	historyToday       *ui.Signal[string]
+	alwaysOnTop        *ui.Signal[bool]
+	showHealth         *ui.Signal[bool]
+	showSatiation      *ui.Signal[bool]
+	hideOffline        *ui.Signal[bool]
+	showPing           *ui.Signal[bool]
+	showCurrent        *ui.Signal[bool]
+	showPassive        *ui.Signal[bool]
+	showPlaceables     *ui.Signal[bool]
+	showNotifyBadges   *ui.Signal[bool]
+	locale             *ui.Signal[string]
+	gameLocale         *ui.Signal[string]
+	buffTip            *ui.Signal[buffTip]
+	buffTipRect        ui.Rect
+	buffTipW           int
+	buffTipH           int
+	buffHideSeq        int
+	buffSeq            int
+	buffPending        *buffTarget
+	buffFadeSeq        int
+	buffTipAlpha       float64
 
 	notifyStamina       *ui.Signal[bool]
 	notifyStaminaMinUse *ui.Signal[float64]
@@ -83,10 +87,11 @@ type App struct {
 	searched      *ui.Signal[bool]
 	searchSeq     atomic.Int64
 
-	overlay     *mygo.Window
-	settingsWin *mygo.Window
-	licensesWin *mygo.Window
-	tray        *mygo.Tray
+	overlay          *mygo.Window
+	settingsWin      *mygo.Window
+	licensesWin      *mygo.Window
+	notifyHistoryWin *mygo.Window
+	tray             *mygo.Tray
 
 	overlayCtx       *ui.Context
 	menuWin          *mygo.Window
@@ -117,6 +122,10 @@ type App struct {
 	recentNotify     map[uint64][]recentNotify
 	badgeOn          map[uint64]bool
 	notifyTick       *ui.Signal[int]
+	notifyHistory    *ui.Signal[[]notifyRecord]
+	notifyHistorySeq uint64
+	historyHeight    int
+	historyStatic    *ui.Signal[*bitcraft.Static]
 }
 
 func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
@@ -136,30 +145,34 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 	}
 
 	a := &App{
-		log:              log,
-		cfg:              cfg,
-		cacheDir:         cacheDir,
-		ctx:              ctx,
-		cancel:           cancel,
-		snap:             ui.NewSignalFunc(initial, nil),
-		accounts:         ui.NewSignalFunc(initial.Accounts, nil),
-		visible:          ui.NewSignalFunc(initial.Accounts, nil),
-		settingsAccounts: ui.NewSignalFunc(settingsRows(initial.Accounts), nil),
-		settingsTab:      ui.NewSignal(0),
-		locked:           ui.NewSignal(c.Panel.Locked),
-		opacity:          ui.NewSignal(c.Panel.Opacity),
-		alwaysOnTop:      ui.NewSignal(c.Panel.AlwaysOnTop),
-		showHealth:       ui.NewSignal(c.Panel.Health),
-		showSatiation:    ui.NewSignal(c.Panel.Satiation),
-		hideOffline:      ui.NewSignal(c.Panel.HideOffline),
-		showPing:         ui.NewSignal(c.Panel.Ping),
-		showCurrent:      ui.NewSignal(c.Panel.ShowCurrent),
-		showPassive:      ui.NewSignal(c.Panel.ShowPassive),
-		showPlaceables:   ui.NewSignal(c.Panel.ShowPlaceables),
-		showNotifyBadges: ui.NewSignal(c.Panel.ShowNotifyBadges),
-		locale:           ui.NewSignal(c.Locale),
-		gameLocale:       ui.NewSignal(c.GameLocale),
-		buffTip:          ui.NewSignalFunc(buffTip{}, nil),
+		log:                log,
+		cfg:                cfg,
+		cacheDir:           cacheDir,
+		ctx:                ctx,
+		cancel:             cancel,
+		snap:               ui.NewSignalFunc(initial, nil),
+		accounts:           ui.NewSignalFunc(initial.Accounts, nil),
+		visible:            ui.NewSignalFunc(initial.Accounts, nil),
+		settingsAccounts:   ui.NewSignalFunc(settingsRows(initial.Accounts), nil),
+		settingsTab:        ui.NewSignal(0),
+		locked:             ui.NewSignal(c.Panel.Locked),
+		opacity:            ui.NewSignal(c.Panel.Opacity),
+		historyOpacity:     ui.NewSignal(c.Panel.HistoryOpacity),
+		historyBottomUp:    ui.NewSignal(c.Panel.HistoryBottomUp),
+		historyOpenOnStart: ui.NewSignal(c.Panel.HistoryOpenOnStart),
+		historyToday:       ui.NewSignal(time.Now().Format("2006-01-02")),
+		alwaysOnTop:        ui.NewSignal(c.Panel.AlwaysOnTop),
+		showHealth:         ui.NewSignal(c.Panel.Health),
+		showSatiation:      ui.NewSignal(c.Panel.Satiation),
+		hideOffline:        ui.NewSignal(c.Panel.HideOffline),
+		showPing:           ui.NewSignal(c.Panel.Ping),
+		showCurrent:        ui.NewSignal(c.Panel.ShowCurrent),
+		showPassive:        ui.NewSignal(c.Panel.ShowPassive),
+		showPlaceables:     ui.NewSignal(c.Panel.ShowPlaceables),
+		showNotifyBadges:   ui.NewSignal(c.Panel.ShowNotifyBadges),
+		locale:             ui.NewSignal(c.Locale),
+		gameLocale:         ui.NewSignal(c.GameLocale),
+		buffTip:            ui.NewSignalFunc(buffTip{}, nil),
 
 		notifyStamina:       ui.NewSignal(c.Notifications.Stamina),
 		notifyStaminaMinUse: ui.NewSignal(c.Notifications.StaminaMinUse),
@@ -191,6 +204,8 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 		satiationAlerted: map[uint64]bool{},
 		recentNotify:     map[uint64][]recentNotify{},
 		notifyTick:       ui.NewSignal(0),
+		notifyHistory:    ui.NewSignalFunc([]notifyRecord(nil), nil),
+		historyStatic:    ui.NewSignal[*bitcraft.Static](nil),
 	}
 	for _, acc := range c.Accounts {
 		a.accountSignalsFor(acc.EntityID)
@@ -257,6 +272,9 @@ func (a *App) start() {
 	a.setPingInterval()
 	go a.loop()
 
+	if a.cfg.Get().Panel.HistoryOpenOnStart {
+		a.openNotifyHistory()
+	}
 	if len(a.cfg.Get().Accounts) == 0 {
 		a.openSettings()
 	}
@@ -311,6 +329,8 @@ func (a *App) loop() {
 				continue
 			}
 			mygo.RunOnMain(func() {
+				a.syncHistoryDay()
+				a.syncHistoryStatic()
 				a.notifyTravelDone(a.snap.Peek().Accounts, snap.Accounts, snap.Now)
 				a.notifyIdleAccounts(snap.Accounts, snap.Now)
 				a.notifyTick.Set(a.notifyTick.Peek() + 1)
@@ -377,6 +397,9 @@ func (a *App) updateTitles() {
 	}
 	if a.licensesWin != nil {
 		a.licensesWin.SetTitle(locales.LicensesTitle())
+	}
+	if a.notifyHistoryWin != nil {
+		a.notifyHistoryWin.SetTitle(locales.NotifyHistoryWindowTitle())
 	}
 	if a.tray != nil {
 		a.tray.SetToolTip(locales.AppTitle())

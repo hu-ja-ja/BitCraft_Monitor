@@ -23,6 +23,8 @@ var (
 	iconUnlock   = mustIcon("unlock")
 	iconTrash    = mustIcon("trash")
 	iconPower    = mustIcon("power")
+	iconHistory  = mustIcon("history")
+	iconClose    = mustIcon("x")
 
 	iconChevronDown  = mustIcon("chevron-down")
 	iconChevronUp    = mustIcon("chevron-up")

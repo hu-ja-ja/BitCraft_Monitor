@@ -28,6 +28,7 @@ type accountSignals struct {
 	showPassive        *ui.Signal[bool]
 	showPlaceables     *ui.Signal[bool]
 	showNotifyBadges   *ui.Signal[bool]
+	showHistory        *ui.Signal[bool]
 }
 
 // accountSettingsState is what an account's settings watch compares.
@@ -60,6 +61,7 @@ func newAccountSignals(custom bool, v AccountSettings) *accountSignals {
 		showPassive:        ui.NewSignal(v.Display.Passive),
 		showPlaceables:     ui.NewSignal(v.Display.Placeables),
 		showNotifyBadges:   ui.NewSignal(v.Display.NotifyBadges),
+		showHistory:        ui.NewSignal(v.ShowHistory),
 	}
 }
 
@@ -89,6 +91,7 @@ func (s *accountSignals) state() accountSettingsState {
 				Placeables:   s.showPlaceables.Get(),
 				NotifyBadges: s.showNotifyBadges.Get(),
 			},
+			ShowHistory: s.showHistory.Get(),
 		},
 	}
 }
@@ -118,6 +121,7 @@ func (s *accountSignals) load(v AccountSettings) {
 	s.showPassive.Set(v.Display.Passive)
 	s.showPlaceables.Set(v.Display.Placeables)
 	s.showNotifyBadges.Set(v.Display.NotifyBadges)
+	s.showHistory.Set(v.ShowHistory)
 }
 
 // accountSignalsFor returns id's editable settings, seeded from its saved
@@ -161,7 +165,26 @@ func (a *App) globalAccountSettingsPeek() AccountSettings {
 			Placeables:   a.showPlaceables.Peek(),
 			NotifyBadges: a.showNotifyBadges.Peek(),
 		},
+		ShowHistory: true,
 	}
+}
+
+// accountShowsHistory reports whether id's notifications appear in the
+// history window. Accounts without custom settings always show them. It does
+// not create missing account state.
+func (a *App) accountShowsHistory(id uint64) bool {
+	if s, ok := a.accountPrefs[id]; ok {
+		if !s.custom.Get() {
+			return true
+		}
+		return s.showHistory.Get()
+	}
+	if a.cfg != nil {
+		if saved, ok := a.cfg.Get().AccountPrefs[id]; ok {
+			return saved.ShowHistory
+		}
+	}
+	return true
 }
 
 // applyAccountSettings saves id's settings and updates what the overlay
@@ -180,6 +203,7 @@ func (a *App) applyAccountSettings(id uint64, s *accountSignals) {
 
 func (a *App) deleteAccountSettings(id uint64) {
 	delete(a.accountPrefs, id)
+	a.removeHistoryForAccount(id)
 	a.cfg.Update(func(c *Config) { c.setAccountPrefs(id, nil) })
 	a.notifyMu.Lock()
 	delete(a.recentNotify, id)

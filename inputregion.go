@@ -9,20 +9,39 @@ import (
 )
 
 func (a *App) applyLock(locked bool) {
-	if a.overlay == nil {
+	if a.overlay != nil {
+		if locked {
+			a.hideBuffTipNow()
+			a.overlay.SetInputRegion([]mygo.Rectangle{{
+				X:      overlayWidth - 38,
+				Y:      4,
+				Width:  32,
+				Height: 28,
+			}})
+		} else {
+			a.scheduleRegion()
+		}
+	}
+	a.applyHistoryLock(locked)
+}
+
+// applyHistoryLock makes the history window click-through too, leaving only
+// its rightmost header button (unlock when locked) interactive. Unlocked, the
+// whole window takes input so its resize knob and controls work.
+func (a *App) applyHistoryLock(locked bool) {
+	if a.notifyHistoryWin == nil {
 		return
 	}
-	if locked {
-		a.hideBuffTipNow()
-		a.overlay.SetInputRegion([]mygo.Rectangle{{
-			X:      overlayWidth - 38,
-			Y:      4,
-			Width:  32,
-			Height: 28,
-		}})
+	if !locked {
+		a.notifyHistoryWin.SetInputRegion(nil)
 		return
 	}
-	a.scheduleRegion()
+	a.notifyHistoryWin.SetInputRegion([]mygo.Rectangle{{
+		X:      historyWidth - 46,
+		Y:      2,
+		Width:  34,
+		Height: 28,
+	}})
 }
 
 func (a *App) applyHeight(accs []bitcraft.AccountView) {

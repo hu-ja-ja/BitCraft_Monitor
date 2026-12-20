@@ -391,6 +391,93 @@ func TestSettingsHealthDisplayDefaultsOff(t *testing.T) {
 	}
 }
 
+func TestSettingsHistoryDefaultsAndMigration(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	load := func(raw string) Config {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(raw), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return loadSettings(path, testLogger()).Get()
+	}
+	old := `{"version":2,"accounts":[],"account_prefs":{"42":{"notifications":{"health":true},"display":{"show_health":true}}}}`
+	c := load(old)
+	if c.Version != configVersion {
+		t.Fatalf("migrated version = %d, want %d", c.Version, configVersion)
+	}
+	if c.Panel.HistoryOpacity != defaultHistoryOpacity {
+		t.Fatalf("migrated history opacity = %v, want %v", c.Panel.HistoryOpacity, defaultHistoryOpacity)
+	}
+	if !c.AccountPrefs[42].ShowHistory {
+		t.Fatalf("migrated account history = %+v, want shown", c.AccountPrefs[42])
+	}
+	if got := load(`{"version":3,"panel":{"history_opacity":0.1}}`).Panel.HistoryOpacity; got != 0.35 {
+		t.Fatalf("low history opacity = %v, want 0.35", got)
+	}
+	if got := load(`{"version":3,"panel":{"history_opacity":1.5}}`).Panel.HistoryOpacity; got != 1 {
+		t.Fatalf("high history opacity = %v, want 1", got)
+	}
+	if got := loadSettings(filepath.Join(t.TempDir(), "fresh.json"), testLogger()).Get().Panel.HistoryOpacity; got != defaultHistoryOpacity {
+		t.Fatalf("fresh history opacity = %v, want %v", got, defaultHistoryOpacity)
+	}
+
+	if err := os.WriteFile(path, []byte(old), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	s := loadSettings(path, testLogger())
+	s.Update(func(c *Config) {
+		c.Panel.HistoryOpacity = 0.55
+		v := c.AccountPrefs[42]
+		v.ShowHistory = false
+		c.AccountPrefs[42] = v
+	})
+	c = loadSettings(path, testLogger()).Get()
+	if c.Panel.HistoryOpacity != 0.55 || c.AccountPrefs[42].ShowHistory {
+		t.Fatalf("history settings after reload = opacity %v, account %+v", c.Panel.HistoryOpacity, c.AccountPrefs[42])
+	}
+}
+
+func TestSettingsHistoryOrderDefaultsBottomAndPersists(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	s := loadSettings(path, testLogger())
+	if !s.Get().Panel.HistoryBottomUp {
+		t.Fatal("new config does not stack history from the bottom")
+	}
+	if err := os.WriteFile(path, []byte(`{"version":3,"panel":{"history_opacity":0.5}}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c := loadSettings(path, testLogger()).Get()
+	if !c.Panel.HistoryBottomUp || c.Version != configVersion {
+		t.Fatalf("old config order = %v, version %d; want bottom-up at version %d", c.Panel.HistoryBottomUp, c.Version, configVersion)
+	}
+	s.Update(func(c *Config) { c.Panel.HistoryBottomUp = false })
+	if loadSettings(path, testLogger()).Get().Panel.HistoryBottomUp {
+		t.Fatal("top-down history order did not persist")
+	}
+	s = loadSettings(path, testLogger())
+	s.Update(func(c *Config) { c.Panel.HistoryBottomUp = true })
+	if !loadSettings(path, testLogger()).Get().Panel.HistoryBottomUp {
+		t.Fatal("bottom-up history order did not persist")
+	}
+}
+
+func TestSettingsHistoryOpenOnStartDefaultsOffAndPersists(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	s := loadSettings(path, testLogger())
+	if s.Get().Panel.HistoryOpenOnStart {
+		t.Fatal("new config opens history on startup")
+	}
+	s.Update(func(c *Config) { c.Panel.HistoryOpenOnStart = true })
+	if !loadSettings(path, testLogger()).Get().Panel.HistoryOpenOnStart {
+		t.Fatal("open on startup did not persist")
+	}
+	s = loadSettings(path, testLogger())
+	s.Update(func(c *Config) { c.Panel.HistoryOpenOnStart = false })
+	if loadSettings(path, testLogger()).Get().Panel.HistoryOpenOnStart {
+		t.Fatal("open on startup off did not persist")
+	}
+}
+
 func TestSettingsDisplaySections(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
 	if err := os.WriteFile(path, []byte(`{"panel":{"opacity":0.5}}`), 0o644); err != nil {

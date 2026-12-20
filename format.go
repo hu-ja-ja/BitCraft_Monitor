@@ -29,8 +29,10 @@ func recipeName(st *bitcraft.Static, id int) string {
 }
 
 func placeableName(st *bitcraft.Static, id int) string {
-	if n := st.PlaceableName(id); n != "" {
-		return n
+	if st != nil {
+		if n := st.PlaceableName(id); n != "" {
+			return n
+		}
 	}
 	return locales.PlaceableFallback(strconv.Itoa(id))
 }

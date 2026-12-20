@@ -563,16 +563,16 @@ func TestPlaceableNotice(t *testing.T) {
 		Placeables:      map[int]string{10: "基本のルアー", 20: "トマト"},
 		PlaceableGrowth: map[int]bool{10: false, 20: true},
 	}
-	kind, body := placeableNotice(st, bitcraft.Event{PlaceableID: 10, Count: 1}, "HUJAJA")
-	if kind != notifyPlaceableGone || body != "HUJAJA: 基本のルアー が消滅しました" {
+	kind, n := placeableNotice(st, bitcraft.Event{PlaceableID: 10, Count: 1}, "HUJAJA")
+	if body := n.body(kind, st); kind != notifyPlaceableGone || body != "HUJAJA: 基本のルアー が消滅しました" {
 		t.Fatalf("gone notice = %d %q", kind, body)
 	}
-	kind, body = placeableNotice(st, bitcraft.Event{PlaceableID: 10, Count: 2}, "HUJAJA")
-	if kind != notifyPlaceableGone || body != "HUJAJA: 基本のルアー が 2 件消滅しました" {
+	kind, n = placeableNotice(st, bitcraft.Event{PlaceableID: 10, Count: 2}, "HUJAJA")
+	if body := n.body(kind, st); kind != notifyPlaceableGone || body != "HUJAJA: 基本のルアー が 2 件消滅しました" {
 		t.Fatalf("gone many notice = %d %q", kind, body)
 	}
-	kind, body = placeableNotice(st, bitcraft.Event{PlaceableID: 20, Count: 1}, "HUJAJA")
-	if kind != notifyPlaceable || body != "HUJAJA: トマト の成長が完了しました" {
+	kind, n = placeableNotice(st, bitcraft.Event{PlaceableID: 20, Count: 1}, "HUJAJA")
+	if body := n.body(kind, st); kind != notifyPlaceable || body != "HUJAJA: トマト の成長が完了しました" {
 		t.Fatalf("growth notice = %d %q", kind, body)
 	}
 }
