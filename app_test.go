@@ -11,6 +11,7 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/hu-ja-ja/BitCraft_Monitor/internal/bitcraft"
+	"github.com/hu-ja-ja/BitCraft_Monitor/locales"
 )
 
 func TestRefreshFetchClearsHealthAlertsOnlyWithoutHealth(t *testing.T) {
@@ -267,6 +268,7 @@ func TestNotifyBadgesOrder(t *testing.T) {
 func TestAccountCardNotifyBadge(t *testing.T) {
 	a := &App{
 		cfg:                 loadSettings(filepath.Join(t.TempDir(), "config.json"), testLogger()),
+		snap:                ui.NewSignalFunc(bitcraft.Snapshot{Static: int(bitcraft.StaticReady), Now: time.Now()}, nil),
 		accountPrefs:        map[uint64]*accountSignals{},
 		opacity:             ui.NewSignal(1.0),
 		notifyTick:          ui.NewSignal(0),
@@ -359,6 +361,7 @@ func indexOf(list []string, want string) int {
 
 func TestAccountCardSatiationBar(t *testing.T) {
 	a := newSettingsTestApp(t)
+	a.snap = ui.NewSignalFunc(bitcraft.Snapshot{Static: int(bitcraft.StaticReady), Now: time.Now()}, nil)
 	a.opacity = ui.NewSignal(1.0)
 	a.notifyTick = ui.NewSignal(0)
 	a.cardEls = map[uint64]ui.Element{}
@@ -915,84 +918,135 @@ func TestTravelEnded(t *testing.T) {
 	}
 }
 
-func TestDesiredOverlayHeight(t *testing.T) {
-	display := func(health, passive, placeables bool) func(bitcraft.AccountView) AccountDisplayPrefs {
-		return func(bitcraft.AccountView) AccountDisplayPrefs {
-			return AccountDisplayPrefs{Health: health, Satiation: true, Current: true, Passive: passive, Placeables: placeables, NotifyBadges: true}
-		}
-	}
-	loaded := bitcraft.AccountView{HasData: true}
-	connecting := bitcraft.AccountView{}
-	cases := []struct {
-		name   string
-		accs   []bitcraft.AccountView
-		health bool
-		footer bool
-		want   int
-	}{
-		{"empty", nil, true, true, 200},
-		{"connecting card", []bitcraft.AccountView{connecting}, true, true, 142},
-		{"connecting card without health", []bitcraft.AccountView{connecting}, false, true, 142},
-		{"loaded card", []bitcraft.AccountView{loaded}, true, true, 220},
-		{"loaded card without health", []bitcraft.AccountView{loaded}, false, true, 209},
-		{"connecting and loaded", []bitcraft.AccountView{connecting, loaded}, true, true, 282},
-		{"empty without footer", nil, true, false, 162},
-		{"connecting card without footer", []bitcraft.AccountView{connecting}, true, false, 104},
-		{"loaded card without footer", []bitcraft.AccountView{loaded}, true, false, 182},
-	}
-	for _, tc := range cases {
-		if got := desiredOverlayHeight(tc.accs, display(tc.health, true, true), tc.footer); got != tc.want {
-			t.Errorf("%s: desiredOverlayHeight = %d, want %d", tc.name, got, tc.want)
-		}
-	}
-	many := make([]bitcraft.AccountView, 20)
-	for i := range many {
-		many[i] = connecting
-	}
-	if got := desiredOverlayHeight(many, display(true, true, true), true); got != 80+62*len(many) {
-		t.Errorf("many cards: desiredOverlayHeight = %d, want %d", got, 80+62*len(many))
-	}
+func newOverlayTestApp(t *testing.T) *App {
+	t.Helper()
+	a := newSettingsTestApp(t)
+	a.snap = ui.NewSignalFunc(bitcraft.Snapshot{Static: int(bitcraft.StaticReady)}, nil)
+	a.accounts = ui.NewSignalFunc([]bitcraft.AccountView(nil), nil)
+	a.locked = ui.NewSignal(false)
+	a.opacity = ui.NewSignal(1.0)
+	a.showPing = ui.NewSignal(false)
+	a.notifyTick = ui.NewSignal(0)
+	a.cardEls = map[uint64]ui.Element{}
+	a.recentNotify = map[uint64][]recentNotify{}
+	return a
+}
 
-	full := bitcraft.AccountView{
-		HasData:    true,
-		Passive:    make([]bitcraft.PassiveCraft, 3),
-		Placeables: make([]bitcraft.Placeable, 1),
+func TestOverlayHeightTracksContent(t *testing.T) {
+	a := newOverlayTestApp(t)
+	card := bitcraft.AccountView{
+		EntityID: 1, Username: "HUAJA", HasData: true, Online: true, Connected: true,
+		Health: 150, MaxHealth: 150, Stamina: 350, MaxStamina: 350,
+		Satiation: 300, MaxSatiation: 350, Region: 12, RegionName: "Dalen",
+		Buffs: []bitcraft.ActiveBuff{{ID: 1, Name: "Haste"}, {ID: 2, Name: "Shield"}},
 	}
-	accs := []bitcraft.AccountView{full}
-	both := desiredOverlayHeight(accs, display(true, true, true), true)
-	if got, want := desiredOverlayHeight(accs, display(true, false, true), true), both-(20+34*2+14); got != want {
-		t.Errorf("passive hidden: height = %d, want %d", got, want)
+	a.visible.Set([]bitcraft.AccountView{card})
+	tt := ui.NewTester(func() {
+		ui.Current().SetTheme(appTheme())
+		a.overlayView()
+	}, overlayWidth, 1)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+	tt.Frame()
+	plain := a.rootEl.Size().Get().Height
+	if plain <= 0 {
+		t.Fatalf("overlay height = %v, want laid out content", plain)
 	}
-	if got, want := desiredOverlayHeight(accs, display(true, true, false), true), both-(20+22); got != want {
-		t.Errorf("placeables hidden: height = %d, want %d", got, want)
+	withCurrent := card
+	withCurrent.Current = &bitcraft.CurrentAction{ActionType: bitcraft.ActionCraft, Name: "Craft", Value: 34056, Max: 140000}
+	a.visible.Set([]bitcraft.AccountView{withCurrent})
+	tt.Frame()
+	tt.Frame()
+	current := a.rootEl.Size().Get().Height
+	if current <= plain {
+		t.Fatalf("height with current action = %v, want more than plain %v", current, plain)
 	}
-	if got, want := desiredOverlayHeight(accs, display(true, false, false), true), both-(20+34*2+14)-(20+22); got != want {
-		t.Errorf("both hidden: height = %d, want %d", got, want)
+	offline := bitcraft.AccountView{EntityID: 2, Username: "HUAJAJA", HasData: true, RegionName: "Dalen"}
+	a.visible.Set([]bitcraft.AccountView{withCurrent, offline})
+	tt.Frame()
+	tt.Frame()
+	both := a.rootEl.Size().Get().Height
+	if both <= current {
+		t.Fatalf("height with second card = %v, want more than one card %v", both, current)
 	}
-	// Hiding satiation removes just its thin bar and the gap above it.
-	withoutSatiation := func(v bitcraft.AccountView) AccountDisplayPrefs {
-		d := display(true, true, true)(v)
-		d.Satiation = false
-		return d
+	a.showCurrent.Set(false)
+	tt.Frame()
+	tt.Frame()
+	if hidden := a.rootEl.Size().Get().Height; hidden >= both {
+		t.Fatalf("height with current action hidden = %v, want less than %v", hidden, both)
 	}
-	if got, want := desiredOverlayHeight(accs, withoutSatiation, true), both-8; got != want {
-		t.Errorf("satiation hidden: height = %d, want %d", got, want)
+}
+
+func TestIdleStatusLabel(t *testing.T) {
+	now := time.Now()
+	v := bitcraft.AccountView{IdleSince: now.Add(-30 * time.Second)}
+	if got := idleStatusLabel(v, 31, now); got != "-" {
+		t.Fatalf("before threshold = %q, want -", got)
 	}
-	// One account hiding HP only removes its own HP row.
-	two := []bitcraft.AccountView{loaded, loaded}
-	mixed := func(v bitcraft.AccountView) AccountDisplayPrefs {
-		return AccountDisplayPrefs{Health: v.EntityID != 2, Satiation: true, Current: true, Passive: true, Placeables: true}
+	if got := idleStatusLabel(v, 30, now); got == "-" {
+		t.Fatal("at threshold = -, want idle")
 	}
-	two[0].EntityID, two[1].EntityID = 1, 2
-	if got, want := desiredOverlayHeight(two, mixed, true), desiredOverlayHeight(two, display(true, true, true), true)-11; got != want {
-		t.Errorf("per-account health hidden: height = %d, want %d", got, want)
+	if got := idleStatusLabel(bitcraft.AccountView{}, 0, now); got != "-" {
+		t.Fatalf("no idle start = %q, want -", got)
 	}
-	// One account hiding satiation only removes that card's satiation bar.
-	mixedSatiation := func(v bitcraft.AccountView) AccountDisplayPrefs {
-		return AccountDisplayPrefs{Health: true, Satiation: v.EntityID != 2, Current: true, Passive: true, Placeables: true}
+}
+
+func TestOverlayIdleStatusUsesServerTime(t *testing.T) {
+	i18n.SetLocaleFunc(func() string { return "en" })
+	t.Cleanup(func() { i18n.SetLocaleFunc(nil) })
+	a := newOverlayTestApp(t)
+	snap := bitcraft.Snapshot{Static: int(bitcraft.StaticReady), Now: time.Now().Add(10 * time.Minute)}
+	a.snap = ui.NewSignalFunc(snap, nil)
+	a.visible.Set([]bitcraft.AccountView{{
+		EntityID: 1, Username: "HUAJA", HasData: true, Online: true, Connected: true,
+		IdleSince: snap.Now.Add(-time.Duration(defaultIdleSeconds+1) * time.Second),
+	}})
+	tt := ui.NewTester(func() {
+		ui.Current().SetTheme(appTheme())
+		a.overlayView()
+	}, overlayWidth, 800)
+	t.Cleanup(tt.Close)
+	tt.SetLocale("en")
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText(locales.Idle()) {
+		t.Fatalf("server clock ahead: idle missing from %q", tt.Texts())
 	}
-	if got, want := desiredOverlayHeight(two, mixedSatiation, true), desiredOverlayHeight(two, display(true, true, true), true)-8; got != want {
-		t.Errorf("per-account satiation hidden: height = %d, want %d", got, want)
+	// Local clock ahead of the server: only 10 server seconds have passed,
+	// so the idle label must stay hidden even though local time says otherwise.
+	snap.Now = time.Now().Add(-10 * time.Minute)
+	a.snap.Set(snap)
+	a.visible.Set([]bitcraft.AccountView{{
+		EntityID: 1, Username: "HUAJA", HasData: true, Online: true, Connected: true,
+		IdleSince: snap.Now.Add(-10 * time.Second),
+	}})
+	tt.Frame()
+	tt.Frame()
+	if tt.HasText(locales.Idle()) {
+		t.Fatalf("server clock behind: idle shown early in %q", tt.Texts())
+	}
+}
+
+func TestOverlayShowsOfflineWithCurrentAction(t *testing.T) {
+	i18n.SetLocaleFunc(func() string { return "en" })
+	t.Cleanup(func() { i18n.SetLocaleFunc(nil) })
+	a := newOverlayTestApp(t)
+	a.snap = ui.NewSignalFunc(bitcraft.Snapshot{Static: int(bitcraft.StaticReady), Now: time.Now()}, nil)
+	a.showCurrent.Set(true)
+	a.visible.Set([]bitcraft.AccountView{{
+		EntityID: 1, Username: "HUAJA", HasData: true, Online: false, Connected: false,
+		Current: &bitcraft.CurrentAction{ActionType: bitcraft.ActionCraft, Name: "Craft", Value: 1, Max: 2},
+	}})
+	tt := ui.NewTester(func() {
+		ui.Current().SetTheme(appTheme())
+		a.overlayView()
+	}, overlayWidth, 800)
+	t.Cleanup(tt.Close)
+	tt.SetLocale("en")
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText(locales.CurrentActionLabel()) || !tt.HasText(locales.Offline()) {
+		t.Fatalf("offline card with current action = %q", tt.Texts())
 	}
 }
 

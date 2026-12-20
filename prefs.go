@@ -102,7 +102,6 @@ func (a *App) applyPrefs(p, prev prefs) {
 	a.persistPrefsSoon()
 	visible := visibleAccounts(a.snap.Peek().Accounts, p.hideOffline)
 	a.visible.Set(visible)
-	a.applyHeight(visible)
 	a.refreshFetch()
 }
 

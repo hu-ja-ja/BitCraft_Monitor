@@ -231,11 +231,11 @@ func (a *App) start() {
 	mygo.App.SetLocale(a.locale.Peek())
 	a.setupNotifications()
 	cfg := a.cfg.Get()
-	height := a.overlayHeight(a.visible.Peek(), true)
 	opts := mygo.WindowOptions{
 		Title:           locales.AppTitle(),
 		Width:           overlayWidth,
-		Height:          height,
+		Height:          1, // placeholder: the first hidden frame sizes it to the content
+		Hidden:          true,
 		Frameless:       true,
 		Transparent:     true,
 		AlwaysOnTop:     a.alwaysOnTop.Peek(),
@@ -253,11 +253,10 @@ func (a *App) start() {
 		opts.Position = &p
 	}
 	a.overlay = mygo.NewWindow(opts)
-	a.overlay.SetSize(overlayWidth, height)
+	a.overlay.OnReadyToShow(func() { a.overlay.Show() })
 	// The menu takes no focus, so the panel keeps it until the user goes
 	// elsewhere: a click there closes the menu, as it closes the system's.
 	a.overlay.OnBlur(a.hidePopups)
-	a.windowHeight = height
 	if !cfg.Panel.Positioned {
 		a.overlay.SetPosition(p.X, p.Y)
 		a.cfg.Update(func(c *Config) { c.Panel.Positioned = true })
@@ -347,7 +346,6 @@ func (a *App) loop() {
 				a.syncSettingsAccounts(snap.Accounts)
 				a.visible.Set(visible)
 				a.keepBuffTip(visible)
-				a.applyHeight(visible)
 				a.scheduleRegion()
 			})
 		}

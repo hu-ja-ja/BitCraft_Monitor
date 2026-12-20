@@ -202,7 +202,6 @@ func (a *App) applyAccountSettings(id uint64, s *accountSignals) {
 	}
 	a.cfg.Update(func(c *Config) { c.setAccountPrefs(id, next) })
 	a.refreshFetch()
-	a.applyHeight(a.visible.Peek())
 	a.refreshNotifyBadges()
 }
 

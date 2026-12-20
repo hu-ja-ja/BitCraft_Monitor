@@ -17,29 +17,37 @@ func (a *App) overlayView() {
 	ui.Current().Root().Style(s.Background(s.Transparent))
 	a.overlayCtx = ui.Current()
 	accounts := a.visible
-	root := ui.Column().Style(rootStyle)
+	root := ui.Column().Style(overlayRootStyle)
 	a.rootEl = root.Focusable().FocusRing(false)
 	a.overlayMenu(root)
 	root.Children(func() {
 		a.overlayHeader()
-		ui.Column().Style(s.Grow(1), s.Padding(8), s.Gap(8)).Children(func() {
-			ui.ScrollView().Style(s.Grow(1), s.Gap(8)).Children(func() {
-				ui.Show(func() bool { return len(accounts.Get()) == 0 }, func() {
-					ui.Show(func() bool { return len(a.accounts.Get()) == 0 }, func() {
-						a.emptyOverlay()
-					}, func() {
-						a.allOfflineOverlay()
-					})
+		ui.Column().Style(s.Width(s.Fill), s.Padding(8), s.Gap(8)).Children(func() {
+			ui.Show(func() bool { return len(accounts.Get()) == 0 }, func() {
+				ui.Show(func() bool { return len(a.accounts.Get()) == 0 }, func() {
+					a.emptyOverlay()
+				}, func() {
+					a.allOfflineOverlay()
 				})
-				ui.For(accounts, func(v bitcraft.AccountView) uint64 { return v.EntityID }, func(v bitcraft.AccountView) {
-					a.accountCard(v)
-				})
-				// shortcut: the footer scrolls with the cards, so it is not pinned at the bottom when the panel overflows.
-				a.overlayFooter()
 			})
+			ui.For(accounts, func(v bitcraft.AccountView) uint64 { return v.EntityID }, func(v bitcraft.AccountView) {
+				a.accountCard(v)
+			})
+			a.overlayFooter()
 		})
 	})
+	size := root.Size()
+	ui.Watch(func() float32 { return size.Get().Height }, func(h, _ float32) {
+		a.fitOverlayHeight(h)
+	})
 	a.scheduleRegion()
+}
+
+func idleStatusLabel(v bitcraft.AccountView, seconds int, now time.Time) string {
+	if !v.IdleSince.IsZero() && now.Sub(v.IdleSince) >= time.Duration(seconds)*time.Second {
+		return locales.Idle()
+	}
+	return "-"
 }
 
 func (a *App) overlayHeader() {
@@ -249,25 +257,25 @@ func (a *App) accountCard(v bitcraft.AccountView) {
 				}
 			})
 
-			switch {
-			case v.Attacking:
-				ui.Text(locales.AttackingLabel).Style(labelStyle)
-			case v.Travel != nil && v.Travel.Walking:
-				ui.Text(locales.WalkingLabel).Style(labelStyle)
-			default:
-				ui.Show(func() bool {
-					d := display()
-					return (v.Current == nil || !d.Current) &&
-						(len(v.Passive) == 0 || !d.Passive) &&
-						(len(v.Placeables) == 0 || !d.Placeables)
-				}, func() {
-					ui.Text(locales.Idle).Style(faintStyle)
+			// Fixed height keeps the card steady while attack/walk status blinks.
+			ui.Show(func() bool { return v.Current == nil || !display().Current || !v.Online }, func() {
+				ui.Row().Style(s.Height(14), s.Align(s.Center)).Children(func() {
+					switch {
+					case !v.Online:
+						ui.Text(locales.Offline).Style(faintStyle)
+					case v.Attacking:
+						ui.Text(locales.AttackingLabel).Style(labelStyle)
+					case v.Travel != nil && v.Travel.Walking:
+						ui.Text(locales.WalkingLabel).Style(labelStyle)
+					default:
+						ui.Text(func() string {
+							a.notifyTick.Get()
+							seconds := a.cfg.Get().accountNotificationPrefs(v.EntityID).IdleSeconds
+							return idleStatusLabel(v, seconds, a.snap.Get().Now)
+						}).Style(faintStyle)
+					}
 				})
-			}
-
-			if !v.Online {
-				ui.Text(locales.Offline).Style(s.FontSize(9), s.TextColor(cFaint))
-			}
+			})
 		})
 	})
 }

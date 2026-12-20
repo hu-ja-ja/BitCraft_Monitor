@@ -9,7 +9,7 @@ const (
 	fontUI   = "Segoe UI, Yu Gothic UI"
 	fontMono = "Cascadia Mono, Consolas, monospace"
 
-	// Overlay notice and footer heights shared with desiredOverlayHeight.
+	// Overlay notice and footer sizes.
 	noticePanelHeight = 112
 	footerHeight      = 30
 )
@@ -51,9 +51,12 @@ func appTheme() *ui.Theme {
 }
 
 var (
-	rootStyle = s.Of(
-		s.Width(s.Fill), s.Height(s.Fill),
+	overlayRootStyle = s.Of(
+		s.Width(s.Fill),
 		s.Font(fontUI), s.FontSize(12), s.TextColor(cText),
+	)
+	rootStyle = s.Of(
+		overlayRootStyle, s.Height(s.Fill),
 	)
 	monoStyle  = s.Of(s.Font(fontMono), s.FontSize(11), s.TextColor(cText))
 	labelStyle = s.Of(

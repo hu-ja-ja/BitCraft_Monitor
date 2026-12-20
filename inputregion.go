@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -44,74 +45,18 @@ func (a *App) applyHistoryLock(locked bool) {
 	}})
 }
 
-func (a *App) applyHeight(accs []bitcraft.AccountView) {
-	if a.overlay == nil {
+// fitOverlayHeight sizes the panel to the height its content laid out at.
+func (a *App) fitOverlayHeight(h float32) {
+	if a.overlay == nil || h <= 0 {
 		return
 	}
-	h := a.overlayHeight(accs, a.snap.Peek().Static != int(bitcraft.StaticReady))
-	if h == a.windowHeight {
+	height := int(math.Ceil(float64(h)))
+	if height == a.windowHeight {
 		return
 	}
-	a.overlay.SetSize(overlayWidth, h)
-	a.windowHeight = h
+	a.overlay.SetSize(overlayWidth, height)
+	a.windowHeight = height
 	a.scheduleRegion()
-}
-
-func (a *App) overlayHeight(accs []bitcraft.AccountView, footer bool) int {
-	return desiredOverlayHeight(accs, func(v bitcraft.AccountView) AccountDisplayPrefs {
-		return a.accountDisplayPeek(v.EntityID)
-	}, footer)
-}
-
-func desiredOverlayHeight(accs []bitcraft.AccountView, display func(bitcraft.AccountView) AccountDisplayPrefs, footer bool) int {
-	h := 34 + 16
-	if len(accs) == 0 {
-		h += noticePanelHeight + 8
-	}
-	for _, v := range accs {
-		// A connecting card shows only its name row until data arrives.
-		if !v.HasData {
-			h += 54 + 8
-			continue
-		}
-		d := display(v)
-		h += 70 + 54
-		if !d.Health {
-			h -= 11
-		}
-		if d.Satiation {
-			h += 8
-		}
-		if len(v.Buffs) > 0 {
-			h += 10
-		}
-		if d.Passive {
-			if n := len(v.Passive); n > 0 {
-				h += 20 + 34*min(n, 2)
-				if n > 2 {
-					h += 14
-				}
-			}
-		}
-		if d.Placeables {
-			if n := len(v.Placeables); n > 0 {
-				h += 20 + 22*min(n, 2)
-				if n > 2 {
-					h += 14
-				}
-			}
-		}
-		if v.Travel != nil && v.Travel.Walking {
-			h += 20
-		}
-		h += 8
-	}
-	if footer {
-		h += footerHeight
-	} else {
-		h -= 8
-	}
-	return h
 }
 
 func (a *App) scheduleRegion() {
