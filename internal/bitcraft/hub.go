@@ -79,10 +79,12 @@ type Hub struct {
 	clockRunning bool
 	clockAt      time.Time
 
-	textMu     sync.Mutex
-	text       map[string]string
-	textLocale string
-	textSeq    atomic.Int64
+	textMu          sync.Mutex
+	text            map[string]string
+	textBase        *gameText
+	textLocale      string
+	textSeq         atomic.Int64
+	textCorrections map[uint64]translationCorrection
 
 	persist func([]Account)
 	notify  func([]Event)

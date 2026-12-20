@@ -65,6 +65,7 @@ var fallbackColumns = map[string][]string{
 	"placeable_growth_timer":   {"scheduled_id", "scheduled_at", "entity_id", "growth_recipe_id"},
 	"user_state":               {"identity", "entity_id", "can_sign_in"},
 	"user_region_state":        {"identity", "region_id"},
+	"translation_corrections":  {"id", "string_index", "player_entity_id", "lang", "translation"},
 	"craft_event":              {"actor_entity_id", "target_entity_id", "progress", "is_crit"},
 }
 
@@ -88,6 +89,7 @@ var fallbackPK = map[string]int{
 	"placeable_growth_timer":   0,
 	"user_state":               1,
 	"user_region_state":        0,
+	"translation_corrections":  0,
 }
 
 func fallbackSchema() *Schema {

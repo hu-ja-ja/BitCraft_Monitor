@@ -48,12 +48,11 @@ func (g *globalTracker) setAccounts(ids []uint64) {
 func (g *globalTracker) queries() []string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
+	q := []string{"SELECT * FROM translation_corrections"}
 	if len(g.ids) == 0 {
-		return nil
+		return q
 	}
-	q := []string{
-		"SELECT * FROM user_state WHERE " + idCondition("entity_id", g.ids),
-	}
+	q = append(q, "SELECT * FROM user_state WHERE "+idCondition("entity_id", g.ids))
 	seen := map[string]bool{}
 	for _, id := range g.ids {
 		ident, ok := g.identities[id]
@@ -66,16 +65,27 @@ func (g *globalTracker) queries() []string {
 	return q
 }
 
-// handle folds one batch into the tracker. A newly learned identity needs a
-// resubscribe so its region row is asked for; regions are applied after the
+// handle folds one live batch into the tracker. handleSnapshot replaces the
+// remote translation corrections instead of merging into them.
+func (g *globalTracker) handle(b relay.Batch) { g.handleBatch(b, false) }
+
+func (g *globalTracker) handleSnapshot(b relay.Batch) { g.handleBatch(b, true) }
+
+// handleBatch folds one batch into the tracker. A newly learned identity needs
+// a resubscribe so its region row is asked for; regions are applied after the
 // lock is released because applying one resubscribes through the hub.
-func (g *globalTracker) handle(b relay.Batch) {
+func (g *globalTracker) handleBatch(b relay.Batch, snapshot bool) {
 	changedIdentity := false
+	changedText := false
 	regions := map[uint64]int{}
 
 	g.mu.Lock()
 	for _, t := range b.Tables {
 		switch t.Table {
+		case "translation_corrections":
+			if g.hub != nil && g.hub.applyTranslationCorrections(t, snapshot) {
+				changedText = true
+			}
 		case "user_state":
 			for _, row := range t.Inserts {
 				id, ok := relay.ToUint64(row["entity_id"])
@@ -121,6 +131,9 @@ func (g *globalTracker) handle(b relay.Batch) {
 	}
 	for id, region := range regions {
 		g.hub.updateAccountRegion(id, region)
+	}
+	if changedText && g.hub != nil {
+		g.hub.rebuildStatic()
 	}
 }
 
@@ -170,7 +183,7 @@ func (h *Hub) globalRun() {
 		"https://relay.bitcraftsync.app:3000", h.cacheDir, "idc-global", h.log)
 	client := relay.NewClient(0, globalSubscribeURL, schema, h.global.queries,
 		h.log.With("global", true))
-	client.OnSnapshot = func(b relay.Batch) { Guard(h.log, "global snapshot", func() { h.global.handle(b) }) }
+	client.OnSnapshot = func(b relay.Batch) { Guard(h.log, "global snapshot", func() { h.global.handleSnapshot(b) }) }
 	client.OnUpdate = func(b relay.Batch) { Guard(h.log, "global update", func() { h.global.handle(b) }) }
 	client.OnStatus = func(s relay.Status) { Guard(h.log, "global status", func() { h.onGlobalStatus(s) }) }
 	h.global.mu.Lock()

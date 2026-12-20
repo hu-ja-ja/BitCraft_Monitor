@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -48,15 +49,26 @@ const (
 	gameTextMaxSize = 8 << 20
 )
 
+// gameText is one locale's CSV: source strings to translations, and CSV
+// index to source so remote corrections can override rows by index.
+type gameText struct {
+	locale   string
+	bySource map[string]string
+	sourceAt map[int]string
+}
+
 // LoadGameText returns the game's source-string translations for locale. It
 // uses the cached CSV while it is fresh, refreshes it otherwise, and falls
 // back to the cached copy or English when the mirror is unreachable.
-func LoadGameText(ctx context.Context, hc *http.Client, cacheDir, locale string, log *slog.Logger) map[string]string {
+func LoadGameText(ctx context.Context, hc *http.Client, cacheDir, locale string, log *slog.Logger) *gameText {
 	if locale == "" || locale == "en" || !ValidGameLocale(locale) {
 		return nil
 	}
 	path := filepath.Join(cacheDir, "game_text_"+locale+".csv")
 	cached, cachedAt := readGameTextCache(path, log)
+	if cached != nil {
+		cached.locale = locale
+	}
 	if cached != nil && time.Since(cachedAt) < gameTextMaxAge {
 		return cached
 	}
@@ -76,13 +88,14 @@ func LoadGameText(ctx context.Context, hc *http.Client, cacheDir, locale string,
 	if err := writeGameTextCache(path, data); err != nil {
 		log.Warn("game text cache write failed", "err", err)
 	}
-	m, err := parseGameText(bytes.NewReader(data))
+	g, err := parseGameText(bytes.NewReader(data))
 	if err != nil {
 		log.Warn("game text parse failed, using English", "locale", locale, "err", err)
 		return nil
 	}
-	log.Info("game text loaded", "locale", locale, "entries", len(m))
-	return m
+	g.locale = locale
+	log.Info("game text loaded", "locale", locale, "entries", len(g.bySource))
+	return g
 }
 
 func fetchGameText(ctx context.Context, hc *http.Client, locale string) ([]byte, error) {
@@ -111,7 +124,7 @@ func fetchGameText(ctx context.Context, hc *http.Client, locale string) ([]byte,
 	return b, nil
 }
 
-func readGameTextCache(path string, log *slog.Logger) (map[string]string, time.Time) {
+func readGameTextCache(path string, log *slog.Logger) (*gameText, time.Time) {
 	info, err := os.Stat(path)
 	if err != nil {
 		return nil, time.Time{}
@@ -120,12 +133,12 @@ func readGameTextCache(path string, log *slog.Logger) (map[string]string, time.T
 	if err != nil {
 		return nil, time.Time{}
 	}
-	m, err := parseGameText(bytes.NewReader(b))
+	g, err := parseGameText(bytes.NewReader(b))
 	if err != nil {
 		log.Warn("game text cache unreadable", "path", path, "err", err)
 		return nil, time.Time{}
 	}
-	return m, info.ModTime()
+	return g, info.ModTime()
 }
 
 func writeGameTextCache(path string, b []byte) error {
@@ -136,16 +149,19 @@ func writeGameTextCache(path string, b []byte) error {
 	return os.Rename(tmp, path)
 }
 
-// parseGameText reads the source,translation columns of a game CSV. The first
-// occurrence of a source wins, as in the game's own lookup.
-func parseGameText(r io.Reader) (map[string]string, error) {
+// parseGameText reads the index, source and translation columns of a game
+// CSV. The first occurrence of a source wins, as in the game's own lookup.
+func parseGameText(r io.Reader) (*gameText, error) {
 	reader := csv.NewReader(r)
 	reader.FieldsPerRecord = -1
 	rows, err := reader.ReadAll()
 	if err != nil {
 		return nil, err
 	}
-	m := make(map[string]string, len(rows))
+	g := &gameText{
+		bySource: make(map[string]string, len(rows)),
+		sourceAt: make(map[int]string, len(rows)),
+	}
 	for i, row := range rows {
 		if i == 0 || len(row) < 3 {
 			continue
@@ -154,12 +170,15 @@ func parseGameText(r io.Reader) (map[string]string, error) {
 		if source == "" || translation == "" || strings.TrimSpace(source) == "" {
 			continue
 		}
-		if _, ok := m[source]; !ok {
-			m[source] = translation
+		if _, ok := g.bySource[source]; !ok {
+			g.bySource[source] = translation
+		}
+		if idx, err := strconv.Atoi(strings.TrimSpace(row[0])); err == nil && idx > 0 {
+			g.sourceAt[idx] = source
 		}
 	}
-	if len(m) == 0 {
+	if len(g.bySource) == 0 {
 		return nil, fmt.Errorf("game text: no translations")
 	}
-	return m, nil
+	return g, nil
 }

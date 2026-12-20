@@ -76,6 +76,39 @@ func TestPositionalInsert(t *testing.T) {
 	}
 }
 
+// Live translation updates arrive as positional arrays, and the schema
+// endpoint may be unavailable, so the fallback columns must decode them.
+func TestFallbackSchemaDecodesTranslationCorrections(t *testing.T) {
+	raw := json.RawMessage(`{"tables":[{"table_name":"translation_corrections","updates":[{
+		"deletes":["[1]"],
+		"inserts":["[1,23633,0,\"jp\",\"失われし建築パワー\"]"]
+	}]}]}`)
+	tables, err := decodeTableUpdates(raw, fallbackSchema())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(tables) != 1 {
+		t.Fatalf("tables = %+v", tables)
+	}
+	tu := tables[0]
+	if len(tu.Deletes) != 1 || tu.Deletes[0] != 1 {
+		t.Fatalf("deletes = %v", tu.Deletes)
+	}
+	if len(tu.Inserts) != 1 {
+		t.Fatalf("inserts = %v", tu.Inserts)
+	}
+	row := tu.Inserts[0]
+	if id, ok := ToUint64(row["id"]); !ok || id != 1 {
+		t.Errorf("id = %v", row["id"])
+	}
+	if index, ok := ToInt(row["string_index"]); !ok || index != 23633 {
+		t.Errorf("string_index = %v", row["string_index"])
+	}
+	if row["lang"] != "jp" || row["translation"] != "失われし建築パワー" {
+		t.Errorf("row = %v", row)
+	}
+}
+
 func TestEnumAndNumbers(t *testing.T) {
 	v := json.Number("1008806316829595884")
 	if n, ok := ToUint64(v); !ok || n != 1008806316829595884 {

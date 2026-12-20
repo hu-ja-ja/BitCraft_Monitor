@@ -56,14 +56,80 @@ func TestGlobalQueries(t *testing.T) {
 	ident := "0x" + strings.Repeat("c2", 32)
 	g := &globalTracker{ids: []uint64{42}, identities: map[uint64]string{42: ident}}
 	q := g.queries()
-	if len(q) != 2 {
+	if len(q) != 3 {
 		t.Fatalf("queries = %v", q)
 	}
-	if !strings.Contains(q[0], "FROM user_state WHERE entity_id = 42") {
-		t.Fatalf("user_state query = %q", q[0])
+	if q[0] != "SELECT * FROM translation_corrections" {
+		t.Fatalf("corrections query = %q", q[0])
 	}
-	if !strings.Contains(q[1], "FROM user_region_state WHERE identity = "+ident) {
-		t.Fatalf("user_region_state query = %q", q[1])
+	if !strings.Contains(q[1], "FROM user_state WHERE entity_id = 42") {
+		t.Fatalf("user_state query = %q", q[1])
+	}
+	if !strings.Contains(q[2], "FROM user_region_state WHERE identity = "+ident) {
+		t.Fatalf("user_region_state query = %q", q[2])
+	}
+
+	empty := &globalTracker{identities: map[uint64]string{}}
+	if q := empty.queries(); len(q) != 1 || q[0] != "SELECT * FROM translation_corrections" {
+		t.Fatalf("empty queries = %v", q)
+	}
+}
+
+func TestGlobalTranslationCorrectionsSnapshotAndUpdates(t *testing.T) {
+	h := testHub(nil)
+	h.textLocale = "jp"
+	h.textBase = &gameText{
+		locale:   "jp",
+		bySource: map[string]string{"Lost Construction Power": "建築パワー喪失"},
+		sourceAt: map[int]string{23633: "Lost Construction Power"},
+	}
+	row := func(id, translation string) relay.Row {
+		return relay.Row{
+			"id":           json.Number(id),
+			"string_index": json.Number("23633"),
+			"lang":         "jp",
+			"translation":  translation,
+		}
+	}
+
+	h.global.handleSnapshot(relay.Batch{Tables: []relay.TableUpdate{{
+		Table:   "translation_corrections",
+		Inserts: []relay.Row{row("1", "失われし建築パワー")},
+	}}})
+	if got := h.text["Lost Construction Power"]; got != "失われし建築パワー" {
+		t.Fatalf("snapshot translation = %q", got)
+	}
+
+	// A live update arrives as a delete and insert of the same row id.
+	h.global.handle(relay.Batch{Tables: []relay.TableUpdate{{
+		Table:   "translation_corrections",
+		Deletes: []uint64{1},
+		Inserts: []relay.Row{row("1", "新しい建築パワー")},
+	}}})
+	if got := h.text["Lost Construction Power"]; got != "新しい建築パワー" {
+		t.Fatalf("updated translation = %q", got)
+	}
+
+	// A delete removes the override and returns to the CSV translation.
+	h.global.handle(relay.Batch{Tables: []relay.TableUpdate{{
+		Table:   "translation_corrections",
+		Deletes: []uint64{1},
+	}}})
+	if got := h.text["Lost Construction Power"]; got != "建築パワー喪失" {
+		t.Fatalf("deleted translation = %q", got)
+	}
+
+	// A new snapshot replaces rows that vanished while disconnected.
+	h.global.handle(relay.Batch{Tables: []relay.TableUpdate{{
+		Table:   "translation_corrections",
+		Inserts: []relay.Row{row("2", "一時的")},
+	}}})
+	h.global.handleSnapshot(relay.Batch{Tables: []relay.TableUpdate{{
+		Table:   "translation_corrections",
+		Inserts: []relay.Row{row("3", "置き換え")},
+	}}})
+	if got := h.text["Lost Construction Power"]; got != "置き換え" {
+		t.Fatalf("replaced translation = %q", got)
 	}
 }
 
