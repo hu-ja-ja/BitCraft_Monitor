@@ -37,7 +37,7 @@ func In(locale string) Messages { return Messages{locale} }
 // AppTitle says "BitCraft Monitor"
 // in the language the app shows.
 func AppTitle() string {
-	return i18n.Say(func(l string) string { return In(l).AppTitle() })
+	return Catalog.Say("appTitle", nil)
 }
 
 // AppTitle says "BitCraft Monitor"
@@ -49,7 +49,7 @@ func (msgs Messages) AppTitle() string {
 // StatusLive says "LIVE"
 // in the language the app shows.
 func StatusLive() string {
-	return i18n.Say(func(l string) string { return In(l).StatusLive() })
+	return Catalog.Say("statusLive", nil)
 }
 
 // StatusLive says "LIVE"
@@ -61,7 +61,7 @@ func (msgs Messages) StatusLive() string {
 // StatusReconnecting says "RECONNECTING"
 // in the language the app shows.
 func StatusReconnecting() string {
-	return i18n.Say(func(l string) string { return In(l).StatusReconnecting() })
+	return Catalog.Say("statusReconnecting", nil)
 }
 
 // StatusReconnecting says "RECONNECTING"
@@ -73,7 +73,7 @@ func (msgs Messages) StatusReconnecting() string {
 // StatusOffline says "OFFLINE"
 // in the language the app shows.
 func StatusOffline() string {
-	return i18n.Say(func(l string) string { return In(l).StatusOffline() })
+	return Catalog.Say("statusOffline", nil)
 }
 
 // StatusOffline says "OFFLINE"
@@ -85,7 +85,7 @@ func (msgs Messages) StatusOffline() string {
 // NoAccounts says "No accounts tracked"
 // in the language the app shows.
 func NoAccounts() string {
-	return i18n.Say(func(l string) string { return In(l).NoAccounts() })
+	return Catalog.Say("noAccounts", nil)
 }
 
 // NoAccounts says "No accounts tracked"
@@ -97,7 +97,7 @@ func (msgs Messages) NoAccounts() string {
 // NoAccountsHint says "Add a player in Settings."
 // in the language the app shows.
 func NoAccountsHint() string {
-	return i18n.Say(func(l string) string { return In(l).NoAccountsHint() })
+	return Catalog.Say("noAccountsHint", nil)
 }
 
 // NoAccountsHint says "Add a player in Settings."
@@ -109,7 +109,7 @@ func (msgs Messages) NoAccountsHint() string {
 // AllOffline says "All players are offline"
 // in the language the app shows.
 func AllOffline() string {
-	return i18n.Say(func(l string) string { return In(l).AllOffline() })
+	return Catalog.Say("allOffline", nil)
 }
 
 // AllOffline says "All players are offline"
@@ -121,7 +121,7 @@ func (msgs Messages) AllOffline() string {
 // OpenSettings says "Open Settings"
 // in the language the app shows.
 func OpenSettings() string {
-	return i18n.Say(func(l string) string { return In(l).OpenSettings() })
+	return Catalog.Say("openSettings", nil)
 }
 
 // OpenSettings says "Open Settings"
@@ -133,7 +133,7 @@ func (msgs Messages) OpenSettings() string {
 // TooltipSettings says "Settings"
 // in the language the app shows.
 func TooltipSettings() string {
-	return i18n.Say(func(l string) string { return In(l).TooltipSettings() })
+	return Catalog.Say("tooltipSettings", nil)
 }
 
 // TooltipSettings says "Settings"
@@ -145,7 +145,7 @@ func (msgs Messages) TooltipSettings() string {
 // TooltipLock says "Lock (click-through)"
 // in the language the app shows.
 func TooltipLock() string {
-	return i18n.Say(func(l string) string { return In(l).TooltipLock() })
+	return Catalog.Say("tooltipLock", nil)
 }
 
 // TooltipLock says "Lock (click-through)"
@@ -157,7 +157,7 @@ func (msgs Messages) TooltipLock() string {
 // TooltipUnlock says "Unlock"
 // in the language the app shows.
 func TooltipUnlock() string {
-	return i18n.Say(func(l string) string { return In(l).TooltipUnlock() })
+	return Catalog.Say("tooltipUnlock", nil)
 }
 
 // TooltipUnlock says "Unlock"
@@ -169,7 +169,7 @@ func (msgs Messages) TooltipUnlock() string {
 // RegionLabel says "REGION {region}"
 // in the language the app shows.
 func RegionLabel(region string) string {
-	return i18n.Say(func(l string) string { return In(l).RegionLabel(region) })
+	return Catalog.Say("regionLabel", map[string]any{"region": region})
 }
 
 // RegionLabel says "REGION {region}"
@@ -181,7 +181,7 @@ func (msgs Messages) RegionLabel(region string) string {
 // RegionNameLabel says "{name} (R{region})"
 // in the language the app shows.
 func RegionNameLabel(name string, region string) string {
-	return i18n.Say(func(l string) string { return In(l).RegionNameLabel(name, region) })
+	return Catalog.Say("regionNameLabel", map[string]any{"name": name, "region": region})
 }
 
 // RegionNameLabel says "{name} (R{region})"
@@ -193,7 +193,7 @@ func (msgs Messages) RegionNameLabel(name string, region string) string {
 // RegionUnknown says "Unknown region"
 // in the language the app shows.
 func RegionUnknown() string {
-	return i18n.Say(func(l string) string { return In(l).RegionUnknown() })
+	return Catalog.Say("regionUnknown", nil)
 }
 
 // RegionUnknown says "Unknown region"
@@ -205,7 +205,7 @@ func (msgs Messages) RegionUnknown() string {
 // StaminaLabel says "STAMINA"
 // in the language the app shows.
 func StaminaLabel() string {
-	return i18n.Say(func(l string) string { return In(l).StaminaLabel() })
+	return Catalog.Say("staminaLabel", nil)
 }
 
 // StaminaLabel says "STAMINA"
@@ -217,7 +217,7 @@ func (msgs Messages) StaminaLabel() string {
 // HealthLabel says "HP"
 // in the language the app shows.
 func HealthLabel() string {
-	return i18n.Say(func(l string) string { return In(l).HealthLabel() })
+	return Catalog.Say("healthLabel", nil)
 }
 
 // HealthLabel says "HP"
@@ -229,7 +229,7 @@ func (msgs Messages) HealthLabel() string {
 // Online says "Online"
 // in the language the app shows.
 func Online() string {
-	return i18n.Say(func(l string) string { return In(l).Online() })
+	return Catalog.Say("online", nil)
 }
 
 // Online says "Online"
@@ -241,7 +241,7 @@ func (msgs Messages) Online() string {
 // Offline says "Offline"
 // in the language the app shows.
 func Offline() string {
-	return i18n.Say(func(l string) string { return In(l).Offline() })
+	return Catalog.Say("offline", nil)
 }
 
 // Offline says "Offline"
@@ -253,7 +253,7 @@ func (msgs Messages) Offline() string {
 // Idle says "Idle"
 // in the language the app shows.
 func Idle() string {
-	return i18n.Say(func(l string) string { return In(l).Idle() })
+	return Catalog.Say("idle", nil)
 }
 
 // Idle says "Idle"
@@ -265,7 +265,7 @@ func (msgs Messages) Idle() string {
 // PassiveLabel says "PASSIVE CRAFT"
 // in the language the app shows.
 func PassiveLabel() string {
-	return i18n.Say(func(l string) string { return In(l).PassiveLabel() })
+	return Catalog.Say("passiveLabel", nil)
 }
 
 // PassiveLabel says "PASSIVE CRAFT"
@@ -277,7 +277,7 @@ func (msgs Messages) PassiveLabel() string {
 // PlaceablesLabel says "PLACEABLES"
 // in the language the app shows.
 func PlaceablesLabel() string {
-	return i18n.Say(func(l string) string { return In(l).PlaceablesLabel() })
+	return Catalog.Say("placeablesLabel", nil)
 }
 
 // PlaceablesLabel says "PLACEABLES"
@@ -289,7 +289,7 @@ func (msgs Messages) PlaceablesLabel() string {
 // CurrentActionLabel says "CURRENT ACTION"
 // in the language the app shows.
 func CurrentActionLabel() string {
-	return i18n.Say(func(l string) string { return In(l).CurrentActionLabel() })
+	return Catalog.Say("currentActionLabel", nil)
 }
 
 // CurrentActionLabel says "CURRENT ACTION"
@@ -301,7 +301,7 @@ func (msgs Messages) CurrentActionLabel() string {
 // ActionExtract says "Extracting"
 // in the language the app shows.
 func ActionExtract() string {
-	return i18n.Say(func(l string) string { return In(l).ActionExtract() })
+	return Catalog.Say("actionExtract", nil)
 }
 
 // ActionExtract says "Extracting"
@@ -313,7 +313,7 @@ func (msgs Messages) ActionExtract() string {
 // ActionPave says "Paving"
 // in the language the app shows.
 func ActionPave() string {
-	return i18n.Say(func(l string) string { return In(l).ActionPave() })
+	return Catalog.Say("actionPave", nil)
 }
 
 // ActionPave says "Paving"
@@ -325,7 +325,7 @@ func (msgs Messages) ActionPave() string {
 // ActionBuild says "Building"
 // in the language the app shows.
 func ActionBuild() string {
-	return i18n.Say(func(l string) string { return In(l).ActionBuild() })
+	return Catalog.Say("actionBuild", nil)
 }
 
 // ActionBuild says "Building"
@@ -337,7 +337,7 @@ func (msgs Messages) ActionBuild() string {
 // ActionDeconstruct says "Deconstructing"
 // in the language the app shows.
 func ActionDeconstruct() string {
-	return i18n.Say(func(l string) string { return In(l).ActionDeconstruct() })
+	return Catalog.Say("actionDeconstruct", nil)
 }
 
 // ActionDeconstruct says "Deconstructing"
@@ -349,7 +349,7 @@ func (msgs Messages) ActionDeconstruct() string {
 // ActionRepair says "Repairing"
 // in the language the app shows.
 func ActionRepair() string {
-	return i18n.Say(func(l string) string { return In(l).ActionRepair() })
+	return Catalog.Say("actionRepair", nil)
 }
 
 // ActionRepair says "Repairing"
@@ -361,7 +361,7 @@ func (msgs Messages) ActionRepair() string {
 // ActionResupply says "Resupplying"
 // in the language the app shows.
 func ActionResupply() string {
-	return i18n.Say(func(l string) string { return In(l).ActionResupply() })
+	return Catalog.Say("actionResupply", nil)
 }
 
 // ActionResupply says "Resupplying"
@@ -373,7 +373,7 @@ func (msgs Messages) ActionResupply() string {
 // ActionTerraform says "Terraforming"
 // in the language the app shows.
 func ActionTerraform() string {
-	return i18n.Say(func(l string) string { return In(l).ActionTerraform() })
+	return Catalog.Say("actionTerraform", nil)
 }
 
 // ActionTerraform says "Terraforming"
@@ -385,7 +385,7 @@ func (msgs Messages) ActionTerraform() string {
 // ActionUseItem says "Using item"
 // in the language the app shows.
 func ActionUseItem() string {
-	return i18n.Say(func(l string) string { return In(l).ActionUseItem() })
+	return Catalog.Say("actionUseItem", nil)
 }
 
 // ActionUseItem says "Using item"
@@ -397,7 +397,7 @@ func (msgs Messages) ActionUseItem() string {
 // ActionCraft says "Crafting"
 // in the language the app shows.
 func ActionCraft() string {
-	return i18n.Say(func(l string) string { return In(l).ActionCraft() })
+	return Catalog.Say("actionCraft", nil)
 }
 
 // ActionCraft says "Crafting"
@@ -409,7 +409,7 @@ func (msgs Messages) ActionCraft() string {
 // ActionConvert says "Converting"
 // in the language the app shows.
 func ActionConvert() string {
-	return i18n.Say(func(l string) string { return In(l).ActionConvert() })
+	return Catalog.Say("actionConvert", nil)
 }
 
 // ActionConvert says "Converting"
@@ -421,7 +421,7 @@ func (msgs Messages) ActionConvert() string {
 // ActionProspect says "Prospecting"
 // in the language the app shows.
 func ActionProspect() string {
-	return i18n.Say(func(l string) string { return In(l).ActionProspect() })
+	return Catalog.Say("actionProspect", nil)
 }
 
 // ActionProspect says "Prospecting"
@@ -433,7 +433,7 @@ func (msgs Messages) ActionProspect() string {
 // ActionOther says "Working"
 // in the language the app shows.
 func ActionOther() string {
-	return i18n.Say(func(l string) string { return In(l).ActionOther() })
+	return Catalog.Say("actionOther", nil)
 }
 
 // ActionOther says "Working"
@@ -445,7 +445,7 @@ func (msgs Messages) ActionOther() string {
 // TargetLabel says "Target"
 // in the language the app shows.
 func TargetLabel() string {
-	return i18n.Say(func(l string) string { return In(l).TargetLabel() })
+	return Catalog.Say("targetLabel", nil)
 }
 
 // TargetLabel says "Target"
@@ -457,7 +457,7 @@ func (msgs Messages) TargetLabel() string {
 // AttackingLabel says "ATTACKING"
 // in the language the app shows.
 func AttackingLabel() string {
-	return i18n.Say(func(l string) string { return In(l).AttackingLabel() })
+	return Catalog.Say("attackingLabel", nil)
 }
 
 // AttackingLabel says "ATTACKING"
@@ -469,7 +469,7 @@ func (msgs Messages) AttackingLabel() string {
 // WalkingLabel says "WALKING"
 // in the language the app shows.
 func WalkingLabel() string {
-	return i18n.Say(func(l string) string { return In(l).WalkingLabel() })
+	return Catalog.Say("walkingLabel", nil)
 }
 
 // WalkingLabel says "WALKING"
@@ -481,7 +481,7 @@ func (msgs Messages) WalkingLabel() string {
 // Queued says "Queued"
 // in the language the app shows.
 func Queued() string {
-	return i18n.Say(func(l string) string { return In(l).Queued() })
+	return Catalog.Say("queued", nil)
 }
 
 // Queued says "Queued"
@@ -493,7 +493,7 @@ func (msgs Messages) Queued() string {
 // Processing says "Working"
 // in the language the app shows.
 func Processing() string {
-	return i18n.Say(func(l string) string { return In(l).Processing() })
+	return Catalog.Say("processing", nil)
 }
 
 // Processing says "Working"
@@ -505,7 +505,7 @@ func (msgs Messages) Processing() string {
 // Ready says "Ready"
 // in the language the app shows.
 func Ready() string {
-	return i18n.Say(func(l string) string { return In(l).Ready() })
+	return Catalog.Say("ready", nil)
 }
 
 // Ready says "Ready"
@@ -517,7 +517,7 @@ func (msgs Messages) Ready() string {
 // MoreItems says "{count, plural, one {# more} other {# more}}"
 // in the language the app shows.
 func MoreItems(count int) string {
-	return i18n.Say(func(l string) string { return In(l).MoreItems(count) })
+	return Catalog.Say("moreItems", map[string]any{"count": count})
 }
 
 // MoreItems says "{count, plural, one {# more} other {# more}}"
@@ -529,7 +529,7 @@ func (msgs Messages) MoreItems(count int) string {
 // Connecting says "Connecting..."
 // in the language the app shows.
 func Connecting() string {
-	return i18n.Say(func(l string) string { return In(l).Connecting() })
+	return Catalog.Say("connecting", nil)
 }
 
 // Connecting says "Connecting..."
@@ -541,7 +541,7 @@ func (msgs Messages) Connecting() string {
 // RecipeFallback says "Recipe {id}"
 // in the language the app shows.
 func RecipeFallback(id string) string {
-	return i18n.Say(func(l string) string { return In(l).RecipeFallback(id) })
+	return Catalog.Say("recipeFallback", map[string]any{"id": id})
 }
 
 // RecipeFallback says "Recipe {id}"
@@ -553,7 +553,7 @@ func (msgs Messages) RecipeFallback(id string) string {
 // PlaceableFallback says "Placeable {id}"
 // in the language the app shows.
 func PlaceableFallback(id string) string {
-	return i18n.Say(func(l string) string { return In(l).PlaceableFallback(id) })
+	return Catalog.Say("placeableFallback", map[string]any{"id": id})
 }
 
 // PlaceableFallback says "Placeable {id}"
@@ -565,7 +565,7 @@ func (msgs Messages) PlaceableFallback(id string) string {
 // StationFallback says "Unknown station"
 // in the language the app shows.
 func StationFallback() string {
-	return i18n.Say(func(l string) string { return In(l).StationFallback() })
+	return Catalog.Say("stationFallback", nil)
 }
 
 // StationFallback says "Unknown station"
@@ -577,7 +577,7 @@ func (msgs Messages) StationFallback() string {
 // NotifyStaminaTitle says "Stamina full"
 // in the language the app shows.
 func NotifyStaminaTitle() string {
-	return i18n.Say(func(l string) string { return In(l).NotifyStaminaTitle() })
+	return Catalog.Say("notifyStaminaTitle", nil)
 }
 
 // NotifyStaminaTitle says "Stamina full"
@@ -589,7 +589,7 @@ func (msgs Messages) NotifyStaminaTitle() string {
 // NotifyStaminaBody says "{name}: stamina is full ({value}/{max})"
 // in the language the app shows.
 func NotifyStaminaBody(name string, value string, max string) string {
-	return i18n.Say(func(l string) string { return In(l).NotifyStaminaBody(name, value, max) })
+	return Catalog.Say("notifyStaminaBody", map[string]any{"name": name, "value": value, "max": max})
 }
 
 // NotifyStaminaBody says "{name}: stamina is full ({value}/{max})"
@@ -601,7 +601,7 @@ func (msgs Messages) NotifyStaminaBody(name string, value string, max string) st
 // NotifyHealthTitle says "HP decreased"
 // in the language the app shows.
 func NotifyHealthTitle() string {
-	return i18n.Say(func(l string) string { return In(l).NotifyHealthTitle() })
+	return Catalog.Say("notifyHealthTitle", nil)
 }
 
 // NotifyHealthTitle says "HP decreased"
@@ -613,7 +613,7 @@ func (msgs Messages) NotifyHealthTitle() string {
 // NotifyHealthBody says "{name}: HP dropped by {loss} ({value}/{max})"
 // in the language the app shows.
 func NotifyHealthBody(name string, loss string, value string, max string) string {
-	return i18n.Say(func(l string) string { return In(l).NotifyHealthBody(name, loss, value, max) })
+	return Catalog.Say("notifyHealthBody", map[string]any{"name": name, "loss": loss, "value": value, "max": max})
 }
 
 // NotifyHealthBody says "{name}: HP dropped by {loss} ({value}/{max})"
@@ -625,7 +625,7 @@ func (msgs Messages) NotifyHealthBody(name string, loss string, value string, ma
 // NotifySatiationTitle says "Satiation low"
 // in the language the app shows.
 func NotifySatiationTitle() string {
-	return i18n.Say(func(l string) string { return In(l).NotifySatiationTitle() })
+	return Catalog.Say("notifySatiationTitle", nil)
 }
 
 // NotifySatiationTitle says "Satiation low"
@@ -637,7 +637,7 @@ func (msgs Messages) NotifySatiationTitle() string {
 // NotifySatiationBody says "{name}: satiation dropped below {threshold}% ({value}/{max})"
 // in the language the app shows.
 func NotifySatiationBody(name string, threshold string, value string, max string) string {
-	return i18n.Say(func(l string) string { return In(l).NotifySatiationBody(name, threshold, value, max) })
+	return Catalog.Say("notifySatiationBody", map[string]any{"name": name, "threshold": threshold, "value": value, "max": max})
 }
 
 // NotifySatiationBody says "{name}: satiation dropped below {threshold}% ({value}/{max})"
@@ -649,7 +649,7 @@ func (msgs Messages) NotifySatiationBody(name string, threshold string, value st
 // NotifyPassiveTitle says "Crafting finished"
 // in the language the app shows.
 func NotifyPassiveTitle() string {
-	return i18n.Say(func(l string) string { return In(l).NotifyPassiveTitle() })
+	return Catalog.Say("notifyPassiveTitle", nil)
 }
 
 // NotifyPassiveTitle says "Crafting finished"
@@ -661,7 +661,7 @@ func (msgs Messages) NotifyPassiveTitle() string {
 // NotifyPassiveBodyOne says "{name}: {building} finished {recipe}"
 // in the language the app shows.
 func NotifyPassiveBodyOne(name string, building string, recipe string) string {
-	return i18n.Say(func(l string) string { return In(l).NotifyPassiveBodyOne(name, building, recipe) })
+	return Catalog.Say("notifyPassiveBodyOne", map[string]any{"name": name, "building": building, "recipe": recipe})
 }
 
 // NotifyPassiveBodyOne says "{name}: {building} finished {recipe}"
@@ -673,7 +673,7 @@ func (msgs Messages) NotifyPassiveBodyOne(name string, building string, recipe s
 // NotifyPassiveBodyMany says "{name}: {building} finished {recipe}, {count, plural, one {# craft} other {# crafts}}"
 // in the language the app shows.
 func NotifyPassiveBodyMany(name string, building string, recipe string, count int) string {
-	return i18n.Say(func(l string) string { return In(l).NotifyPassiveBodyMany(name, building, recipe, count) })
+	return Catalog.Say("notifyPassiveBodyMany", map[string]any{"name": name, "building": building, "recipe": recipe, "count": count})
 }
 
 // NotifyPassiveBodyMany says "{name}: {building} finished {recipe}, {count, plural, one {# craft} other {# crafts}}"
@@ -685,7 +685,7 @@ func (msgs Messages) NotifyPassiveBodyMany(name string, building string, recipe 
 // NotifyPlaceableTitle says "Growth finished"
 // in the language the app shows.
 func NotifyPlaceableTitle() string {
-	return i18n.Say(func(l string) string { return In(l).NotifyPlaceableTitle() })
+	return Catalog.Say("notifyPlaceableTitle", nil)
 }
 
 // NotifyPlaceableTitle says "Growth finished"
@@ -697,7 +697,7 @@ func (msgs Messages) NotifyPlaceableTitle() string {
 // NotifyPlaceableBodyOne says "{name}: {placeable} finished growing"
 // in the language the app shows.
 func NotifyPlaceableBodyOne(name string, placeable string) string {
-	return i18n.Say(func(l string) string { return In(l).NotifyPlaceableBodyOne(name, placeable) })
+	return Catalog.Say("notifyPlaceableBodyOne", map[string]any{"name": name, "placeable": placeable})
 }
 
 // NotifyPlaceableBodyOne says "{name}: {placeable} finished growing"
@@ -709,7 +709,7 @@ func (msgs Messages) NotifyPlaceableBodyOne(name string, placeable string) strin
 // NotifyPlaceableBodyMany says "{name}: {placeable} finished growing, {count, plural, one {# placeable} other {# placeables}}"
 // in the language the app shows.
 func NotifyPlaceableBodyMany(name string, placeable string, count int) string {
-	return i18n.Say(func(l string) string { return In(l).NotifyPlaceableBodyMany(name, placeable, count) })
+	return Catalog.Say("notifyPlaceableBodyMany", map[string]any{"name": name, "placeable": placeable, "count": count})
 }
 
 // NotifyPlaceableBodyMany says "{name}: {placeable} finished growing, {count, plural, one {# placeable} other {# placeables}}"
@@ -721,7 +721,7 @@ func (msgs Messages) NotifyPlaceableBodyMany(name string, placeable string, coun
 // NotifyPlaceableGoneTitle says "Placeable expired"
 // in the language the app shows.
 func NotifyPlaceableGoneTitle() string {
-	return i18n.Say(func(l string) string { return In(l).NotifyPlaceableGoneTitle() })
+	return Catalog.Say("notifyPlaceableGoneTitle", nil)
 }
 
 // NotifyPlaceableGoneTitle says "Placeable expired"
@@ -733,7 +733,7 @@ func (msgs Messages) NotifyPlaceableGoneTitle() string {
 // NotifyPlaceableGoneBodyOne says "{name}: {placeable} disappeared"
 // in the language the app shows.
 func NotifyPlaceableGoneBodyOne(name string, placeable string) string {
-	return i18n.Say(func(l string) string { return In(l).NotifyPlaceableGoneBodyOne(name, placeable) })
+	return Catalog.Say("notifyPlaceableGoneBodyOne", map[string]any{"name": name, "placeable": placeable})
 }
 
 // NotifyPlaceableGoneBodyOne says "{name}: {placeable} disappeared"
@@ -745,7 +745,7 @@ func (msgs Messages) NotifyPlaceableGoneBodyOne(name string, placeable string) s
 // NotifyPlaceableGoneBodyMany says "{name}: {placeable} disappeared, {count, plural, one {# placeable} other {# placeables}}"
 // in the language the app shows.
 func NotifyPlaceableGoneBodyMany(name string, placeable string, count int) string {
-	return i18n.Say(func(l string) string { return In(l).NotifyPlaceableGoneBodyMany(name, placeable, count) })
+	return Catalog.Say("notifyPlaceableGoneBodyMany", map[string]any{"name": name, "placeable": placeable, "count": count})
 }
 
 // NotifyPlaceableGoneBodyMany says "{name}: {placeable} disappeared, {count, plural, one {# placeable} other {# placeables}}"
@@ -757,7 +757,7 @@ func (msgs Messages) NotifyPlaceableGoneBodyMany(name string, placeable string, 
 // NotifyActiveTitle says "Action finished"
 // in the language the app shows.
 func NotifyActiveTitle() string {
-	return i18n.Say(func(l string) string { return In(l).NotifyActiveTitle() })
+	return Catalog.Say("notifyActiveTitle", nil)
 }
 
 // NotifyActiveTitle says "Action finished"
@@ -769,7 +769,7 @@ func (msgs Messages) NotifyActiveTitle() string {
 // NotifyActiveBody says "{name}: {action} finished"
 // in the language the app shows.
 func NotifyActiveBody(name string, action string) string {
-	return i18n.Say(func(l string) string { return In(l).NotifyActiveBody(name, action) })
+	return Catalog.Say("notifyActiveBody", map[string]any{"name": name, "action": action})
 }
 
 // NotifyActiveBody says "{name}: {action} finished"
@@ -781,7 +781,7 @@ func (msgs Messages) NotifyActiveBody(name string, action string) string {
 // NotifyTravelTitle says "Travel finished"
 // in the language the app shows.
 func NotifyTravelTitle() string {
-	return i18n.Say(func(l string) string { return In(l).NotifyTravelTitle() })
+	return Catalog.Say("notifyTravelTitle", nil)
 }
 
 // NotifyTravelTitle says "Travel finished"
@@ -793,7 +793,7 @@ func (msgs Messages) NotifyTravelTitle() string {
 // NotifyTravelBody says "{name}: travel finished"
 // in the language the app shows.
 func NotifyTravelBody(name string) string {
-	return i18n.Say(func(l string) string { return In(l).NotifyTravelBody(name) })
+	return Catalog.Say("notifyTravelBody", map[string]any{"name": name})
 }
 
 // NotifyTravelBody says "{name}: travel finished"
@@ -805,7 +805,7 @@ func (msgs Messages) NotifyTravelBody(name string) string {
 // NotifyIdleTitle says "Idle detected"
 // in the language the app shows.
 func NotifyIdleTitle() string {
-	return i18n.Say(func(l string) string { return In(l).NotifyIdleTitle() })
+	return Catalog.Say("notifyIdleTitle", nil)
 }
 
 // NotifyIdleTitle says "Idle detected"
@@ -817,7 +817,7 @@ func (msgs Messages) NotifyIdleTitle() string {
 // NotifyIdleBody says "{name}: no activity for {seconds, plural, one {# second} other {# seconds}}"
 // in the language the app shows.
 func NotifyIdleBody(name string, seconds int) string {
-	return i18n.Say(func(l string) string { return In(l).NotifyIdleBody(name, seconds) })
+	return Catalog.Say("notifyIdleBody", map[string]any{"name": name, "seconds": seconds})
 }
 
 // NotifyIdleBody says "{name}: no activity for {seconds, plural, one {# second} other {# seconds}}"
@@ -829,7 +829,7 @@ func (msgs Messages) NotifyIdleBody(name string, seconds int) string {
 // NotifySpawnTitle says "Spawn alert"
 // in the language the app shows.
 func NotifySpawnTitle() string {
-	return i18n.Say(func(l string) string { return In(l).NotifySpawnTitle() })
+	return Catalog.Say("notifySpawnTitle", nil)
 }
 
 // NotifySpawnTitle says "Spawn alert"
@@ -841,7 +841,7 @@ func (msgs Messages) NotifySpawnTitle() string {
 // NotifySpawnBody says "{name}: {spawn} spawned"
 // in the language the app shows.
 func NotifySpawnBody(name string, spawn string) string {
-	return i18n.Say(func(l string) string { return In(l).NotifySpawnBody(name, spawn) })
+	return Catalog.Say("notifySpawnBody", map[string]any{"name": name, "spawn": spawn})
 }
 
 // NotifySpawnBody says "{name}: {spawn} spawned"
@@ -853,7 +853,7 @@ func (msgs Messages) NotifySpawnBody(name string, spawn string) string {
 // NotifyHistoryTitle says "Notification history"
 // in the language the app shows.
 func NotifyHistoryTitle() string {
-	return i18n.Say(func(l string) string { return In(l).NotifyHistoryTitle() })
+	return Catalog.Say("notifyHistoryTitle", nil)
 }
 
 // NotifyHistoryTitle says "Notification history"
@@ -865,7 +865,7 @@ func (msgs Messages) NotifyHistoryTitle() string {
 // NotifyHistoryWindowTitle says "Notification history - BitCraft Monitor"
 // in the language the app shows.
 func NotifyHistoryWindowTitle() string {
-	return i18n.Say(func(l string) string { return In(l).NotifyHistoryWindowTitle() })
+	return Catalog.Say("notifyHistoryWindowTitle", nil)
 }
 
 // NotifyHistoryWindowTitle says "Notification history - BitCraft Monitor"
@@ -877,7 +877,7 @@ func (msgs Messages) NotifyHistoryWindowTitle() string {
 // NotifyHistoryEmpty says "No notifications yet"
 // in the language the app shows.
 func NotifyHistoryEmpty() string {
-	return i18n.Say(func(l string) string { return In(l).NotifyHistoryEmpty() })
+	return Catalog.Say("notifyHistoryEmpty", nil)
 }
 
 // NotifyHistoryEmpty says "No notifications yet"
@@ -889,7 +889,7 @@ func (msgs Messages) NotifyHistoryEmpty() string {
 // NotifyHistoryEmptyHint says "Notifications appear here, newest first."
 // in the language the app shows.
 func NotifyHistoryEmptyHint() string {
-	return i18n.Say(func(l string) string { return In(l).NotifyHistoryEmptyHint() })
+	return Catalog.Say("notifyHistoryEmptyHint", nil)
 }
 
 // NotifyHistoryEmptyHint says "Notifications appear here, newest first."
@@ -901,7 +901,7 @@ func (msgs Messages) NotifyHistoryEmptyHint() string {
 // NotifyHistoryResize says "Drag to resize height"
 // in the language the app shows.
 func NotifyHistoryResize() string {
-	return i18n.Say(func(l string) string { return In(l).NotifyHistoryResize() })
+	return Catalog.Say("notifyHistoryResize", nil)
 }
 
 // NotifyHistoryResize says "Drag to resize height"
@@ -913,7 +913,7 @@ func (msgs Messages) NotifyHistoryResize() string {
 // NotifyHistoryClose says "Close"
 // in the language the app shows.
 func NotifyHistoryClose() string {
-	return i18n.Say(func(l string) string { return In(l).NotifyHistoryClose() })
+	return Catalog.Say("notifyHistoryClose", nil)
 }
 
 // NotifyHistoryClose says "Close"
@@ -925,7 +925,7 @@ func (msgs Messages) NotifyHistoryClose() string {
 // NotifyHistoryCount says "{count, plural, one {# item} other {# items}}"
 // in the language the app shows.
 func NotifyHistoryCount(count int) string {
-	return i18n.Say(func(l string) string { return In(l).NotifyHistoryCount(count) })
+	return Catalog.Say("notifyHistoryCount", map[string]any{"count": count})
 }
 
 // NotifyHistoryCount says "{count, plural, one {# item} other {# items}}"
@@ -937,7 +937,7 @@ func (msgs Messages) NotifyHistoryCount(count int) string {
 // SettingsTitle says "Settings"
 // in the language the app shows.
 func SettingsTitle() string {
-	return i18n.Say(func(l string) string { return In(l).SettingsTitle() })
+	return Catalog.Say("settingsTitle", nil)
 }
 
 // SettingsTitle says "Settings"
@@ -949,7 +949,7 @@ func (msgs Messages) SettingsTitle() string {
 // SettingsWindowTitle says "Settings - BitCraft Monitor"
 // in the language the app shows.
 func SettingsWindowTitle() string {
-	return i18n.Say(func(l string) string { return In(l).SettingsWindowTitle() })
+	return Catalog.Say("settingsWindowTitle", nil)
 }
 
 // SettingsWindowTitle says "Settings - BitCraft Monitor"
@@ -961,7 +961,7 @@ func (msgs Messages) SettingsWindowTitle() string {
 // TabAccounts says "Accounts"
 // in the language the app shows.
 func TabAccounts() string {
-	return i18n.Say(func(l string) string { return In(l).TabAccounts() })
+	return Catalog.Say("tabAccounts", nil)
 }
 
 // TabAccounts says "Accounts"
@@ -973,7 +973,7 @@ func (msgs Messages) TabAccounts() string {
 // TabNotifications says "Notifications"
 // in the language the app shows.
 func TabNotifications() string {
-	return i18n.Say(func(l string) string { return In(l).TabNotifications() })
+	return Catalog.Say("tabNotifications", nil)
 }
 
 // TabNotifications says "Notifications"
@@ -985,7 +985,7 @@ func (msgs Messages) TabNotifications() string {
 // TabAppearance says "Appearance"
 // in the language the app shows.
 func TabAppearance() string {
-	return i18n.Say(func(l string) string { return In(l).TabAppearance() })
+	return Catalog.Say("tabAppearance", nil)
 }
 
 // TabAppearance says "Appearance"
@@ -997,7 +997,7 @@ func (msgs Messages) TabAppearance() string {
 // TabInfo says "About"
 // in the language the app shows.
 func TabInfo() string {
-	return i18n.Say(func(l string) string { return In(l).TabInfo() })
+	return Catalog.Say("tabInfo", nil)
 }
 
 // TabInfo says "About"
@@ -1009,7 +1009,7 @@ func (msgs Messages) TabInfo() string {
 // AccountsSection says "Registered accounts"
 // in the language the app shows.
 func AccountsSection() string {
-	return i18n.Say(func(l string) string { return In(l).AccountsSection() })
+	return Catalog.Say("accountsSection", nil)
 }
 
 // AccountsSection says "Registered accounts"
@@ -1021,7 +1021,7 @@ func (msgs Messages) AccountsSection() string {
 // AddPlayerSection says "Add player"
 // in the language the app shows.
 func AddPlayerSection() string {
-	return i18n.Say(func(l string) string { return In(l).AddPlayerSection() })
+	return Catalog.Say("addPlayerSection", nil)
 }
 
 // AddPlayerSection says "Add player"
@@ -1033,7 +1033,7 @@ func (msgs Messages) AddPlayerSection() string {
 // AccountsHint says "Search by player name to add one or more accounts."
 // in the language the app shows.
 func AccountsHint() string {
-	return i18n.Say(func(l string) string { return In(l).AccountsHint() })
+	return Catalog.Say("accountsHint", nil)
 }
 
 // AccountsHint says "Search by player name to add one or more accounts."
@@ -1045,7 +1045,7 @@ func (msgs Messages) AccountsHint() string {
 // NoAccountsSettings says "No accounts added yet."
 // in the language the app shows.
 func NoAccountsSettings() string {
-	return i18n.Say(func(l string) string { return In(l).NoAccountsSettings() })
+	return Catalog.Say("noAccountsSettings", nil)
 }
 
 // NoAccountsSettings says "No accounts added yet."
@@ -1057,7 +1057,7 @@ func (msgs Messages) NoAccountsSettings() string {
 // SearchPlaceholder says "Player name"
 // in the language the app shows.
 func SearchPlaceholder() string {
-	return i18n.Say(func(l string) string { return In(l).SearchPlaceholder() })
+	return Catalog.Say("searchPlaceholder", nil)
 }
 
 // SearchPlaceholder says "Player name"
@@ -1069,7 +1069,7 @@ func (msgs Messages) SearchPlaceholder() string {
 // SearchAction says "Search"
 // in the language the app shows.
 func SearchAction() string {
-	return i18n.Say(func(l string) string { return In(l).SearchAction() })
+	return Catalog.Say("searchAction", nil)
 }
 
 // SearchAction says "Search"
@@ -1081,7 +1081,7 @@ func (msgs Messages) SearchAction() string {
 // SearchHint says "Type at least 2 characters."
 // in the language the app shows.
 func SearchHint() string {
-	return i18n.Say(func(l string) string { return In(l).SearchHint() })
+	return Catalog.Say("searchHint", nil)
 }
 
 // SearchHint says "Type at least 2 characters."
@@ -1093,7 +1093,7 @@ func (msgs Messages) SearchHint() string {
 // SearchEmpty says "No players found."
 // in the language the app shows.
 func SearchEmpty() string {
-	return i18n.Say(func(l string) string { return In(l).SearchEmpty() })
+	return Catalog.Say("searchEmpty", nil)
 }
 
 // SearchEmpty says "No players found."
@@ -1105,7 +1105,7 @@ func (msgs Messages) SearchEmpty() string {
 // SearchFailed says "Search failed: {error}"
 // in the language the app shows.
 func SearchFailed(error string) string {
-	return i18n.Say(func(l string) string { return In(l).SearchFailed(error) })
+	return Catalog.Say("searchFailed", map[string]any{"error": error})
 }
 
 // SearchFailed says "Search failed: {error}"
@@ -1117,7 +1117,7 @@ func (msgs Messages) SearchFailed(error string) string {
 // AddAction says "Add"
 // in the language the app shows.
 func AddAction() string {
-	return i18n.Say(func(l string) string { return In(l).AddAction() })
+	return Catalog.Say("addAction", nil)
 }
 
 // AddAction says "Add"
@@ -1129,7 +1129,7 @@ func (msgs Messages) AddAction() string {
 // RemoveAction says "Remove"
 // in the language the app shows.
 func RemoveAction() string {
-	return i18n.Say(func(l string) string { return In(l).RemoveAction() })
+	return Catalog.Say("removeAction", nil)
 }
 
 // RemoveAction says "Remove"
@@ -1141,7 +1141,7 @@ func (msgs Messages) RemoveAction() string {
 // CancelAction says "Cancel"
 // in the language the app shows.
 func CancelAction() string {
-	return i18n.Say(func(l string) string { return In(l).CancelAction() })
+	return Catalog.Say("cancelAction", nil)
 }
 
 // CancelAction says "Cancel"
@@ -1153,7 +1153,7 @@ func (msgs Messages) CancelAction() string {
 // RemoveAccountTitle says "Remove account?"
 // in the language the app shows.
 func RemoveAccountTitle() string {
-	return i18n.Say(func(l string) string { return In(l).RemoveAccountTitle() })
+	return Catalog.Say("removeAccountTitle", nil)
 }
 
 // RemoveAccountTitle says "Remove account?"
@@ -1165,7 +1165,7 @@ func (msgs Messages) RemoveAccountTitle() string {
 // RemoveAccountMessage says "“{name}” is removed from the list, and this account's custom settings are deleted."
 // in the language the app shows.
 func RemoveAccountMessage(name string) string {
-	return i18n.Say(func(l string) string { return In(l).RemoveAccountMessage(name) })
+	return Catalog.Say("removeAccountMessage", map[string]any{"name": name})
 }
 
 // RemoveAccountMessage says "“{name}” is removed from the list, and this account's custom settings are deleted."
@@ -1177,7 +1177,7 @@ func (msgs Messages) RemoveAccountMessage(name string) string {
 // AddedLabel says "Added"
 // in the language the app shows.
 func AddedLabel() string {
-	return i18n.Say(func(l string) string { return In(l).AddedLabel() })
+	return Catalog.Say("addedLabel", nil)
 }
 
 // AddedLabel says "Added"
@@ -1189,7 +1189,7 @@ func (msgs Messages) AddedLabel() string {
 // AccountCustomBadge says "Custom"
 // in the language the app shows.
 func AccountCustomBadge() string {
-	return i18n.Say(func(l string) string { return In(l).AccountCustomBadge() })
+	return Catalog.Say("accountCustomBadge", nil)
 }
 
 // AccountCustomBadge says "Custom"
@@ -1201,7 +1201,7 @@ func (msgs Messages) AccountCustomBadge() string {
 // AccountSettingsTrigger says "Notifications & display"
 // in the language the app shows.
 func AccountSettingsTrigger() string {
-	return i18n.Say(func(l string) string { return In(l).AccountSettingsTrigger() })
+	return Catalog.Say("accountSettingsTrigger", nil)
 }
 
 // AccountSettingsTrigger says "Notifications & display"
@@ -1213,7 +1213,7 @@ func (msgs Messages) AccountSettingsTrigger() string {
 // AccountCustomSettings says "Use custom settings for this account"
 // in the language the app shows.
 func AccountCustomSettings() string {
-	return i18n.Say(func(l string) string { return In(l).AccountCustomSettings() })
+	return Catalog.Say("accountCustomSettings", nil)
 }
 
 // AccountCustomSettings says "Use custom settings for this account"
@@ -1225,7 +1225,7 @@ func (msgs Messages) AccountCustomSettings() string {
 // AccountCustomSettingsHint says "Off follows the global settings. On uses notification and display settings just for this account."
 // in the language the app shows.
 func AccountCustomSettingsHint() string {
-	return i18n.Say(func(l string) string { return In(l).AccountCustomSettingsHint() })
+	return Catalog.Say("accountCustomSettingsHint", nil)
 }
 
 // AccountCustomSettingsHint says "Off follows the global settings. On uses notification and display settings just for this account."
@@ -1237,7 +1237,7 @@ func (msgs Messages) AccountCustomSettingsHint() string {
 // ReorderAccount says "Reorder {name}"
 // in the language the app shows.
 func ReorderAccount(name string) string {
-	return i18n.Say(func(l string) string { return In(l).ReorderAccount(name) })
+	return Catalog.Say("reorderAccount", map[string]any{"name": name})
 }
 
 // ReorderAccount says "Reorder {name}"
@@ -1249,7 +1249,7 @@ func (msgs Messages) ReorderAccount(name string) string {
 // ReorderAccountHint says "Drag to reorder"
 // in the language the app shows.
 func ReorderAccountHint() string {
-	return i18n.Say(func(l string) string { return In(l).ReorderAccountHint() })
+	return Catalog.Say("reorderAccountHint", nil)
 }
 
 // ReorderAccountHint says "Drag to reorder"
@@ -1261,7 +1261,7 @@ func (msgs Messages) ReorderAccountHint() string {
 // GlobalSettingsHint says "Applies to accounts that do not use custom settings."
 // in the language the app shows.
 func GlobalSettingsHint() string {
-	return i18n.Say(func(l string) string { return In(l).GlobalSettingsHint() })
+	return Catalog.Say("globalSettingsHint", nil)
 }
 
 // GlobalSettingsHint says "Applies to accounts that do not use custom settings."
@@ -1273,7 +1273,7 @@ func (msgs Messages) GlobalSettingsHint() string {
 // NotificationsSection says "Notification events"
 // in the language the app shows.
 func NotificationsSection() string {
-	return i18n.Say(func(l string) string { return In(l).NotificationsSection() })
+	return Catalog.Say("notificationsSection", nil)
 }
 
 // NotificationsSection says "Notification events"
@@ -1285,7 +1285,7 @@ func (msgs Messages) NotificationsSection() string {
 // NotifyClickSection says "Click action"
 // in the language the app shows.
 func NotifyClickSection() string {
-	return i18n.Say(func(l string) string { return In(l).NotifyClickSection() })
+	return Catalog.Say("notifyClickSection", nil)
 }
 
 // NotifyClickSection says "Click action"
@@ -1297,7 +1297,7 @@ func (msgs Messages) NotifyClickSection() string {
 // NotifyStamina says "Stamina full"
 // in the language the app shows.
 func NotifyStamina() string {
-	return i18n.Say(func(l string) string { return In(l).NotifyStamina() })
+	return Catalog.Say("notifyStamina", nil)
 }
 
 // NotifyStamina says "Stamina full"
@@ -1309,7 +1309,7 @@ func (msgs Messages) NotifyStamina() string {
 // NotifyStaminaMinUse says "Min use"
 // in the language the app shows.
 func NotifyStaminaMinUse() string {
-	return i18n.Say(func(l string) string { return In(l).NotifyStaminaMinUse() })
+	return Catalog.Say("notifyStaminaMinUse", nil)
 }
 
 // NotifyStaminaMinUse says "Min use"
@@ -1321,7 +1321,7 @@ func (msgs Messages) NotifyStaminaMinUse() string {
 // NotifyStaminaMinUseHint says "Only notify when this share of stamina was used before refilling (0% always notifies)."
 // in the language the app shows.
 func NotifyStaminaMinUseHint() string {
-	return i18n.Say(func(l string) string { return In(l).NotifyStaminaMinUseHint() })
+	return Catalog.Say("notifyStaminaMinUseHint", nil)
 }
 
 // NotifyStaminaMinUseHint says "Only notify when this share of stamina was used before refilling (0% always notifies)."
@@ -1333,7 +1333,7 @@ func (msgs Messages) NotifyStaminaMinUseHint() string {
 // NotifyHealth says "HP decreased"
 // in the language the app shows.
 func NotifyHealth() string {
-	return i18n.Say(func(l string) string { return In(l).NotifyHealth() })
+	return Catalog.Say("notifyHealth", nil)
 }
 
 // NotifyHealth says "HP decreased"
@@ -1345,7 +1345,7 @@ func (msgs Messages) NotifyHealth() string {
 // NotifyHealthMinLoss says "Min loss"
 // in the language the app shows.
 func NotifyHealthMinLoss() string {
-	return i18n.Say(func(l string) string { return In(l).NotifyHealthMinLoss() })
+	return Catalog.Say("notifyHealthMinLoss", nil)
 }
 
 // NotifyHealthMinLoss says "Min loss"
@@ -1357,7 +1357,7 @@ func (msgs Messages) NotifyHealthMinLoss() string {
 // NotifyHealthMinLossHint says "Notify once when HP drops by at least this share of max HP; resets when HP is back to full (0% always notifies)."
 // in the language the app shows.
 func NotifyHealthMinLossHint() string {
-	return i18n.Say(func(l string) string { return In(l).NotifyHealthMinLossHint() })
+	return Catalog.Say("notifyHealthMinLossHint", nil)
 }
 
 // NotifyHealthMinLossHint says "Notify once when HP drops by at least this share of max HP; resets when HP is back to full (0% always notifies)."
@@ -1369,7 +1369,7 @@ func (msgs Messages) NotifyHealthMinLossHint() string {
 // NotifySatiation says "Satiation low"
 // in the language the app shows.
 func NotifySatiation() string {
-	return i18n.Say(func(l string) string { return In(l).NotifySatiation() })
+	return Catalog.Say("notifySatiation", nil)
 }
 
 // NotifySatiation says "Satiation low"
@@ -1381,7 +1381,7 @@ func (msgs Messages) NotifySatiation() string {
 // NotifySatiationThreshold says "Threshold"
 // in the language the app shows.
 func NotifySatiationThreshold() string {
-	return i18n.Say(func(l string) string { return In(l).NotifySatiationThreshold() })
+	return Catalog.Say("notifySatiationThreshold", nil)
 }
 
 // NotifySatiationThreshold says "Threshold"
@@ -1393,7 +1393,7 @@ func (msgs Messages) NotifySatiationThreshold() string {
 // NotifySatiationThresholdHint says "Notify once when satiation drops below this share of max satiation; resets when it returns to or above it (0% disables)."
 // in the language the app shows.
 func NotifySatiationThresholdHint() string {
-	return i18n.Say(func(l string) string { return In(l).NotifySatiationThresholdHint() })
+	return Catalog.Say("notifySatiationThresholdHint", nil)
 }
 
 // NotifySatiationThresholdHint says "Notify once when satiation drops below this share of max satiation; resets when it returns to or above it (0% disables)."
@@ -1405,7 +1405,7 @@ func (msgs Messages) NotifySatiationThresholdHint() string {
 // NotifyPassive says "Passive crafts finished"
 // in the language the app shows.
 func NotifyPassive() string {
-	return i18n.Say(func(l string) string { return In(l).NotifyPassive() })
+	return Catalog.Say("notifyPassive", nil)
 }
 
 // NotifyPassive says "Passive crafts finished"
@@ -1417,7 +1417,7 @@ func (msgs Messages) NotifyPassive() string {
 // NotifyPlaceable says "Placeables finished or expired"
 // in the language the app shows.
 func NotifyPlaceable() string {
-	return i18n.Say(func(l string) string { return In(l).NotifyPlaceable() })
+	return Catalog.Say("notifyPlaceable", nil)
 }
 
 // NotifyPlaceable says "Placeables finished or expired"
@@ -1429,7 +1429,7 @@ func (msgs Messages) NotifyPlaceable() string {
 // NotifyActive says "Action finished"
 // in the language the app shows.
 func NotifyActive() string {
-	return i18n.Say(func(l string) string { return In(l).NotifyActive() })
+	return Catalog.Say("notifyActive", nil)
 }
 
 // NotifyActive says "Action finished"
@@ -1441,7 +1441,7 @@ func (msgs Messages) NotifyActive() string {
 // NotifyTravel says "Travel finished"
 // in the language the app shows.
 func NotifyTravel() string {
-	return i18n.Say(func(l string) string { return In(l).NotifyTravel() })
+	return Catalog.Say("notifyTravel", nil)
 }
 
 // NotifyTravel says "Travel finished"
@@ -1453,7 +1453,7 @@ func (msgs Messages) NotifyTravel() string {
 // NotifyIdle says "Idle"
 // in the language the app shows.
 func NotifyIdle() string {
-	return i18n.Say(func(l string) string { return In(l).NotifyIdle() })
+	return Catalog.Say("notifyIdle", nil)
 }
 
 // NotifyIdle says "Idle"
@@ -1465,7 +1465,7 @@ func (msgs Messages) NotifyIdle() string {
 // NotifyIdleSeconds says "Idle time"
 // in the language the app shows.
 func NotifyIdleSeconds() string {
-	return i18n.Say(func(l string) string { return In(l).NotifyIdleSeconds() })
+	return Catalog.Say("notifyIdleSeconds", nil)
 }
 
 // NotifyIdleSeconds says "Idle time"
@@ -1477,7 +1477,7 @@ func (msgs Messages) NotifyIdleSeconds() string {
 // NotifyIdleSecondsHint says "Notify once after this many seconds without movement, work, stamina recovery or other activity. Resets when activity …"
 // in the language the app shows.
 func NotifyIdleSecondsHint() string {
-	return i18n.Say(func(l string) string { return In(l).NotifyIdleSecondsHint() })
+	return Catalog.Say("notifyIdleSecondsHint", nil)
 }
 
 // NotifyIdleSecondsHint says "Notify once after this many seconds without movement, work, stamina recovery or other activity. Resets when activity …"
@@ -1489,7 +1489,7 @@ func (msgs Messages) NotifyIdleSecondsHint() string {
 // NotifySpawnsSection says "Spawns"
 // in the language the app shows.
 func NotifySpawnsSection() string {
-	return i18n.Say(func(l string) string { return In(l).NotifySpawnsSection() })
+	return Catalog.Say("notifySpawnsSection", nil)
 }
 
 // NotifySpawnsSection says "Spawns"
@@ -1501,7 +1501,7 @@ func (msgs Messages) NotifySpawnsSection() string {
 // NotifySpawns says "Spawn alerts"
 // in the language the app shows.
 func NotifySpawns() string {
-	return i18n.Say(func(l string) string { return In(l).NotifySpawns() })
+	return Catalog.Say("notifySpawns", nil)
 }
 
 // NotifySpawns says "Spawn alerts"
@@ -1513,7 +1513,7 @@ func (msgs Messages) NotifySpawns() string {
 // SpawnFilter says "Spawn filter"
 // in the language the app shows.
 func SpawnFilter() string {
-	return i18n.Say(func(l string) string { return In(l).SpawnFilter() })
+	return Catalog.Say("spawnFilter", nil)
 }
 
 // SpawnFilter says "Spawn filter"
@@ -1525,7 +1525,7 @@ func (msgs Messages) SpawnFilter() string {
 // SpawnFilterOpen says "Open"
 // in the language the app shows.
 func SpawnFilterOpen() string {
-	return i18n.Say(func(l string) string { return In(l).SpawnFilterOpen() })
+	return Catalog.Say("spawnFilterOpen", nil)
 }
 
 // SpawnFilterOpen says "Open"
@@ -1537,7 +1537,7 @@ func (msgs Messages) SpawnFilterOpen() string {
 // SpawnFilterSummary says "{alerting} / {total} alerting"
 // in the language the app shows.
 func SpawnFilterSummary(alerting string, total string) string {
-	return i18n.Say(func(l string) string { return In(l).SpawnFilterSummary(alerting, total) })
+	return Catalog.Say("spawnFilterSummary", map[string]any{"alerting": alerting, "total": total})
 }
 
 // SpawnFilterSummary says "{alerting} / {total} alerting"
@@ -1549,7 +1549,7 @@ func (msgs Messages) SpawnFilterSummary(alerting string, total string) string {
 // SpawnFilterGroupCount says "{alerting} / {total} alerting"
 // in the language the app shows.
 func SpawnFilterGroupCount(alerting string, total string) string {
-	return i18n.Say(func(l string) string { return In(l).SpawnFilterGroupCount(alerting, total) })
+	return Catalog.Say("spawnFilterGroupCount", map[string]any{"alerting": alerting, "total": total})
 }
 
 // SpawnFilterGroupCount says "{alerting} / {total} alerting"
@@ -1561,7 +1561,7 @@ func (msgs Messages) SpawnFilterGroupCount(alerting string, total string) string
 // SpawnFilterSharedHint says "The spawn filter is shared by all accounts."
 // in the language the app shows.
 func SpawnFilterSharedHint() string {
-	return i18n.Say(func(l string) string { return In(l).SpawnFilterSharedHint() })
+	return Catalog.Say("spawnFilterSharedHint", nil)
 }
 
 // SpawnFilterSharedHint says "The spawn filter is shared by all accounts."
@@ -1573,7 +1573,7 @@ func (msgs Messages) SpawnFilterSharedHint() string {
 // SpawnFilterWindowTitle says "Spawn filter - BitCraft Monitor"
 // in the language the app shows.
 func SpawnFilterWindowTitle() string {
-	return i18n.Say(func(l string) string { return In(l).SpawnFilterWindowTitle() })
+	return Catalog.Say("spawnFilterWindowTitle", nil)
 }
 
 // SpawnFilterWindowTitle says "Spawn filter - BitCraft Monitor"
@@ -1585,7 +1585,7 @@ func (msgs Messages) SpawnFilterWindowTitle() string {
 // SpawnFilterSearchPlaceholder says "Search spawns"
 // in the language the app shows.
 func SpawnFilterSearchPlaceholder() string {
-	return i18n.Say(func(l string) string { return In(l).SpawnFilterSearchPlaceholder() })
+	return Catalog.Say("spawnFilterSearchPlaceholder", nil)
 }
 
 // SpawnFilterSearchPlaceholder says "Search spawns"
@@ -1597,7 +1597,7 @@ func (msgs Messages) SpawnFilterSearchPlaceholder() string {
 // SpawnFilterHint says "Click a row to toggle its notification."
 // in the language the app shows.
 func SpawnFilterHint() string {
-	return i18n.Say(func(l string) string { return In(l).SpawnFilterHint() })
+	return Catalog.Say("spawnFilterHint", nil)
 }
 
 // SpawnFilterHint says "Click a row to toggle its notification."
@@ -1609,7 +1609,7 @@ func (msgs Messages) SpawnFilterHint() string {
 // SpawnFilterEmpty says "No spawns match."
 // in the language the app shows.
 func SpawnFilterEmpty() string {
-	return i18n.Say(func(l string) string { return In(l).SpawnFilterEmpty() })
+	return Catalog.Say("spawnFilterEmpty", nil)
 }
 
 // SpawnFilterEmpty says "No spawns match."
@@ -1621,7 +1621,7 @@ func (msgs Messages) SpawnFilterEmpty() string {
 // SpawnFilterAlertAll says "Alert all"
 // in the language the app shows.
 func SpawnFilterAlertAll() string {
-	return i18n.Say(func(l string) string { return In(l).SpawnFilterAlertAll() })
+	return Catalog.Say("spawnFilterAlertAll", nil)
 }
 
 // SpawnFilterAlertAll says "Alert all"
@@ -1633,7 +1633,7 @@ func (msgs Messages) SpawnFilterAlertAll() string {
 // SpawnFilterSilenceAll says "Silence all"
 // in the language the app shows.
 func SpawnFilterSilenceAll() string {
-	return i18n.Say(func(l string) string { return In(l).SpawnFilterSilenceAll() })
+	return Catalog.Say("spawnFilterSilenceAll", nil)
 }
 
 // SpawnFilterSilenceAll says "Silence all"
@@ -1645,7 +1645,7 @@ func (msgs Messages) SpawnFilterSilenceAll() string {
 // SpawnFilterTier says "T{tier}"
 // in the language the app shows.
 func SpawnFilterTier(tier string) string {
-	return i18n.Say(func(l string) string { return In(l).SpawnFilterTier(tier) })
+	return Catalog.Say("spawnFilterTier", map[string]any{"tier": tier})
 }
 
 // SpawnFilterTier says "T{tier}"
@@ -1657,7 +1657,7 @@ func (msgs Messages) SpawnFilterTier(tier string) string {
 // SpawnFilterAlerting says "Alerting"
 // in the language the app shows.
 func SpawnFilterAlerting() string {
-	return i18n.Say(func(l string) string { return In(l).SpawnFilterAlerting() })
+	return Catalog.Say("spawnFilterAlerting", nil)
 }
 
 // SpawnFilterAlerting says "Alerting"
@@ -1669,7 +1669,7 @@ func (msgs Messages) SpawnFilterAlerting() string {
 // SpawnFilterSilenced says "Silenced"
 // in the language the app shows.
 func SpawnFilterSilenced() string {
-	return i18n.Say(func(l string) string { return In(l).SpawnFilterSilenced() })
+	return Catalog.Say("spawnFilterSilenced", nil)
 }
 
 // SpawnFilterSilenced says "Silenced"
@@ -1681,7 +1681,7 @@ func (msgs Messages) SpawnFilterSilenced() string {
 // SecondsUnit says "s"
 // in the language the app shows.
 func SecondsUnit() string {
-	return i18n.Say(func(l string) string { return In(l).SecondsUnit() })
+	return Catalog.Say("secondsUnit", nil)
 }
 
 // SecondsUnit says "s"
@@ -1693,7 +1693,7 @@ func (msgs Messages) SecondsUnit() string {
 // NotifyFocusGame says "Click notification to focus the game window"
 // in the language the app shows.
 func NotifyFocusGame() string {
-	return i18n.Say(func(l string) string { return In(l).NotifyFocusGame() })
+	return Catalog.Say("notifyFocusGame", nil)
 }
 
 // NotifyFocusGame says "Click notification to focus the game window"
@@ -1705,7 +1705,7 @@ func (msgs Messages) NotifyFocusGame() string {
 // NotifyFocusHint says "When off, clicking a notification shows only the overlay. You can adjust window matching with the window keys on the …"
 // in the language the app shows.
 func NotifyFocusHint() string {
-	return i18n.Say(func(l string) string { return In(l).NotifyFocusHint() })
+	return Catalog.Say("notifyFocusHint", nil)
 }
 
 // NotifyFocusHint says "When off, clicking a notification shows only the overlay. You can adjust window matching with the window keys on the …"
@@ -1717,7 +1717,7 @@ func (msgs Messages) NotifyFocusHint() string {
 // WindowKeyLabel says "Window key"
 // in the language the app shows.
 func WindowKeyLabel() string {
-	return i18n.Say(func(l string) string { return In(l).WindowKeyLabel() })
+	return Catalog.Say("windowKeyLabel", nil)
 }
 
 // WindowKeyLabel says "Window key"
@@ -1729,7 +1729,7 @@ func (msgs Messages) WindowKeyLabel() string {
 // WindowKeyPlaceholder says "Auto (empty)"
 // in the language the app shows.
 func WindowKeyPlaceholder() string {
-	return i18n.Say(func(l string) string { return In(l).WindowKeyPlaceholder() })
+	return Catalog.Say("windowKeyPlaceholder", nil)
 }
 
 // WindowKeyPlaceholder says "Auto (empty)"
@@ -1741,7 +1741,7 @@ func (msgs Messages) WindowKeyPlaceholder() string {
 // WindowKeyHint says "The Windows user running this account's game, or its Sandboxie sandbox name.\nExamples: Owner for a direct launch, bit…"
 // in the language the app shows.
 func WindowKeyHint() string {
-	return i18n.Say(func(l string) string { return In(l).WindowKeyHint() })
+	return Catalog.Say("windowKeyHint", nil)
 }
 
 // WindowKeyHint says "The Windows user running this account's game, or its Sandboxie sandbox name.\nExamples: Owner for a direct launch, bit…"
@@ -1753,7 +1753,7 @@ func (msgs Messages) WindowKeyHint() string {
 // WindowKeyHelpIntro says "Identifies this account's game window."
 // in the language the app shows.
 func WindowKeyHelpIntro() string {
-	return i18n.Say(func(l string) string { return In(l).WindowKeyHelpIntro() })
+	return Catalog.Say("windowKeyHelpIntro", nil)
 }
 
 // WindowKeyHelpIntro says "Identifies this account's game window."
@@ -1765,7 +1765,7 @@ func (msgs Messages) WindowKeyHelpIntro() string {
 // WindowKeyHelpExamples says "Examples"
 // in the language the app shows.
 func WindowKeyHelpExamples() string {
-	return i18n.Say(func(l string) string { return In(l).WindowKeyHelpExamples() })
+	return Catalog.Say("windowKeyHelpExamples", nil)
 }
 
 // WindowKeyHelpExamples says "Examples"
@@ -1777,7 +1777,7 @@ func (msgs Messages) WindowKeyHelpExamples() string {
 // WindowKeyHelpDirect says "Direct launch"
 // in the language the app shows.
 func WindowKeyHelpDirect() string {
-	return i18n.Say(func(l string) string { return In(l).WindowKeyHelpDirect() })
+	return Catalog.Say("windowKeyHelpDirect", nil)
 }
 
 // WindowKeyHelpDirect says "Direct launch"
@@ -1789,7 +1789,7 @@ func (msgs Messages) WindowKeyHelpDirect() string {
 // WindowKeyHelpPreview says "bitcraft-preview native"
 // in the language the app shows.
 func WindowKeyHelpPreview() string {
-	return i18n.Say(func(l string) string { return In(l).WindowKeyHelpPreview() })
+	return Catalog.Say("windowKeyHelpPreview", nil)
 }
 
 // WindowKeyHelpPreview says "bitcraft-preview native"
@@ -1801,7 +1801,7 @@ func (msgs Messages) WindowKeyHelpPreview() string {
 // WindowKeyHelpSandbox says "Sandboxie"
 // in the language the app shows.
 func WindowKeyHelpSandbox() string {
-	return i18n.Say(func(l string) string { return In(l).WindowKeyHelpSandbox() })
+	return Catalog.Say("windowKeyHelpSandbox", nil)
 }
 
 // WindowKeyHelpSandbox says "Sandboxie"
@@ -1813,7 +1813,7 @@ func (msgs Messages) WindowKeyHelpSandbox() string {
 // WindowKeyHelpFooter says "Leave empty to match automatically. Press Enter to save."
 // in the language the app shows.
 func WindowKeyHelpFooter() string {
-	return i18n.Say(func(l string) string { return In(l).WindowKeyHelpFooter() })
+	return Catalog.Say("windowKeyHelpFooter", nil)
 }
 
 // WindowKeyHelpFooter says "Leave empty to match automatically. Press Enter to save."
@@ -1825,7 +1825,7 @@ func (msgs Messages) WindowKeyHelpFooter() string {
 // OverlaySection says "Overlay"
 // in the language the app shows.
 func OverlaySection() string {
-	return i18n.Say(func(l string) string { return In(l).OverlaySection() })
+	return Catalog.Say("overlaySection", nil)
 }
 
 // OverlaySection says "Overlay"
@@ -1837,7 +1837,7 @@ func (msgs Messages) OverlaySection() string {
 // PlayerCardSection says "Player card"
 // in the language the app shows.
 func PlayerCardSection() string {
-	return i18n.Say(func(l string) string { return In(l).PlayerCardSection() })
+	return Catalog.Say("playerCardSection", nil)
 }
 
 // PlayerCardSection says "Player card"
@@ -1849,7 +1849,7 @@ func (msgs Messages) PlayerCardSection() string {
 // PanelSection says "Panel"
 // in the language the app shows.
 func PanelSection() string {
-	return i18n.Say(func(l string) string { return In(l).PanelSection() })
+	return Catalog.Say("panelSection", nil)
 }
 
 // PanelSection says "Panel"
@@ -1861,7 +1861,7 @@ func (msgs Messages) PanelSection() string {
 // LanguageSection says "Language"
 // in the language the app shows.
 func LanguageSection() string {
-	return i18n.Say(func(l string) string { return In(l).LanguageSection() })
+	return Catalog.Say("languageSection", nil)
 }
 
 // LanguageSection says "Language"
@@ -1873,7 +1873,7 @@ func (msgs Messages) LanguageSection() string {
 // OpacityLabel says "Panel opacity"
 // in the language the app shows.
 func OpacityLabel() string {
-	return i18n.Say(func(l string) string { return In(l).OpacityLabel() })
+	return Catalog.Say("opacityLabel", nil)
 }
 
 // OpacityLabel says "Panel opacity"
@@ -1885,7 +1885,7 @@ func (msgs Messages) OpacityLabel() string {
 // AlwaysOnTop says "Always on top"
 // in the language the app shows.
 func AlwaysOnTop() string {
-	return i18n.Say(func(l string) string { return In(l).AlwaysOnTop() })
+	return Catalog.Say("alwaysOnTop", nil)
 }
 
 // AlwaysOnTop says "Always on top"
@@ -1897,7 +1897,7 @@ func (msgs Messages) AlwaysOnTop() string {
 // ClickThrough says "Click-through lock"
 // in the language the app shows.
 func ClickThrough() string {
-	return i18n.Say(func(l string) string { return In(l).ClickThrough() })
+	return Catalog.Say("clickThrough", nil)
 }
 
 // ClickThrough says "Click-through lock"
@@ -1909,7 +1909,7 @@ func (msgs Messages) ClickThrough() string {
 // ShowHealth says "Show HP"
 // in the language the app shows.
 func ShowHealth() string {
-	return i18n.Say(func(l string) string { return In(l).ShowHealth() })
+	return Catalog.Say("showHealth", nil)
 }
 
 // ShowHealth says "Show HP"
@@ -1921,7 +1921,7 @@ func (msgs Messages) ShowHealth() string {
 // ShowSatiation says "Show satiation"
 // in the language the app shows.
 func ShowSatiation() string {
-	return i18n.Say(func(l string) string { return In(l).ShowSatiation() })
+	return Catalog.Say("showSatiation", nil)
 }
 
 // ShowSatiation says "Show satiation"
@@ -1933,7 +1933,7 @@ func (msgs Messages) ShowSatiation() string {
 // HideOffline says "Hide offline players"
 // in the language the app shows.
 func HideOffline() string {
-	return i18n.Say(func(l string) string { return In(l).HideOffline() })
+	return Catalog.Say("hideOffline", nil)
 }
 
 // HideOffline says "Hide offline players"
@@ -1945,7 +1945,7 @@ func (msgs Messages) HideOffline() string {
 // ShowRelayPing says "Show relay ping"
 // in the language the app shows.
 func ShowRelayPing() string {
-	return i18n.Say(func(l string) string { return In(l).ShowRelayPing() })
+	return Catalog.Say("showRelayPing", nil)
 }
 
 // ShowRelayPing says "Show relay ping"
@@ -1957,7 +1957,7 @@ func (msgs Messages) ShowRelayPing() string {
 // ShowCurrentAction says "Show current action"
 // in the language the app shows.
 func ShowCurrentAction() string {
-	return i18n.Say(func(l string) string { return In(l).ShowCurrentAction() })
+	return Catalog.Say("showCurrentAction", nil)
 }
 
 // ShowCurrentAction says "Show current action"
@@ -1969,7 +1969,7 @@ func (msgs Messages) ShowCurrentAction() string {
 // ShowPassiveCrafts says "Show passive crafts"
 // in the language the app shows.
 func ShowPassiveCrafts() string {
-	return i18n.Say(func(l string) string { return In(l).ShowPassiveCrafts() })
+	return Catalog.Say("showPassiveCrafts", nil)
 }
 
 // ShowPassiveCrafts says "Show passive crafts"
@@ -1981,7 +1981,7 @@ func (msgs Messages) ShowPassiveCrafts() string {
 // ShowPlaceables says "Show placeables"
 // in the language the app shows.
 func ShowPlaceables() string {
-	return i18n.Say(func(l string) string { return In(l).ShowPlaceables() })
+	return Catalog.Say("showPlaceables", nil)
 }
 
 // ShowPlaceables says "Show placeables"
@@ -1993,7 +1993,7 @@ func (msgs Messages) ShowPlaceables() string {
 // ShowNotifyBadges says "Show notification badges on player cards"
 // in the language the app shows.
 func ShowNotifyBadges() string {
-	return i18n.Say(func(l string) string { return In(l).ShowNotifyBadges() })
+	return Catalog.Say("showNotifyBadges", nil)
 }
 
 // ShowNotifyBadges says "Show notification badges on player cards"
@@ -2005,7 +2005,7 @@ func (msgs Messages) ShowNotifyBadges() string {
 // NotifyHistorySection says "Notification history"
 // in the language the app shows.
 func NotifyHistorySection() string {
-	return i18n.Say(func(l string) string { return In(l).NotifyHistorySection() })
+	return Catalog.Say("notifyHistorySection", nil)
 }
 
 // NotifyHistorySection says "Notification history"
@@ -2017,7 +2017,7 @@ func (msgs Messages) NotifyHistorySection() string {
 // NotifyHistoryOpacityLabel says "History window opacity"
 // in the language the app shows.
 func NotifyHistoryOpacityLabel() string {
-	return i18n.Say(func(l string) string { return In(l).NotifyHistoryOpacityLabel() })
+	return Catalog.Say("notifyHistoryOpacityLabel", nil)
 }
 
 // NotifyHistoryOpacityLabel says "History window opacity"
@@ -2029,7 +2029,7 @@ func (msgs Messages) NotifyHistoryOpacityLabel() string {
 // NotifyHistoryStackBottom says "Stack from bottom"
 // in the language the app shows.
 func NotifyHistoryStackBottom() string {
-	return i18n.Say(func(l string) string { return In(l).NotifyHistoryStackBottom() })
+	return Catalog.Say("notifyHistoryStackBottom", nil)
 }
 
 // NotifyHistoryStackBottom says "Stack from bottom"
@@ -2041,7 +2041,7 @@ func (msgs Messages) NotifyHistoryStackBottom() string {
 // NotifyHistoryStackHint says "On puts the newest notification at the bottom; off keeps it at the top."
 // in the language the app shows.
 func NotifyHistoryStackHint() string {
-	return i18n.Say(func(l string) string { return In(l).NotifyHistoryStackHint() })
+	return Catalog.Say("notifyHistoryStackHint", nil)
 }
 
 // NotifyHistoryStackHint says "On puts the newest notification at the bottom; off keeps it at the top."
@@ -2053,7 +2053,7 @@ func (msgs Messages) NotifyHistoryStackHint() string {
 // NotifyHistoryOpenOnStart says "Open on startup"
 // in the language the app shows.
 func NotifyHistoryOpenOnStart() string {
-	return i18n.Say(func(l string) string { return In(l).NotifyHistoryOpenOnStart() })
+	return Catalog.Say("notifyHistoryOpenOnStart", nil)
 }
 
 // NotifyHistoryOpenOnStart says "Open on startup"
@@ -2065,7 +2065,7 @@ func (msgs Messages) NotifyHistoryOpenOnStart() string {
 // NotifyHistoryShow says "Show in notification history"
 // in the language the app shows.
 func NotifyHistoryShow() string {
-	return i18n.Say(func(l string) string { return In(l).NotifyHistoryShow() })
+	return Catalog.Say("notifyHistoryShow", nil)
 }
 
 // NotifyHistoryShow says "Show in notification history"
@@ -2077,7 +2077,7 @@ func (msgs Messages) NotifyHistoryShow() string {
 // NotifyHistoryShowHint says "When off, this account's notifications are hidden from the history."
 // in the language the app shows.
 func NotifyHistoryShowHint() string {
-	return i18n.Say(func(l string) string { return In(l).NotifyHistoryShowHint() })
+	return Catalog.Say("notifyHistoryShowHint", nil)
 }
 
 // NotifyHistoryShowHint says "When off, this account's notifications are hidden from the history."
@@ -2089,7 +2089,7 @@ func (msgs Messages) NotifyHistoryShowHint() string {
 // ResetPositionAction says "Reset position"
 // in the language the app shows.
 func ResetPositionAction() string {
-	return i18n.Say(func(l string) string { return In(l).ResetPositionAction() })
+	return Catalog.Say("resetPositionAction", nil)
 }
 
 // ResetPositionAction says "Reset position"
@@ -2101,7 +2101,7 @@ func (msgs Messages) ResetPositionAction() string {
 // LanguageLabel says "Language"
 // in the language the app shows.
 func LanguageLabel() string {
-	return i18n.Say(func(l string) string { return In(l).LanguageLabel() })
+	return Catalog.Say("languageLabel", nil)
 }
 
 // LanguageLabel says "Language"
@@ -2113,7 +2113,7 @@ func (msgs Messages) LanguageLabel() string {
 // GameDataLanguageLabel says "Game data language"
 // in the language the app shows.
 func GameDataLanguageLabel() string {
-	return i18n.Say(func(l string) string { return In(l).GameDataLanguageLabel() })
+	return Catalog.Say("gameDataLanguageLabel", nil)
 }
 
 // GameDataLanguageLabel says "Game data language"
@@ -2125,7 +2125,7 @@ func (msgs Messages) GameDataLanguageLabel() string {
 // GameDataLanguageHint says "Uses the game's official translations for the names of items, cargo, resources, recipes, buildings, placeables and bu…"
 // in the language the app shows.
 func GameDataLanguageHint() string {
-	return i18n.Say(func(l string) string { return In(l).GameDataLanguageHint() })
+	return Catalog.Say("gameDataLanguageHint", nil)
 }
 
 // GameDataLanguageHint says "Uses the game's official translations for the names of items, cargo, resources, recipes, buildings, placeables and bu…"
@@ -2137,7 +2137,7 @@ func (msgs Messages) GameDataLanguageHint() string {
 // SystemLanguage says "System"
 // in the language the app shows.
 func SystemLanguage() string {
-	return i18n.Say(func(l string) string { return In(l).SystemLanguage() })
+	return Catalog.Say("systemLanguage", nil)
 }
 
 // SystemLanguage says "System"
@@ -2149,7 +2149,7 @@ func (msgs Messages) SystemLanguage() string {
 // ConnectionSection says "Connection"
 // in the language the app shows.
 func ConnectionSection() string {
-	return i18n.Say(func(l string) string { return In(l).ConnectionSection() })
+	return Catalog.Say("connectionSection", nil)
 }
 
 // ConnectionSection says "Connection"
@@ -2161,7 +2161,7 @@ func (msgs Messages) ConnectionSection() string {
 // AboutSection says "Application"
 // in the language the app shows.
 func AboutSection() string {
-	return i18n.Say(func(l string) string { return In(l).AboutSection() })
+	return Catalog.Say("aboutSection", nil)
 }
 
 // AboutSection says "Application"
@@ -2173,7 +2173,7 @@ func (msgs Messages) AboutSection() string {
 // RelayLabel says "Relay"
 // in the language the app shows.
 func RelayLabel() string {
-	return i18n.Say(func(l string) string { return In(l).RelayLabel() })
+	return Catalog.Say("relayLabel", nil)
 }
 
 // RelayLabel says "Relay"
@@ -2185,7 +2185,7 @@ func (msgs Messages) RelayLabel() string {
 // RelayConnected says "Connected"
 // in the language the app shows.
 func RelayConnected() string {
-	return i18n.Say(func(l string) string { return In(l).RelayConnected() })
+	return Catalog.Say("relayConnected", nil)
 }
 
 // RelayConnected says "Connected"
@@ -2197,7 +2197,7 @@ func (msgs Messages) RelayConnected() string {
 // RelayConnecting says "Connecting"
 // in the language the app shows.
 func RelayConnecting() string {
-	return i18n.Say(func(l string) string { return In(l).RelayConnecting() })
+	return Catalog.Say("relayConnecting", nil)
 }
 
 // RelayConnecting says "Connecting"
@@ -2209,7 +2209,7 @@ func (msgs Messages) RelayConnecting() string {
 // RelayDisconnected says "Disconnected"
 // in the language the app shows.
 func RelayDisconnected() string {
-	return i18n.Say(func(l string) string { return In(l).RelayDisconnected() })
+	return Catalog.Say("relayDisconnected", nil)
 }
 
 // RelayDisconnected says "Disconnected"
@@ -2221,7 +2221,7 @@ func (msgs Messages) RelayDisconnected() string {
 // GameDataLabel says "Game data"
 // in the language the app shows.
 func GameDataLabel() string {
-	return i18n.Say(func(l string) string { return In(l).GameDataLabel() })
+	return Catalog.Say("gameDataLabel", nil)
 }
 
 // GameDataLabel says "Game data"
@@ -2233,7 +2233,7 @@ func (msgs Messages) GameDataLabel() string {
 // GameDataLoading says "Loading"
 // in the language the app shows.
 func GameDataLoading() string {
-	return i18n.Say(func(l string) string { return In(l).GameDataLoading() })
+	return Catalog.Say("gameDataLoading", nil)
 }
 
 // GameDataLoading says "Loading"
@@ -2245,7 +2245,7 @@ func (msgs Messages) GameDataLoading() string {
 // GameDataReady says "Ready"
 // in the language the app shows.
 func GameDataReady() string {
-	return i18n.Say(func(l string) string { return In(l).GameDataReady() })
+	return Catalog.Say("gameDataReady", nil)
 }
 
 // GameDataReady says "Ready"
@@ -2257,7 +2257,7 @@ func (msgs Messages) GameDataReady() string {
 // GameDataUnavailable says "Unavailable"
 // in the language the app shows.
 func GameDataUnavailable() string {
-	return i18n.Say(func(l string) string { return In(l).GameDataUnavailable() })
+	return Catalog.Say("gameDataUnavailable", nil)
 }
 
 // GameDataUnavailable says "Unavailable"
@@ -2269,7 +2269,7 @@ func (msgs Messages) GameDataUnavailable() string {
 // VersionLabel says "Version"
 // in the language the app shows.
 func VersionLabel() string {
-	return i18n.Say(func(l string) string { return In(l).VersionLabel() })
+	return Catalog.Say("versionLabel", nil)
 }
 
 // VersionLabel says "Version"
@@ -2281,7 +2281,7 @@ func (msgs Messages) VersionLabel() string {
 // Disclaimer says "Unofficial fan tool. Reads only public data from the BitCraftSync relay and never sends game input."
 // in the language the app shows.
 func Disclaimer() string {
-	return i18n.Say(func(l string) string { return In(l).Disclaimer() })
+	return Catalog.Say("disclaimer", nil)
 }
 
 // Disclaimer says "Unofficial fan tool. Reads only public data from the BitCraftSync relay and never sends game input."
@@ -2293,7 +2293,7 @@ func (msgs Messages) Disclaimer() string {
 // TrayShow says "Show overlay"
 // in the language the app shows.
 func TrayShow() string {
-	return i18n.Say(func(l string) string { return In(l).TrayShow() })
+	return Catalog.Say("trayShow", nil)
 }
 
 // TrayShow says "Show overlay"
@@ -2305,7 +2305,7 @@ func (msgs Messages) TrayShow() string {
 // TrayHide says "Hide overlay"
 // in the language the app shows.
 func TrayHide() string {
-	return i18n.Say(func(l string) string { return In(l).TrayHide() })
+	return Catalog.Say("trayHide", nil)
 }
 
 // TrayHide says "Hide overlay"
@@ -2317,7 +2317,7 @@ func (msgs Messages) TrayHide() string {
 // TrayLock says "Lock (click-through)"
 // in the language the app shows.
 func TrayLock() string {
-	return i18n.Say(func(l string) string { return In(l).TrayLock() })
+	return Catalog.Say("trayLock", nil)
 }
 
 // TrayLock says "Lock (click-through)"
@@ -2329,7 +2329,7 @@ func (msgs Messages) TrayLock() string {
 // TrayUnlock says "Unlock"
 // in the language the app shows.
 func TrayUnlock() string {
-	return i18n.Say(func(l string) string { return In(l).TrayUnlock() })
+	return Catalog.Say("trayUnlock", nil)
 }
 
 // TrayUnlock says "Unlock"
@@ -2341,7 +2341,7 @@ func (msgs Messages) TrayUnlock() string {
 // TrayNotifyHistory says "Notification history..."
 // in the language the app shows.
 func TrayNotifyHistory() string {
-	return i18n.Say(func(l string) string { return In(l).TrayNotifyHistory() })
+	return Catalog.Say("trayNotifyHistory", nil)
 }
 
 // TrayNotifyHistory says "Notification history..."
@@ -2353,7 +2353,7 @@ func (msgs Messages) TrayNotifyHistory() string {
 // TraySettings says "Settings..."
 // in the language the app shows.
 func TraySettings() string {
-	return i18n.Say(func(l string) string { return In(l).TraySettings() })
+	return Catalog.Say("traySettings", nil)
 }
 
 // TraySettings says "Settings..."
@@ -2365,7 +2365,7 @@ func (msgs Messages) TraySettings() string {
 // TrayQuit says "Quit"
 // in the language the app shows.
 func TrayQuit() string {
-	return i18n.Say(func(l string) string { return In(l).TrayQuit() })
+	return Catalog.Say("trayQuit", nil)
 }
 
 // TrayQuit says "Quit"
@@ -2377,7 +2377,7 @@ func (msgs Messages) TrayQuit() string {
 // Loading says "Loading..."
 // in the language the app shows.
 func Loading() string {
-	return i18n.Say(func(l string) string { return In(l).Loading() })
+	return Catalog.Say("loading", nil)
 }
 
 // Loading says "Loading..."
@@ -2389,7 +2389,7 @@ func (msgs Messages) Loading() string {
 // TestNotification says "Test notification"
 // in the language the app shows.
 func TestNotification() string {
-	return i18n.Say(func(l string) string { return In(l).TestNotification() })
+	return Catalog.Say("testNotification", nil)
 }
 
 // TestNotification says "Test notification"
@@ -2401,7 +2401,7 @@ func (msgs Messages) TestNotification() string {
 // TestNotificationBody says "Notifications are working."
 // in the language the app shows.
 func TestNotificationBody() string {
-	return i18n.Say(func(l string) string { return In(l).TestNotificationBody() })
+	return Catalog.Say("testNotificationBody", nil)
 }
 
 // TestNotificationBody says "Notifications are working."
@@ -2413,7 +2413,7 @@ func (msgs Messages) TestNotificationBody() string {
 // CheckUpdatesAction says "Check for Updates"
 // in the language the app shows.
 func CheckUpdatesAction() string {
-	return i18n.Say(func(l string) string { return In(l).CheckUpdatesAction() })
+	return Catalog.Say("checkUpdatesAction", nil)
 }
 
 // CheckUpdatesAction says "Check for Updates"
@@ -2425,7 +2425,7 @@ func (msgs Messages) CheckUpdatesAction() string {
 // LicensesAction says "Licenses"
 // in the language the app shows.
 func LicensesAction() string {
-	return i18n.Say(func(l string) string { return In(l).LicensesAction() })
+	return Catalog.Say("licensesAction", nil)
 }
 
 // LicensesAction says "Licenses"
@@ -2437,7 +2437,7 @@ func (msgs Messages) LicensesAction() string {
 // LicensesTitle says "Licenses - BitCraft Monitor"
 // in the language the app shows.
 func LicensesTitle() string {
-	return i18n.Say(func(l string) string { return In(l).LicensesTitle() })
+	return Catalog.Say("licensesTitle", nil)
 }
 
 // LicensesTitle says "Licenses - BitCraft Monitor"
@@ -2449,7 +2449,7 @@ func (msgs Messages) LicensesTitle() string {
 // LicensesHint says "Third-party components used by this app and their licenses."
 // in the language the app shows.
 func LicensesHint() string {
-	return i18n.Say(func(l string) string { return In(l).LicensesHint() })
+	return Catalog.Say("licensesHint", nil)
 }
 
 // LicensesHint says "Third-party components used by this app and their licenses."
