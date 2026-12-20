@@ -224,12 +224,15 @@ func (r *Region) reloadAfter(wait time.Duration, pace bool) {
 
 func (r *Region) onStatus(s relay.Status) {
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	if s.State != relay.StateLive && r.live {
 		r.staminaStale = true
 	}
 	r.live = s.State == relay.StateLive
+	r.mu.Unlock()
 	if s.Err != nil {
 		r.hub.log.Debug("relay status", "region", r.region, "state", s.State, "err", s.Err)
+	}
+	if s.State == relay.StateLive {
+		r.hub.requestClockSync(r.port, relay.DatabaseName(r.region))
 	}
 }

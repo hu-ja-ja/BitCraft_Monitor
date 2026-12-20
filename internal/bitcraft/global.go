@@ -185,6 +185,9 @@ func (h *Hub) onGlobalStatus(s relay.Status) {
 	if s.Err != nil {
 		h.log.Debug("global status", "state", s.State, "err", s.Err)
 	}
+	if s.State == relay.StateLive {
+		h.requestClockSync(3000, "idc-global")
+	}
 }
 
 // accountIDs returns a copy of the tracked entity ids.

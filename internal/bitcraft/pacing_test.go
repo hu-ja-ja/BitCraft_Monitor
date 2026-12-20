@@ -25,6 +25,16 @@ func TestServerClock(t *testing.T) {
 	if got := h.serverNow(); got.Sub(server).Abs() > time.Second {
 		t.Fatalf("zero time reset offset: serverNow = %v", got)
 	}
+	h.clockSynced.Store(true)
+	offset := h.serverOffset.Load()
+	h.noteServerTime(server.Add(time.Second))
+	if got := h.serverOffset.Load(); got != offset {
+		t.Fatalf("small transaction difference overwrote synced clock: offset = %v, want %v", got, offset)
+	}
+	h.noteServerTime(server.Add(time.Hour))
+	if got := h.serverNow(); got.Sub(server.Add(time.Hour)).Abs() > time.Second {
+		t.Fatalf("stepped local clock not corrected: serverNow = %v", got)
+	}
 }
 
 func TestReloadWait(t *testing.T) {

@@ -68,8 +68,13 @@ type Hub struct {
 
 	pingEvery atomic.Int64
 	// serverOffset is the server clock minus the local clock, learned from
-	// transaction timestamps so countdowns do not depend on the PC clock.
+	// the relay timestamp endpoint (or transaction timestamps until the first
+	// sample) so countdowns do not depend on the PC clock.
 	serverOffset atomic.Int64
+	clockSynced  atomic.Bool
+	clockMu      sync.Mutex
+	clockRunning bool
+	clockAt      time.Time
 
 	textMu     sync.Mutex
 	text       map[string]string

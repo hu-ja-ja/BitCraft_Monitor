@@ -52,6 +52,9 @@ func NewStore() *Store {
 func (s *Store) Replace(b relay.Batch) {
 	next := make(map[string]map[uint64]relay.Row, len(b.Tables))
 	for _, t := range b.Tables {
+		if t.Table == "craft_event" {
+			continue
+		}
 		rows := make(map[uint64]relay.Row, len(t.Inserts))
 		for _, row := range t.Inserts {
 			if id, ok := rowKey(t.Table, row); ok {
@@ -95,6 +98,10 @@ func (s *Store) Apply(b relay.Batch) []Change {
 	}
 	var changes []Change
 	for _, t := range b.Tables {
+		if t.Table == "craft_event" {
+			s.noteCraftEvent(t.Inserts)
+			continue
+		}
 		rows := s.tables[t.Table]
 		if rows == nil {
 			rows = map[uint64]relay.Row{}

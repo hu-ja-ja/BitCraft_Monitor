@@ -45,7 +45,7 @@ func TestRegionQueriesAllOffKeepOnlyAlwaysNeededTables(t *testing.T) {
 
 	for _, always := range []string{
 		"player_state", "stamina_state", "mobile_entity_state", "character_stats_state",
-		"player_action_state", "mounting_state", "active_buff_state",
+		"player_action_state", "mounting_state", "active_buff_state", "craft_event",
 	} {
 		if !strings.Contains(q, "FROM "+always+" ") {
 			t.Errorf("always-needed table %s missing: %s", always, q)

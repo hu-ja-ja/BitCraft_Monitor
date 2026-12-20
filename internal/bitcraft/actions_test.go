@@ -226,6 +226,50 @@ func TestBuildingIDs(t *testing.T) {
 	}
 }
 
+func TestCraftEventSelectsProject(t *testing.T) {
+	s := NewStore()
+	project := func(id, owner uint64, progress, count int, lock string) relay.Row {
+		return row("entity_id", id, "building_entity_id", 704, "recipe_id", 500,
+			"owner_entity_id", owner, "progress", progress, "craft_count", count,
+			"lock_expiration", map[string]any{"__timestamp_micros_since_unix_epoch__": json.Number(lock)})
+	}
+	s.Replace(relay.Batch{Tables: []relay.TableUpdate{
+		{Table: "player_state", Inserts: []relay.Row{row("entity_id", 7, "signed_in", true)}},
+		{Table: "player_action_state", Inserts: []relay.Row{row(
+			"auto_id", 1, "entity_id", 7, "action_type", enum(ActionCraft), "layer", enum(0),
+			"target", []any{json.Number("0"), json.Number("704")},
+			"recipe_id", []any{json.Number("0"), json.Number("500")},
+		)}},
+		{Table: "progressive_action_state", Inserts: []relay.Row{
+			project(100, 8, 1, 1, "100"),
+			project(101, 9, 7, 2, "200"),
+		}},
+	}})
+	static := &Static{Recipes: map[int]Recipe{500: {Name: "R", Actions: 10}}}
+	view := func() *CurrentAction {
+		return BuildAccountView(Account{EntityID: 7, Username: "X"}, s, static, "", time.Now()).Current
+	}
+	// Without an event the highest lock wins.
+	if c := view(); c == nil || c.Value != 7 || c.Max != 20 {
+		t.Fatalf("craft action before event = %+v", c)
+	}
+	changes := s.Apply(relay.Batch{Tables: []relay.TableUpdate{{
+		Table: "craft_event",
+		Inserts: []relay.Row{row(
+			"actor_entity_id", 7, "target_entity_id", 100, "progress", 3, "is_crit", false,
+		)},
+	}}})
+	if len(changes) != 0 {
+		t.Fatalf("event changes = %+v, want none", changes)
+	}
+	if c := view(); c == nil || c.Value != 1 || c.Max != 10 {
+		t.Fatalf("craft action after event = %+v", c)
+	}
+	if rows := s.Rows("craft_event"); len(rows) != 0 {
+		t.Fatalf("craft_event cached %d rows, want 0", len(rows))
+	}
+}
+
 func TestResourceIDs(t *testing.T) {
 	s := NewStore()
 	s.Replace(relay.Batch{Tables: []relay.TableUpdate{{
@@ -247,5 +291,8 @@ func TestResourceIDs(t *testing.T) {
 	}
 	if !strings.Contains(q, "SELECT * FROM resource_state WHERE entity_id = 900") {
 		t.Fatalf("queries missing resource_state: %s", q)
+	}
+	if !strings.Contains(q, "SELECT * FROM craft_event WHERE actor_entity_id = 7") {
+		t.Fatalf("queries missing craft_event: %s", q)
 	}
 }

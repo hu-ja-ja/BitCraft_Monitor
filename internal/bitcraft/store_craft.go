@@ -63,6 +63,24 @@ func (s *Store) noteCraftProject(changes []Change) {
 	}
 }
 
+// noteCraftEvent records the project each craft swing hit. craft_event names
+// the progressive action directly, so a public project owned by someone else
+// stays exact even when several projects share a building and recipe. It must
+// be called with s.mu held.
+func (s *Store) noteCraftEvent(rows []relay.Row) {
+	for _, row := range rows {
+		actor, ok := relay.ToUint64(row["actor_entity_id"])
+		if !ok {
+			continue
+		}
+		target, ok := relay.ToUint64(row["target_entity_id"])
+		if !ok || target == 0 {
+			continue
+		}
+		s.craftProject[actor] = target
+	}
+}
+
 func isCraftAction(row relay.Row) bool {
 	if row == nil {
 		return false
