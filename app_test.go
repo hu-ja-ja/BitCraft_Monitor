@@ -26,6 +26,8 @@ func TestRefreshFetchClearsHealthAlertsOnlyWithoutHealth(t *testing.T) {
 			notifyPassive:   ui.NewSignal(true),
 			showPlaceables:  ui.NewSignal(true),
 			notifyPlaceable: ui.NewSignal(true),
+			notifySpawns:    ui.NewSignal(false),
+			spawnSilenced:   ui.NewSignalFunc([]string(nil), nil),
 			healthAlerted:   map[uint64]bool{7: true},
 		}
 		return a
@@ -63,6 +65,8 @@ func TestRefreshFetchClearsSatiationAlertsOnlyWithoutSatiation(t *testing.T) {
 			notifyPassive:    ui.NewSignal(false),
 			showPlaceables:   ui.NewSignal(false),
 			notifyPlaceable:  ui.NewSignal(false),
+			notifySpawns:     ui.NewSignal(false),
+			spawnSilenced:    ui.NewSignalFunc([]string(nil), nil),
 			satiationAlerted: map[uint64]bool{7: true},
 		}
 	}
@@ -121,6 +125,9 @@ func newSettingsTestApp(t *testing.T) *App {
 		notifyTravel:        ui.NewSignal(true),
 		notifyIdle:          ui.NewSignal(false),
 		notifyIdleSeconds:   ui.NewSignal(defaultIdleSeconds),
+		notifySpawns:        ui.NewSignal(true),
+		spawnSilenced:       ui.NewSignalFunc([]string(nil), nil),
+		spawnFilterQuery:    ui.NewSignal(""),
 		recentNotify:        map[uint64][]recentNotify{},
 	}
 }
@@ -281,6 +288,9 @@ func TestAccountCardNotifyBadge(t *testing.T) {
 		notifyTravel:        ui.NewSignal(true),
 		notifyIdle:          ui.NewSignal(false),
 		notifyIdleSeconds:   ui.NewSignal(defaultIdleSeconds),
+		notifySpawns:        ui.NewSignal(true),
+		spawnSilenced:       ui.NewSignalFunc([]string(nil), nil),
+		spawnFilterQuery:    ui.NewSignal(""),
 		cardEls:             map[uint64]ui.Element{},
 		recentNotify:        map[uint64][]recentNotify{},
 		badgeOn:             map[uint64]bool{7: true},
@@ -574,6 +584,48 @@ func TestPlaceableNotice(t *testing.T) {
 	kind, n = placeableNotice(st, bitcraft.Event{PlaceableID: 20, Count: 1}, "HUJAJA")
 	if body := n.body(kind, st); kind != notifyPlaceable || body != "HUJAJA: トマト の成長が完了しました" {
 		t.Fatalf("growth notice = %d %q", kind, body)
+	}
+}
+
+func TestSpawnNotice(t *testing.T) {
+	lang := "ja"
+	i18n.SetLocaleFunc(func() string { return lang })
+	t.Cleanup(func() { i18n.SetLocaleFunc(nil) })
+	stEN := &bitcraft.Static{
+		Placeables: map[int]string{543204533: "Rough Gem Geode", 900127194: "Tiny Trask"},
+		Resources:  map[int]bitcraft.Resource{974225980: {Name: "Rough Gypsite Pit"}},
+		Buildings:  map[int]string{920357513: "Exquisite Mud Hole"},
+	}
+	stJA := &bitcraft.Static{
+		Placeables: map[int]string{543204533: "粗い宝石の晶洞", 900127194: "小さなトラスク"},
+		Resources:  map[int]bitcraft.Resource{974225980: {Name: "粗い石膏の穴"}},
+		Buildings:  map[int]string{920357513: "並外れた泥の穴"},
+	}
+	cases := []struct {
+		spawn bitcraft.SpawnRef
+		ja    string
+		en    string
+	}{
+		{bitcraft.SpawnRef{Type: bitcraft.SpawnPlaceable, ID: 543204533, Group: "Geode"}, "HUJAJA: 粗い宝石の晶洞 がスポーンしました", "HUJAJA: Rough Gem Geode spawned"},
+		{bitcraft.SpawnRef{Type: bitcraft.SpawnPlaceable, ID: 900127194, Group: "Trophy Fish"}, "HUJAJA: 小さなトラスク がスポーンしました", "HUJAJA: Tiny Trask spawned"},
+		{bitcraft.SpawnRef{Type: bitcraft.SpawnResource, ID: 974225980, Group: "gypsite_pit"}, "HUJAJA: 粗い石膏の穴 がスポーンしました", "HUJAJA: Rough Gypsite Pit spawned"},
+		{bitcraft.SpawnRef{Type: bitcraft.SpawnBuilding, ID: 920357513, Group: "mud_hole"}, "HUJAJA: 並外れた泥の穴 がスポーンしました", "HUJAJA: Exquisite Mud Hole spawned"},
+	}
+	for _, tc := range cases {
+		n := notice{account: "HUJAJA", spawn: tc.spawn}
+		if body := n.body(notifySpawn, stJA); body != tc.ja {
+			t.Fatalf("ja %v body = %q, want %q", tc.spawn, body, tc.ja)
+		}
+		lang = "en"
+		if body := n.body(notifySpawn, stEN); body != tc.en {
+			t.Fatalf("en %v body = %q, want %q", tc.spawn, body, tc.en)
+		}
+		lang = "ja"
+	}
+	// Before game data loads the generic category label stands in.
+	n := notice{account: "HUJAJA", spawn: bitcraft.SpawnRef{Type: bitcraft.SpawnPlaceable, ID: 543204533, Group: "Geode"}}
+	if body := n.body(notifySpawn, nil); body != "HUJAJA: スポーン がスポーンしました" {
+		t.Fatalf("fallback body = %q", body)
 	}
 }
 

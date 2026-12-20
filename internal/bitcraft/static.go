@@ -62,6 +62,16 @@ type Static struct {
 	Cargo      map[int]string `json:"cargo"`
 	Buildings  map[int]string `json:"buildings"`
 	Placeables map[int]string `json:"placeables"`
+	// PlaceableTags and PlaceableTiers hold the tag and tier from
+	// placeable_desc for the spawn filter.
+	PlaceableTags  map[int]string `json:"placeable_tags,omitempty"`
+	PlaceableTiers map[int]int    `json:"placeable_tiers,omitempty"`
+	// SpawnPlaceables are the placeables extraction recipes can spawn as
+	// fresh drops.
+	SpawnPlaceables map[int]bool `json:"spawn_placeables,omitempty"`
+	// SpawnGroupLabels holds the spawn filter group labels in the current
+	// game language.
+	SpawnGroupLabels map[string]string `json:"-"`
 	// PlaceableGrowth maps a placeable id to whether its growth ends in
 	// another placeable. False means it only disappears when the timer ends.
 	PlaceableGrowth map[int]bool         `json:"placeable_growth"`
@@ -105,11 +115,14 @@ var staticParts = []staticPart{
 			"SELECT * FROM placeable_growth_desc",
 		},
 		Has: func(s *Static) bool {
-			return s != nil && len(s.Buildings) > 0 && len(s.Placeables) > 0 && len(s.PlaceableGrowth) > 0
+			return s != nil && len(s.Buildings) > 0 && len(s.Placeables) > 0 && len(s.PlaceableGrowth) > 0 &&
+				len(s.PlaceableTags) > 0 && len(s.PlaceableTiers) > 0
 		},
 		Merge: func(dst, src *Static) {
 			dst.Buildings = src.Buildings
 			dst.Placeables = src.Placeables
+			dst.PlaceableTags = src.PlaceableTags
+			dst.PlaceableTiers = src.PlaceableTiers
 			dst.PlaceableGrowth = src.PlaceableGrowth
 		},
 	},
@@ -149,6 +162,14 @@ var staticParts = []staticPart{
 			dst.Recipes = src.Recipes
 		},
 	},
+	{
+		Name:    "spawns",
+		Queries: []string{"SELECT * FROM extraction_recipe_desc"},
+		Has:     func(s *Static) bool { return s != nil && len(s.SpawnPlaceables) > 0 },
+		Merge: func(dst, src *Static) {
+			dst.SpawnPlaceables = src.SpawnPlaceables
+		},
+	},
 }
 
 const staticPartMaxAge = 24 * time.Hour
@@ -161,6 +182,9 @@ func newStatic() *Static {
 		Cargo:           map[int]string{},
 		Buildings:       map[int]string{},
 		Placeables:      map[int]string{},
+		PlaceableTags:   map[int]string{},
+		PlaceableTiers:  map[int]int{},
+		SpawnPlaceables: map[int]bool{},
 		PlaceableGrowth: map[int]bool{},
 		Resources:       map[int]Resource{},
 		Buffs:           map[int]Buff{},

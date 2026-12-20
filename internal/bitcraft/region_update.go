@@ -57,12 +57,18 @@ func (r *Region) onUpdate(b relay.Batch) {
 		}
 	}
 
-	if synced && len(changes) > 0 {
+	if len(changes) > 0 {
 		at := time.Now()
 		if !b.At.IsZero() {
 			at = b.At
 		}
-		if ev := DetectEvents(changes, r.store, r.hub.Static(), tracked, at); len(ev) > 0 {
+		// Spawns are read from transaction changes only, so they can run
+		// while a resubscribe snapshot is pending without losing events.
+		ev := DetectSpawns(changes, r.hub.Static(), tracked)
+		if synced {
+			ev = append(ev, DetectEvents(changes, r.store, r.hub.Static(), tracked, at)...)
+		}
+		if len(ev) > 0 {
 			for _, e := range ev {
 				switch e.Kind {
 				case EventCraftDone, EventGatherDone, EventBuildDone, EventTerraformDone:

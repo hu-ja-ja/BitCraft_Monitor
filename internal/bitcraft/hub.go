@@ -13,18 +13,21 @@ import (
 )
 
 // Fetch selects the optional table groups every region subscribes to.
-// Health, Satiation, Current, Passive and Placeables cover both their display
-// switches and the notifications that read the same rows.
+// Health, Satiation, Current, Passive, Placeables and Spawns cover both
+// their display switches and the notifications that read the same rows.
 type Fetch struct {
 	Health     bool
 	Satiation  bool
 	Current    bool
 	Passive    bool
 	Placeables bool
+	// Spawns adds the region-wide filters for shared spawn rows (Gypsite Pits
+	// and Mud Holes); personal spawns arrive with Placeables.
+	Spawns bool
 }
 
 func allFetch() Fetch {
-	return Fetch{Health: true, Satiation: true, Current: true, Passive: true, Placeables: true}
+	return Fetch{Health: true, Satiation: true, Current: true, Passive: true, Placeables: true, Spawns: true}
 }
 
 // StaticState reports whether game data is available.

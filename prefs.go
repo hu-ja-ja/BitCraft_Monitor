@@ -54,6 +54,8 @@ func (a *App) persistPrefs() {
 			Travel:             a.notifyTravel.Peek(),
 			Idle:               a.notifyIdle.Peek(),
 			IdleSeconds:        clampIdleSeconds(a.notifyIdleSeconds.Peek()),
+			Spawns:             a.notifySpawns.Peek(),
+			SilencedSpawns:     append([]string(nil), a.spawnSilenced.Peek()...),
 			FocusGame:          a.notifyFocus.Peek(),
 		}
 		c.Locale = a.locale.Peek()
@@ -104,15 +106,17 @@ func (a *App) applyPrefs(p, prev prefs) {
 	a.refreshFetch()
 }
 
-// refreshFetch keeps relay subscriptions limited to what the display
-// switches and notifications need.
-func (a *App) refreshFetch() {
+// fetchOptions selects the relay table groups the current display switches
+// and notifications need.
+func (a *App) fetchOptions() bitcraft.Fetch {
+	spawns := a.notifySpawns.Peek()
 	f := bitcraft.Fetch{
 		Health:     a.showHealth.Peek() || a.notifyHealth.Peek(),
 		Satiation:  a.showSatiation.Peek() || a.notifySatiation.Peek(),
 		Current:    a.showCurrent.Peek() || a.notifyActive.Peek(),
 		Passive:    a.showPassive.Peek() || a.notifyPassive.Peek(),
-		Placeables: a.showPlaceables.Peek() || a.notifyPlaceable.Peek(),
+		Placeables: a.showPlaceables.Peek() || a.notifyPlaceable.Peek() || spawns,
+		Spawns:     spawns,
 	}
 	for _, s := range a.accountPrefs {
 		if !s.custom.Peek() {
@@ -123,8 +127,22 @@ func (a *App) refreshFetch() {
 		f.Satiation = f.Satiation || st.Display.Satiation || st.Notifications.Satiation
 		f.Current = f.Current || st.Display.Current || st.Notifications.Active
 		f.Passive = f.Passive || st.Display.Passive || st.Notifications.Passive
+		if st.Notifications.Spawns {
+			spawns = true
+		}
 		f.Placeables = f.Placeables || st.Display.Placeables || st.Notifications.Placeable
 	}
+	if spawns {
+		f.Placeables = true
+		f.Spawns = true
+	}
+	return f
+}
+
+// refreshFetch keeps relay subscriptions limited to what the display
+// switches and notifications need.
+func (a *App) refreshFetch() {
+	f := a.fetchOptions()
 	if a.hub != nil {
 		a.hub.SetFetch(f)
 	}

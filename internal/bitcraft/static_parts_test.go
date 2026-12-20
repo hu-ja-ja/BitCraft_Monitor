@@ -17,6 +17,9 @@ func fillStaticParts(s *Static, at time.Time) *Static {
 	s.Cargo = map[int]string{1: "Cargo"}
 	s.Buildings = map[int]string{1: "Building"}
 	s.Placeables = map[int]string{1: "Placeable"}
+	s.PlaceableTags = map[int]string{1: "Geode"}
+	s.PlaceableTiers = map[int]int{1: 1}
+	s.SpawnPlaceables = map[int]bool{1: true}
 	s.PlaceableGrowth = map[int]bool{1: true}
 	s.Resources = map[int]Resource{1: {Name: "Resource"}}
 	s.Buffs = map[int]Buff{1: {Name: "Buff"}}

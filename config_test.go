@@ -293,6 +293,40 @@ func TestSettingsIdle(t *testing.T) {
 	}
 }
 
+func TestSettingsSpawnAlertsDefault(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	load := func(raw string) Config {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(raw), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return loadSettings(path, testLogger()).Get()
+	}
+	c := load(`{"version":4,"notifications":{"stamina":true}}`)
+	if c.Notifications.Spawns || len(c.Notifications.SilencedSpawns) != 0 {
+		t.Fatalf("old config spawn defaults = %+v, want off with empty filter", c.Notifications)
+	}
+	// A fresh config also defaults spawn alerts off.
+	if fresh := loadSettings(filepath.Join(t.TempDir(), "fresh.json"), testLogger()).Get(); fresh.Notifications.Spawns {
+		t.Fatalf("fresh spawn master = %+v, want off", fresh.Notifications)
+	}
+
+	c = load(`{"version":4,"account_prefs":{"42":{"notifications":{"health":false},"display":{"health":false}}}}`)
+	v := c.AccountPrefs[42].Notifications
+	if v.Spawns {
+		t.Fatalf("account spawn master = %+v, want off", v)
+	}
+	if v.Health {
+		t.Fatalf("existing account notification changed: %+v", v)
+	}
+
+	c = load(`{"version":5,"notifications":{"spawns":false,"silenced_spawns":["group:Geode","placeable:900127194"]}}`)
+	if c.Notifications.Spawns || len(c.Notifications.SilencedSpawns) != 2 ||
+		c.Notifications.SilencedSpawns[0] != "group:Geode" || c.Notifications.SilencedSpawns[1] != "placeable:900127194" {
+		t.Fatalf("spawn settings = %+v", c.Notifications)
+	}
+}
+
 func TestSettingsIdleMigratesAccountPrefs(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
 	old := `{"version":1,"account_prefs":{"42":{"notifications":{"health":false,"health_min_loss":25,"satiation":false,"satiation_threshold":0},"display":{"health":false,"show_current":true,"satiation":false}}}}`

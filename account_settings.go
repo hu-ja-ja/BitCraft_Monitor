@@ -22,6 +22,7 @@ type accountSignals struct {
 	notifyTravel       *ui.Signal[bool]
 	notifyIdle         *ui.Signal[bool]
 	notifyIdleSeconds  *ui.Signal[int]
+	notifySpawns       *ui.Signal[bool]
 	showHealth         *ui.Signal[bool]
 	showSatiation      *ui.Signal[bool]
 	showCurrent        *ui.Signal[bool]
@@ -55,6 +56,7 @@ func newAccountSignals(custom bool, v AccountSettings) *accountSignals {
 		notifyTravel:       ui.NewSignal(v.Notifications.Travel),
 		notifyIdle:         ui.NewSignal(v.Notifications.Idle),
 		notifyIdleSeconds:  ui.NewSignal(v.Notifications.IdleSeconds),
+		notifySpawns:       ui.NewSignal(v.Notifications.Spawns),
 		showHealth:         ui.NewSignal(v.Display.Health),
 		showSatiation:      ui.NewSignal(v.Display.Satiation),
 		showCurrent:        ui.NewSignal(v.Display.Current),
@@ -82,6 +84,7 @@ func (s *accountSignals) state() accountSettingsState {
 				Travel:             s.notifyTravel.Get(),
 				Idle:               s.notifyIdle.Get(),
 				IdleSeconds:        s.notifyIdleSeconds.Get(),
+				Spawns:             s.notifySpawns.Get(),
 			},
 			Display: AccountDisplayPrefs{
 				Health:       s.showHealth.Get(),
@@ -115,6 +118,7 @@ func (s *accountSignals) load(v AccountSettings) {
 	s.notifyTravel.Set(v.Notifications.Travel)
 	s.notifyIdle.Set(v.Notifications.Idle)
 	s.notifyIdleSeconds.Set(v.Notifications.IdleSeconds)
+	s.notifySpawns.Set(v.Notifications.Spawns)
 	s.showHealth.Set(v.Display.Health)
 	s.showSatiation.Set(v.Display.Satiation)
 	s.showCurrent.Set(v.Display.Current)
@@ -156,6 +160,7 @@ func (a *App) globalAccountSettingsPeek() AccountSettings {
 			Travel:             a.notifyTravel.Peek(),
 			Idle:               a.notifyIdle.Peek(),
 			IdleSeconds:        a.notifyIdleSeconds.Peek(),
+			Spawns:             a.notifySpawns.Peek(),
 		},
 		Display: AccountDisplayPrefs{
 			Health:       a.showHealth.Peek(),

@@ -21,6 +21,7 @@ const (
 	EventTerraformDone
 	EventSatiationChanged
 	EventHealthChanged
+	EventSpawn
 )
 
 // Event is a notification candidate.
@@ -38,6 +39,10 @@ type Event struct {
 	Used         float64
 	// Loss is the previous HP minus the current HP; negative on healing.
 	Loss float64
+	// Spawn identifies the spawned row, with EntityID naming the newly
+	// inserted entity.
+	Spawn    SpawnRef
+	EntityID uint64
 }
 
 type passiveCandidate struct {

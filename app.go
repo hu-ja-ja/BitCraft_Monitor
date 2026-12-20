@@ -72,6 +72,9 @@ type App struct {
 	notifyTravel        *ui.Signal[bool]
 	notifyIdle          *ui.Signal[bool]
 	notifyIdleSeconds   *ui.Signal[int]
+	notifySpawns        *ui.Signal[bool]
+	spawnSilenced       *ui.Signal[[]string]
+	spawnFilterQuery    *ui.Signal[string]
 	notifyFocus         *ui.Signal[bool]
 
 	windowKeys    map[uint64]*ui.Signal[string]
@@ -91,6 +94,7 @@ type App struct {
 	settingsWin      *mygo.Window
 	licensesWin      *mygo.Window
 	notifyHistoryWin *mygo.Window
+	spawnFilterWin   *mygo.Window
 	tray             *mygo.Tray
 
 	overlayCtx       *ui.Context
@@ -186,6 +190,9 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 		notifyTravel:        ui.NewSignal(c.Notifications.Travel),
 		notifyIdle:          ui.NewSignal(c.Notifications.Idle),
 		notifyIdleSeconds:   ui.NewSignal(c.Notifications.IdleSeconds),
+		notifySpawns:        ui.NewSignal(c.Notifications.Spawns),
+		spawnSilenced:       ui.NewSignalFunc(append([]string(nil), c.Notifications.SilencedSpawns...), nil),
+		spawnFilterQuery:    ui.NewSignal(""),
 		notifyFocus:         ui.NewSignal(c.Notifications.FocusGame),
 		windowKeys:          map[uint64]*ui.Signal[string]{},
 		accountPrefs:        map[uint64]*accountSignals{},
@@ -400,6 +407,9 @@ func (a *App) updateTitles() {
 	}
 	if a.notifyHistoryWin != nil {
 		a.notifyHistoryWin.SetTitle(locales.NotifyHistoryWindowTitle())
+	}
+	if a.spawnFilterWin != nil {
+		a.spawnFilterWin.SetTitle(locales.SpawnFilterWindowTitle())
 	}
 	if a.tray != nil {
 		a.tray.SetToolTip(locales.AppTitle())

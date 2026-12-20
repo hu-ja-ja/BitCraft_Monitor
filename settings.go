@@ -46,6 +46,7 @@ type prefs struct {
 	travel             bool
 	idle               bool
 	idleSeconds        int
+	spawns             bool
 	focusGame          bool
 }
 
@@ -139,6 +140,7 @@ func (a *App) settingsView() {
 			travel:             a.notifyTravel.Get(),
 			idle:               a.notifyIdle.Get(),
 			idleSeconds:        a.notifyIdleSeconds.Get(),
+			spawns:             a.notifySpawns.Get(),
 			focusGame:          a.notifyFocus.Get(),
 		}
 	}, func(p, prev prefs) {
@@ -474,7 +476,7 @@ func (a *App) settingsAccountRow(v settingsAccount) {
 			ui.Text(locales.AccountSettingsTrigger).Style(s.FontSize(11), s.TextColor(cMuted))
 		})
 		co.Panel(func(ui.Element) {
-			accountSettingsPanel(st)
+			a.accountSettingsPanel(st)
 		})
 	})
 }
@@ -590,7 +592,7 @@ func (a *App) watchAccountSettings(id uint64, st *accountSignals) {
 	}, func(x, y accountSettingsState) bool { return x == y })
 }
 
-func accountSettingsPanel(st *accountSignals) {
+func (a *App) accountSettingsPanel(st *accountSignals) {
 	ui.Column().Style(
 		s.Gap(6), s.Padding(10),
 		s.Background(cDark), s.BorderWidth(1), s.BorderColor(cBorder),
@@ -612,6 +614,10 @@ func accountSettingsPanel(st *accountSignals) {
 			switchRow(locales.NotifyPlaceable, st.notifyPlaceable)
 			switchRow(locales.NotifyTravel, st.notifyTravel)
 			secondsNotifyRow(locales.NotifyIdle(), locales.NotifyIdleSeconds(), st.notifyIdle, st.notifyIdleSeconds)
+			ui.Box().Style(separatorStyle)
+			ui.Text(locales.NotifySpawnsSection()).Style(groupTitleStyle)
+			switchRow(locales.NotifySpawns, st.notifySpawns)
+			ui.Text(locales.SpawnFilterSharedHint).Style(mutedStyle)
 			ui.Box().Style(separatorStyle)
 			ui.Text(locales.NotifyHistorySection).Style(groupTitleStyle)
 			switchRow(locales.NotifyHistoryShow, st.showHistory)
@@ -675,6 +681,10 @@ func (a *App) notificationsTab() {
 			switchRow(locales.NotifyTravel, a.notifyTravel)
 			secondsNotifyRow(locales.NotifyIdle(), locales.NotifyIdleSeconds(), a.notifyIdle, a.notifyIdleSeconds)
 			ui.Text(locales.NotifyIdleSecondsHint()).Style(mutedStyle)
+			ui.Box().Style(separatorStyle)
+			ui.Text(locales.NotifySpawnsSection()).Style(groupTitleStyle)
+			switchRow(locales.NotifySpawns, a.notifySpawns)
+			a.spawnFilterSettingRow()
 		})
 
 		settingsGroup(locales.NotifyClickSection(), func() {

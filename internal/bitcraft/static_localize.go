@@ -8,6 +8,9 @@ func (s *Static) Localized(tr func(string) string) *Static {
 		return s
 	}
 	out := *s
+	if s.SpawnGroupLabels != nil || s.SpawnPlaceables != nil {
+		out.SpawnGroupLabels = s.localizedSpawnLabels(tr)
+	}
 	if s.Recipes != nil {
 		out.Recipes = make(map[int]Recipe, len(s.Recipes))
 		for id, r := range s.Recipes {

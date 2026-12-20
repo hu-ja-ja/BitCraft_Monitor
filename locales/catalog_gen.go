@@ -826,6 +826,30 @@ func (msgs Messages) NotifyIdleBody(name string, seconds int) string {
 	return Catalog.Format(msgs.locale, "notifyIdleBody", map[string]any{"name": name, "seconds": seconds})
 }
 
+// NotifySpawnTitle says "Spawn alert"
+// in the language the app shows.
+func NotifySpawnTitle() string {
+	return i18n.Say(func(l string) string { return In(l).NotifySpawnTitle() })
+}
+
+// NotifySpawnTitle says "Spawn alert"
+// in the language of msgs.
+func (msgs Messages) NotifySpawnTitle() string {
+	return Catalog.Format(msgs.locale, "notifySpawnTitle", nil)
+}
+
+// NotifySpawnBody says "{name}: {spawn} spawned"
+// in the language the app shows.
+func NotifySpawnBody(name string, spawn string) string {
+	return i18n.Say(func(l string) string { return In(l).NotifySpawnBody(name, spawn) })
+}
+
+// NotifySpawnBody says "{name}: {spawn} spawned"
+// in the language of msgs.
+func (msgs Messages) NotifySpawnBody(name string, spawn string) string {
+	return Catalog.Format(msgs.locale, "notifySpawnBody", map[string]any{"name": name, "spawn": spawn})
+}
+
 // NotifyHistoryTitle says "Notification history"
 // in the language the app shows.
 func NotifyHistoryTitle() string {
@@ -1460,6 +1484,198 @@ func NotifyIdleSecondsHint() string {
 // in the language of msgs.
 func (msgs Messages) NotifyIdleSecondsHint() string {
 	return Catalog.Format(msgs.locale, "notifyIdleSecondsHint", nil)
+}
+
+// NotifySpawnsSection says "Spawns"
+// in the language the app shows.
+func NotifySpawnsSection() string {
+	return i18n.Say(func(l string) string { return In(l).NotifySpawnsSection() })
+}
+
+// NotifySpawnsSection says "Spawns"
+// in the language of msgs.
+func (msgs Messages) NotifySpawnsSection() string {
+	return Catalog.Format(msgs.locale, "notifySpawnsSection", nil)
+}
+
+// NotifySpawns says "Spawn alerts"
+// in the language the app shows.
+func NotifySpawns() string {
+	return i18n.Say(func(l string) string { return In(l).NotifySpawns() })
+}
+
+// NotifySpawns says "Spawn alerts"
+// in the language of msgs.
+func (msgs Messages) NotifySpawns() string {
+	return Catalog.Format(msgs.locale, "notifySpawns", nil)
+}
+
+// SpawnFilter says "Spawn filter"
+// in the language the app shows.
+func SpawnFilter() string {
+	return i18n.Say(func(l string) string { return In(l).SpawnFilter() })
+}
+
+// SpawnFilter says "Spawn filter"
+// in the language of msgs.
+func (msgs Messages) SpawnFilter() string {
+	return Catalog.Format(msgs.locale, "spawnFilter", nil)
+}
+
+// SpawnFilterOpen says "Open"
+// in the language the app shows.
+func SpawnFilterOpen() string {
+	return i18n.Say(func(l string) string { return In(l).SpawnFilterOpen() })
+}
+
+// SpawnFilterOpen says "Open"
+// in the language of msgs.
+func (msgs Messages) SpawnFilterOpen() string {
+	return Catalog.Format(msgs.locale, "spawnFilterOpen", nil)
+}
+
+// SpawnFilterSummary says "{alerting} / {total} alerting"
+// in the language the app shows.
+func SpawnFilterSummary(alerting string, total string) string {
+	return i18n.Say(func(l string) string { return In(l).SpawnFilterSummary(alerting, total) })
+}
+
+// SpawnFilterSummary says "{alerting} / {total} alerting"
+// in the language of msgs.
+func (msgs Messages) SpawnFilterSummary(alerting string, total string) string {
+	return Catalog.Format(msgs.locale, "spawnFilterSummary", map[string]any{"alerting": alerting, "total": total})
+}
+
+// SpawnFilterGroupCount says "{alerting} / {total} alerting"
+// in the language the app shows.
+func SpawnFilterGroupCount(alerting string, total string) string {
+	return i18n.Say(func(l string) string { return In(l).SpawnFilterGroupCount(alerting, total) })
+}
+
+// SpawnFilterGroupCount says "{alerting} / {total} alerting"
+// in the language of msgs.
+func (msgs Messages) SpawnFilterGroupCount(alerting string, total string) string {
+	return Catalog.Format(msgs.locale, "spawnFilterGroupCount", map[string]any{"alerting": alerting, "total": total})
+}
+
+// SpawnFilterSharedHint says "The spawn filter is shared by all accounts."
+// in the language the app shows.
+func SpawnFilterSharedHint() string {
+	return i18n.Say(func(l string) string { return In(l).SpawnFilterSharedHint() })
+}
+
+// SpawnFilterSharedHint says "The spawn filter is shared by all accounts."
+// in the language of msgs.
+func (msgs Messages) SpawnFilterSharedHint() string {
+	return Catalog.Format(msgs.locale, "spawnFilterSharedHint", nil)
+}
+
+// SpawnFilterWindowTitle says "Spawn filter - BitCraft Monitor"
+// in the language the app shows.
+func SpawnFilterWindowTitle() string {
+	return i18n.Say(func(l string) string { return In(l).SpawnFilterWindowTitle() })
+}
+
+// SpawnFilterWindowTitle says "Spawn filter - BitCraft Monitor"
+// in the language of msgs.
+func (msgs Messages) SpawnFilterWindowTitle() string {
+	return Catalog.Format(msgs.locale, "spawnFilterWindowTitle", nil)
+}
+
+// SpawnFilterSearchPlaceholder says "Search spawns"
+// in the language the app shows.
+func SpawnFilterSearchPlaceholder() string {
+	return i18n.Say(func(l string) string { return In(l).SpawnFilterSearchPlaceholder() })
+}
+
+// SpawnFilterSearchPlaceholder says "Search spawns"
+// in the language of msgs.
+func (msgs Messages) SpawnFilterSearchPlaceholder() string {
+	return Catalog.Format(msgs.locale, "spawnFilterSearchPlaceholder", nil)
+}
+
+// SpawnFilterHint says "Click a row to toggle its notification."
+// in the language the app shows.
+func SpawnFilterHint() string {
+	return i18n.Say(func(l string) string { return In(l).SpawnFilterHint() })
+}
+
+// SpawnFilterHint says "Click a row to toggle its notification."
+// in the language of msgs.
+func (msgs Messages) SpawnFilterHint() string {
+	return Catalog.Format(msgs.locale, "spawnFilterHint", nil)
+}
+
+// SpawnFilterEmpty says "No spawns match."
+// in the language the app shows.
+func SpawnFilterEmpty() string {
+	return i18n.Say(func(l string) string { return In(l).SpawnFilterEmpty() })
+}
+
+// SpawnFilterEmpty says "No spawns match."
+// in the language of msgs.
+func (msgs Messages) SpawnFilterEmpty() string {
+	return Catalog.Format(msgs.locale, "spawnFilterEmpty", nil)
+}
+
+// SpawnFilterAlertAll says "Alert all"
+// in the language the app shows.
+func SpawnFilterAlertAll() string {
+	return i18n.Say(func(l string) string { return In(l).SpawnFilterAlertAll() })
+}
+
+// SpawnFilterAlertAll says "Alert all"
+// in the language of msgs.
+func (msgs Messages) SpawnFilterAlertAll() string {
+	return Catalog.Format(msgs.locale, "spawnFilterAlertAll", nil)
+}
+
+// SpawnFilterSilenceAll says "Silence all"
+// in the language the app shows.
+func SpawnFilterSilenceAll() string {
+	return i18n.Say(func(l string) string { return In(l).SpawnFilterSilenceAll() })
+}
+
+// SpawnFilterSilenceAll says "Silence all"
+// in the language of msgs.
+func (msgs Messages) SpawnFilterSilenceAll() string {
+	return Catalog.Format(msgs.locale, "spawnFilterSilenceAll", nil)
+}
+
+// SpawnFilterTier says "T{tier}"
+// in the language the app shows.
+func SpawnFilterTier(tier string) string {
+	return i18n.Say(func(l string) string { return In(l).SpawnFilterTier(tier) })
+}
+
+// SpawnFilterTier says "T{tier}"
+// in the language of msgs.
+func (msgs Messages) SpawnFilterTier(tier string) string {
+	return Catalog.Format(msgs.locale, "spawnFilterTier", map[string]any{"tier": tier})
+}
+
+// SpawnFilterAlerting says "Alerting"
+// in the language the app shows.
+func SpawnFilterAlerting() string {
+	return i18n.Say(func(l string) string { return In(l).SpawnFilterAlerting() })
+}
+
+// SpawnFilterAlerting says "Alerting"
+// in the language of msgs.
+func (msgs Messages) SpawnFilterAlerting() string {
+	return Catalog.Format(msgs.locale, "spawnFilterAlerting", nil)
+}
+
+// SpawnFilterSilenced says "Silenced"
+// in the language the app shows.
+func SpawnFilterSilenced() string {
+	return i18n.Say(func(l string) string { return In(l).SpawnFilterSilenced() })
+}
+
+// SpawnFilterSilenced says "Silenced"
+// in the language of msgs.
+func (msgs Messages) SpawnFilterSilenced() string {
+	return Catalog.Format(msgs.locale, "spawnFilterSilenced", nil)
 }
 
 // SecondsUnit says "s"

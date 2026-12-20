@@ -436,6 +436,35 @@ func TestParseStaticPlaceables(t *testing.T) {
 	}
 }
 
+func TestParseStaticSpawnData(t *testing.T) {
+	some := func(placeableID string) []any {
+		return []any{json.Number("0"), []any{[]any{
+			json.Number(placeableID), json.Number("0.005"), json.Number("1"), json.Number("3"),
+		}}}
+	}
+	b := relay.Batch{Tables: []relay.TableUpdate{
+		{Table: "placeable_desc", Inserts: []relay.Row{
+			row("id", 543204533, "name", "Rough Gem Geode", "tag", "Geode", "tier", 1),
+			row("id", 1977288076, "name", "Briny Fleeing Fish", "tag", "Ocean Fishing Fish", "tier", 1),
+		}},
+		{Table: "extraction_recipe_desc", Inserts: []relay.Row{
+			row("id", 11, "spawned_placeables", some("543204533")),
+			row("id", 12, "spawned_placeables", []any{json.Number("1"), []any{}}),
+			row("id", 13, "spawned_placeables", some("1977288076")),
+			row("id", 14, "spawned_placeables", []any{json.Number("0"), []any{[]any{
+				json.Number("12345"), json.Number("0"), json.Number("1"), json.Number("3"),
+			}}}),
+		}},
+	}}
+	s := ParseStatic(b)
+	if s.PlaceableName(543204533) != "Rough Gem Geode" || s.PlaceableTags[543204533] != "Geode" || s.PlaceableTiers[543204533] != 1 {
+		t.Fatalf("placeable spawn metadata = %q/%q/%d", s.PlaceableName(543204533), s.PlaceableTags[543204533], s.PlaceableTiers[543204533])
+	}
+	if !s.SpawnPlaceables[543204533] || !s.SpawnPlaceables[1977288076] || len(s.SpawnPlaceables) != 2 {
+		t.Fatalf("spawn placeables = %v", s.SpawnPlaceables)
+	}
+}
+
 func TestParseStaticPlaceableGrowth(t *testing.T) {
 	outcome := func(probability, placeableID string) []any {
 		return []any{json.Number(probability), json.Number(placeableID), json.Number("0"), json.Number("0")}

@@ -76,6 +76,10 @@ the data is available, the overlay displays IDs instead of names.
 - Get notified when travel ends.
 - Get notified when an account stays idle with no input, movement, work or
   stamina recovery for a set time. Idle notifications are off by default.
+- Get notified when one of your accounts spawns a Geode, Magnetic Rock,
+  Trophy Fish, Gypsite Pit, Mud Hole or another extraction spawn. A shared
+  spawn filter lets you choose which spawns alert you. Spawn alerts are off
+  by default.
 - Click a notification to bring the corresponding game window to the
   foreground.
 - If window focusing is disabled or no matching window is found, the overlay

@@ -81,6 +81,12 @@ func (r *Region) queries() []string {
 		if f.Health {
 			q = append(q, "SELECT * FROM health_state WHERE "+idCondition("entity_id", live))
 		}
+		if f.Spawns {
+			q = append(q,
+				"SELECT * FROM resource_state WHERE "+idCondition("resource_id", spawnResourceIDs()),
+				"SELECT * FROM building_state WHERE "+idCondition("building_description_id", spawnBuildingIDs()),
+			)
+		}
 	}
 	if f.Passive {
 		q = append(q, "SELECT * FROM passive_craft_state WHERE "+idCondition("owner_entity_id", ids))

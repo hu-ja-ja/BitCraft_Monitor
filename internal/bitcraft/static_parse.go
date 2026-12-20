@@ -44,9 +44,21 @@ func ParseStatic(b relay.Batch) *Static {
 					s.Buildings[id] = name
 				}
 			case "placeable_desc":
-				if id, name, ok := parseNameRow(row, "id"); ok {
+				id, ok := relay.ToInt(row["id"])
+				if !ok {
+					continue
+				}
+				if name, ok := row["name"].(string); ok {
 					s.Placeables[id] = name
 				}
+				if tag, ok := row["tag"].(string); ok {
+					s.PlaceableTags[id] = tag
+				}
+				if tier, ok := relay.ToInt(row["tier"]); ok {
+					s.PlaceableTiers[id] = tier
+				}
+			case "extraction_recipe_desc":
+				parseSpawnedPlaceables(row["spawned_placeables"], s.SpawnPlaceables)
 			case "placeable_growth_desc":
 				placeableID, ok := relay.ToInt(row["placeable_id"])
 				if !ok {
@@ -109,6 +121,34 @@ func parseNameRow(row relay.Row, idField string) (int, string, bool) {
 	}
 	name, ok := row["name"].(string)
 	return id, name, ok
+}
+
+// parseSpawnedPlaceables reads extraction_recipe_desc.spawned_placeables,
+// encoded as Option<Vec<SpawnedPlaceable>>: [0, [[placeable_id, chance,
+// radius_min, radius_max], ...]].
+func parseSpawnedPlaceables(v any, dst map[int]bool) {
+	payload, ok := optionValue(v)
+	if !ok {
+		return
+	}
+	list, ok := payload.([]any)
+	if !ok {
+		return
+	}
+	for _, raw := range list {
+		fields, ok := raw.([]any)
+		if !ok || len(fields) == 0 {
+			continue
+		}
+		if len(fields) > 1 {
+			if chance, ok := relay.ToFloat64(fields[1]); !ok || chance <= 0 {
+				continue
+			}
+		}
+		if id, ok := relay.ToInt(fields[0]); ok && id != 0 {
+			dst[id] = true
+		}
+	}
 }
 
 // growthReplaces reports whether outcomes_v_2 contains a nonzero placeable

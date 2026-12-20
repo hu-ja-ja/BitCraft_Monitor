@@ -44,6 +44,7 @@ const (
 	notifyActive
 	notifyTravel
 	notifyIdle
+	notifySpawn
 )
 
 // notifyBadgeDuration is how long a card shows its account's last notification.
@@ -72,6 +73,7 @@ type notice struct {
 	seconds     int
 	building    string
 	target      string
+	spawn       bitcraft.SpawnRef
 }
 
 // notifyRecord is one entry of the session's notification history.
@@ -107,6 +109,8 @@ func notifyTitle(kind notifyKind) string {
 		return locales.NotifyTravelTitle()
 	case notifyIdle:
 		return locales.NotifyIdleTitle()
+	case notifySpawn:
+		return locales.NotifySpawnTitle()
 	}
 	return locales.AppTitle()
 }
@@ -151,8 +155,35 @@ func (n notice) body(kind notifyKind, st *bitcraft.Static) string {
 		return locales.NotifyTravelBody(n.account)
 	case notifyIdle:
 		return locales.NotifyIdleBody(n.account, n.seconds)
+	case notifySpawn:
+		return locales.NotifySpawnBody(n.account, spawnName(st, n.spawn))
 	}
 	return ""
+}
+
+// spawnName resolves a spawn's display name from the current game data,
+// falling back to its group name while the data is still loading.
+func spawnName(st *bitcraft.Static, ref bitcraft.SpawnRef) string {
+	var name string
+	if st != nil {
+		switch ref.Type {
+		case bitcraft.SpawnPlaceable:
+			name = st.PlaceableName(ref.ID)
+		case bitcraft.SpawnResource:
+			name = st.Resources[ref.ID].Name
+		case bitcraft.SpawnBuilding:
+			name = st.BuildingName(ref.ID)
+		}
+	}
+	if name != "" {
+		return name
+	}
+	if st != nil {
+		if group := st.SpawnGroupName(ref.Group); group != "" {
+			return group
+		}
+	}
+	return locales.NotifySpawnsSection()
 }
 
 // logParts splits the rendered text into the account name and the rest of
@@ -358,6 +389,12 @@ func (a *App) onEvents(events []bitcraft.Event) {
 			}
 			a.notify("bc/travel/"+strconv.FormatUint(e.AccountID, 10), notifyTravel,
 				notice{account: name}, e.AccountID)
+		case bitcraft.EventSpawn:
+			if !spawnAlertEnabled(np, cfg.Notifications.SilencedSpawns, e.Spawn) {
+				continue
+			}
+			a.notify("bc/spawn/"+strconv.FormatUint(e.AccountID, 10)+"/"+strconv.FormatUint(e.EntityID, 10),
+				notifySpawn, notice{account: name, spawn: e.Spawn}, e.AccountID)
 		}
 	}
 }

@@ -17,7 +17,7 @@ import (
 )
 
 // configVersion is bumped when a saved config needs a one-time field fill.
-const configVersion = 4
+const configVersion = 5
 
 const defaultSatiationThreshold = 10
 const defaultIdleSeconds = 30
@@ -59,6 +59,7 @@ type AccountNotificationPrefs struct {
 	Travel             bool    `json:"travel"`
 	Idle               bool    `json:"idle"`
 	IdleSeconds        int     `json:"idle_seconds"`
+	Spawns             bool    `json:"spawns"`
 }
 
 // AccountSettings are the notification and display settings one account uses
@@ -83,7 +84,11 @@ type NotificationPrefs struct {
 	Travel             bool    `json:"travel"`
 	Idle               bool    `json:"idle"`
 	IdleSeconds        int     `json:"idle_seconds"`
-	FocusGame          bool    `json:"focus_game"`
+	Spawns             bool    `json:"spawns"`
+	// SilencedSpawns holds the global spawn filter as item and group keys
+	// (placeable:<id>, resource:<id>, building:<id>, group:<group>).
+	SilencedSpawns []string `json:"silenced_spawns,omitempty"`
+	FocusGame      bool     `json:"focus_game"`
 }
 
 // PanelPrefs is the overlay's and the notification history's appearance and
@@ -126,6 +131,7 @@ func (c Config) accountNotificationPrefs(id uint64) AccountNotificationPrefs {
 		Travel:             g.Travel,
 		Idle:               g.Idle,
 		IdleSeconds:        g.IdleSeconds,
+		Spawns:             g.Spawns,
 	}
 }
 
@@ -171,6 +177,7 @@ func defaultConfig() Config {
 			Stamina: true, Health: true, Satiation: true, SatiationThreshold: defaultSatiationThreshold,
 			Passive: true, Placeable: true, Active: true, Travel: true,
 			IdleSeconds: defaultIdleSeconds, FocusGame: true,
+			Spawns: false,
 		},
 		Panel: PanelPrefs{
 			Opacity: 0.8, AlwaysOnTop: true, Satiation: true,
