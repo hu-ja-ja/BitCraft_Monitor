@@ -1,0 +1,1027 @@
+//! v2 additive subscription state: logical query sets, per-set owned rows and
+//! the merged row view used by Store and the global tracker.
+
+use crate::protocol::{Connection, QuerySetUpdate, ServerMessage, TableRows};
+use crate::schema::Schema;
+use crate::store::TableUpdate;
+use crate::value::{identity_string, to_u64, Row};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
+
+#[derive(Debug, Clone)]
+pub enum SendOp {
+    Subscribe {
+        request_id: u32,
+        set_id: u32,
+        queries: Vec<String>,
+    },
+    Unsubscribe {
+        request_id: u32,
+        set_id: u32,
+    },
+}
+
+#[derive(Debug, Clone)]
+pub enum ClientEvent {
+    Applied {
+        key: String,
+        tables: Vec<TableUpdate>,
+    },
+    Removed {
+        key: String,
+        tables: Vec<TableUpdate>,
+    },
+    Transaction {
+        tables: Vec<TableUpdate>,
+    },
+    Ping,
+}
+
+#[derive(Clone)]
+struct OwnedRow {
+    seq: u64,
+    row: Row,
+}
+
+#[derive(Clone)]
+struct SetEntry {
+    key: String,
+    queries: Vec<String>,
+    rows: HashMap<String, HashMap<String, OwnedRow>>,
+    applied: bool,
+    active: bool,
+    retiring: bool,
+    unsub_sent: bool,
+}
+
+pub struct QueryState {
+    next_req: u32,
+    next_set: u32,
+    seq: u64,
+    sets: HashMap<u32, SetEntry>,
+    by_key: HashMap<String, u32>,
+}
+
+impl Default for QueryState {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl QueryState {
+    pub fn new() -> Self {
+        QueryState {
+            next_req: 0,
+            next_set: 0,
+            seq: 0,
+            sets: HashMap::new(),
+            by_key: HashMap::new(),
+        }
+    }
+
+    fn alloc_req(&mut self) -> u32 {
+        self.next_req = self.next_req.wrapping_add(1);
+        if self.next_req == 0 {
+            self.next_req = 1;
+        }
+        self.next_req
+    }
+
+    fn alloc_set(&mut self) -> u32 {
+        self.next_set = self.next_set.wrapping_add(1);
+        if self.next_set == 0 {
+            self.next_set = 1;
+        }
+        self.next_set
+    }
+
+    fn alloc_seq(&mut self) -> u64 {
+        self.seq = self.seq.wrapping_add(1);
+        if self.seq == 0 {
+            self.seq = 1;
+        }
+        self.seq
+    }
+
+    /// Diffs the desired query sets against the current ones and returns the
+    /// messages to send. Replacements keep the old set active until the new
+    /// set is applied, so no target disappears while it is reloaded.
+    pub fn reconcile(&mut self, desired: &BTreeMap<String, Vec<String>>) -> Vec<SendOp> {
+        let mut ops = Vec::new();
+        for (key, queries) in desired {
+            let existing = self
+                .by_key
+                .get(key)
+                .and_then(|sid| self.sets.get(sid).map(|entry| (entry.queries.clone(), entry.applied, entry.retiring)));
+            if let Some((old_queries, applied, retiring)) = existing {
+                if retiring || old_queries == *queries {
+                    continue;
+                }
+                if !applied {
+                    // Wait for the pending subscribe to apply; the Applied
+                    // handler triggers another reconcile.
+                    continue;
+                }
+            }
+            let new_id = self.alloc_set();
+            let req = self.alloc_req();
+            self.sets.insert(
+                new_id,
+                SetEntry {
+                    key: key.clone(),
+                    queries: queries.clone(),
+                    rows: HashMap::new(),
+                    applied: false,
+                    active: false,
+                    retiring: false,
+                    unsub_sent: false,
+                },
+            );
+            self.by_key.insert(key.clone(), new_id);
+            ops.push(SendOp::Subscribe {
+                request_id: req,
+                set_id: new_id,
+                queries: queries.clone(),
+            });
+        }
+
+        let remove_keys: Vec<String> = self
+            .by_key
+            .keys()
+            .filter(|key| !desired.contains_key(*key))
+            .cloned()
+            .collect();
+        for key in remove_keys {
+            self.by_key.remove(&key);
+            let ids: Vec<u32> = self
+                .sets
+                .iter()
+                .filter(|(_, entry)| entry.key == key && !entry.retiring)
+                .map(|(id, _)| *id)
+                .collect();
+            for id in ids {
+                let need_op = match self.sets.get_mut(&id) {
+                    Some(entry) => {
+                        entry.retiring = true;
+                        if entry.unsub_sent {
+                            false
+                        } else {
+                            entry.unsub_sent = true;
+                            true
+                        }
+                    }
+                    None => false,
+                };
+                if need_op {
+                    let request_id = self.alloc_req();
+                    ops.push(SendOp::Unsubscribe {
+                        request_id,
+                        set_id: id,
+                    });
+                }
+            }
+        }
+        ops
+    }
+
+    pub fn on_message(
+        &mut self,
+        msg: ServerMessage,
+    ) -> Result<(Vec<SendOp>, Option<ClientEvent>), String> {
+        match msg {
+            ServerMessage::InitialConnection { .. } => Ok((Vec::new(), None)),
+            ServerMessage::Other(255) => Ok((Vec::new(), Some(ClientEvent::Ping))),
+            ServerMessage::Other(_) => Ok((Vec::new(), None)),
+            ServerMessage::SubscribeApplied {
+                query_set_id,
+                rows,
+                ..
+            } => Ok(self.on_subscribe_applied(query_set_id, rows)),
+            ServerMessage::UnsubscribeApplied { query_set_id, .. } => {
+                Ok((Vec::new(), self.on_unsubscribe_applied(query_set_id)))
+            }
+            ServerMessage::SubscriptionError {
+                query_set_id,
+                error,
+                ..
+            } => Err(format!("subscription error set {query_set_id}: {error}")),
+            ServerMessage::TransactionUpdate { query_sets } => {
+                Ok((Vec::new(), Some(self.on_transaction(query_sets))))
+            }
+        }
+    }
+
+    fn on_subscribe_applied(
+        &mut self,
+        set_id: u32,
+        tables: Vec<TableRows>,
+    ) -> (Vec<SendOp>, Option<ClientEvent>) {
+        let Some(entry) = self.sets.get(&set_id) else {
+            return (Vec::new(), None);
+        };
+        let key = entry.key.clone();
+        let is_current = self.by_key.get(&key) == Some(&set_id) && !entry.retiring;
+        if !is_current {
+            return (Vec::new(), None);
+        }
+        let raw_rows = rows_to_maps(tables);
+        let seq = self.alloc_seq();
+        let new_rows = version_rows(raw_rows, seq);
+
+        let old_ids: Vec<u32> = self
+            .sets
+            .iter()
+            .filter(|(id, entry)| **id != set_id && entry.key == key && entry.active)
+            .map(|(id, _)| *id)
+            .collect();
+        let mut affected: HashSet<(String, String)> = row_keys(&new_rows);
+        for id in &old_ids {
+            if let Some(entry) = self.sets.get(id) {
+                affected.extend(row_keys(&entry.rows));
+            }
+        }
+        let before = self.capture_aggregate(&affected);
+
+        let mut ops = Vec::new();
+        for id in old_ids {
+            let need_op = match self.sets.get_mut(&id) {
+                Some(entry) => {
+                    entry.active = false;
+                    entry.retiring = true;
+                    if entry.unsub_sent {
+                        false
+                    } else {
+                        entry.unsub_sent = true;
+                        true
+                    }
+                }
+                None => false,
+            };
+            if need_op {
+                let request_id = self.alloc_req();
+                ops.push(SendOp::Unsubscribe {
+                    request_id,
+                    set_id: id,
+                });
+            }
+        }
+        if let Some(entry) = self.sets.get_mut(&set_id) {
+            entry.rows = new_rows;
+            entry.applied = true;
+            entry.active = true;
+        }
+        let tables = self.diff_tables(&affected, &before);
+        (ops, Some(ClientEvent::Applied { key, tables }))
+    }
+
+    fn on_unsubscribe_applied(&mut self, set_id: u32) -> Option<ClientEvent> {
+        let entry = self.sets.get(&set_id)?;
+        let key = entry.key.clone();
+        if !entry.active {
+            self.sets.remove(&set_id);
+            return None;
+        }
+        let affected = row_keys(&entry.rows);
+        let before = self.capture_aggregate(&affected);
+        self.sets.remove(&set_id);
+        let tables = self.diff_tables(&affected, &before);
+        Some(ClientEvent::Removed { key, tables })
+    }
+
+    fn on_transaction(&mut self, query_sets: Vec<QuerySetUpdate>) -> ClientEvent {
+        let active_ids: HashSet<u32> = query_sets
+            .iter()
+            .filter(|q| {
+                self.sets
+                    .get(&q.query_set_id)
+                    .map(|entry| entry.active)
+                    .unwrap_or(false)
+            })
+            .map(|q| q.query_set_id)
+            .collect();
+        let mut affected: HashSet<(String, String)> = HashSet::new();
+        let mut craft_events: Vec<Row> = Vec::new();
+        for q in &query_sets {
+            if !active_ids.contains(&q.query_set_id) {
+                continue;
+            }
+            for t in &q.tables {
+                if t.table == "craft_event" {
+                    if !t.events.is_empty() {
+                        craft_events.extend(t.events.iter().cloned());
+                    } else {
+                        craft_events.extend(t.inserts.iter().cloned());
+                    }
+                    continue;
+                }
+                for row in t.deletes.iter().chain(t.inserts.iter()) {
+                    if let Some(key) = row_key_string(&t.table, row) {
+                        affected.insert((t.table.clone(), key));
+                    }
+                }
+            }
+        }
+        let before = self.capture_aggregate(&affected);
+        let seq = self.alloc_seq();
+        for q in &query_sets {
+            if !active_ids.contains(&q.query_set_id) {
+                continue;
+            }
+            let Some(entry) = self.sets.get_mut(&q.query_set_id) else {
+                continue;
+            };
+            for t in &q.tables {
+                if t.table == "craft_event" {
+                    continue;
+                }
+                for row in &t.deletes {
+                    if let Some(key) = row_key_string(&t.table, row) {
+                        if let Some(map) = entry.rows.get_mut(&t.table) {
+                            map.remove(&key);
+                        }
+                    }
+                }
+                for row in &t.inserts {
+                    if let Some(key) = row_key_string(&t.table, row) {
+                        entry
+                            .rows
+                            .entry(t.table.clone())
+                            .or_default()
+                            .insert(key, OwnedRow { seq, row: row.clone() });
+                    }
+                }
+            }
+        }
+        let mut tables = self.diff_tables(&affected, &before);
+        if !craft_events.is_empty() {
+            tables.push(TableUpdate {
+                table: "craft_event".to_string(),
+                inserts: Vec::new(),
+                deletes: Vec::new(),
+                events: craft_events,
+            });
+        }
+        ClientEvent::Transaction { tables }
+    }
+
+    /// True when every desired set is active, applied and has these queries,
+    /// and no other set is still active.
+    pub fn all_desired_applied(&self, desired: &BTreeMap<String, Vec<String>>) -> bool {
+        for (key, queries) in desired {
+            let Some(&set_id) = self.by_key.get(key) else {
+                return false;
+            };
+            let Some(entry) = self.sets.get(&set_id) else {
+                return false;
+            };
+            if !(entry.active && entry.applied && !entry.retiring && entry.queries == *queries) {
+                return false;
+            }
+        }
+        self.sets
+            .iter()
+            .all(|(set_id, entry)| !entry.active || self.by_key.get(&entry.key) == Some(set_id))
+    }
+
+    pub fn full_tables(&self) -> Vec<TableUpdate> {
+        let mut keys: BTreeSet<(String, String)> = BTreeSet::new();
+        for entry in self.sets.values().filter(|entry| entry.active) {
+            for (table, rows) in &entry.rows {
+                for key in rows.keys() {
+                    keys.insert((table.clone(), key.clone()));
+                }
+            }
+        }
+        let mut by_table: BTreeMap<String, Vec<Row>> = BTreeMap::new();
+        for (table, key) in keys {
+            if let Some(row) = self.aggregate_row(&table, &key) {
+                by_table.entry(table).or_default().push(row);
+            }
+        }
+        by_table
+            .into_iter()
+            .map(|(table, rows)| TableUpdate {
+                table,
+                inserts: rows,
+                deletes: Vec::new(),
+                events: Vec::new(),
+            })
+            .collect()
+    }
+
+    fn aggregate_row(&self, table: &str, key: &str) -> Option<Row> {
+        let mut best: Option<(u64, u32, &Row)> = None;
+        for (set_id, entry) in &self.sets {
+            if !entry.active {
+                continue;
+            }
+            let Some(owned) = entry.rows.get(table).and_then(|map| map.get(key)) else {
+                continue;
+            };
+            let better = match best {
+                None => true,
+                Some((seq, sid, _)) => {
+                    owned.seq > seq || (owned.seq == seq && *set_id < sid)
+                }
+            };
+            if better {
+                best = Some((owned.seq, *set_id, &owned.row));
+            }
+        }
+        best.map(|(_, _, row)| row.clone())
+    }
+
+    fn capture_aggregate(
+        &self,
+        keys: &HashSet<(String, String)>,
+    ) -> HashMap<(String, String), Option<Row>> {
+        let mut out = HashMap::with_capacity(keys.len());
+        for (table, key) in keys {
+            out.insert(
+                (table.clone(), key.clone()),
+                self.aggregate_row(table, key),
+            );
+        }
+        out
+    }
+
+    fn diff_tables(
+        &self,
+        keys: &HashSet<(String, String)>,
+        before: &HashMap<(String, String), Option<Row>>,
+    ) -> Vec<TableUpdate> {
+        struct Diff {
+            inserts: Vec<(String, Row)>,
+            deletes: Vec<(String, Row)>,
+        }
+        let mut by_table: BTreeMap<String, Diff> = BTreeMap::new();
+        for (table, key) in keys {
+            let old = before.get(&(table.clone(), key.clone())).cloned().flatten();
+            let new = self.aggregate_row(table, key);
+            if old == new {
+                continue;
+            }
+            let diff = by_table.entry(table.clone()).or_insert(Diff {
+                inserts: Vec::new(),
+                deletes: Vec::new(),
+            });
+            if let Some(row) = &new {
+                diff.inserts.push((key.clone(), row.clone()));
+            } else if let Some(row) = &old {
+                diff.deletes.push((key.clone(), row.clone()));
+            }
+        }
+        by_table
+            .into_iter()
+            .map(|(table, mut diff)| {
+                diff.inserts.sort_by(|a, b| a.0.cmp(&b.0));
+                diff.deletes.sort_by(|a, b| a.0.cmp(&b.0));
+                TableUpdate {
+                    table,
+                    inserts: diff.inserts.into_iter().map(|(_, row)| row).collect(),
+                    deletes: diff.deletes.into_iter().map(|(_, row)| row).collect(),
+                    events: Vec::new(),
+                }
+            })
+            .collect()
+    }
+}
+
+fn rows_to_maps(tables: Vec<TableRows>) -> HashMap<String, HashMap<String, Row>> {
+    let mut out: HashMap<String, HashMap<String, Row>> = HashMap::new();
+    for table_rows in tables {
+        if table_rows.table == "craft_event" {
+            continue;
+        }
+        for row in table_rows.rows {
+            if let Some(key) = row_key_string(&table_rows.table, &row) {
+                out.entry(table_rows.table.clone())
+                    .or_default()
+                    .insert(key, row);
+            }
+        }
+    }
+    out
+}
+
+fn version_rows(
+    rows: HashMap<String, HashMap<String, Row>>,
+    seq: u64,
+) -> HashMap<String, HashMap<String, OwnedRow>> {
+    rows.into_iter()
+        .map(|(table, map)| {
+            let owned = map
+                .into_iter()
+                .map(|(key, row)| (key, OwnedRow { seq, row }))
+                .collect();
+            (table, owned)
+        })
+        .collect()
+}
+
+fn row_keys(rows: &HashMap<String, HashMap<String, OwnedRow>>) -> HashSet<(String, String)> {
+    let mut out = HashSet::new();
+    for (table, map) in rows {
+        for key in map.keys() {
+            out.insert((table.clone(), key.clone()));
+        }
+    }
+    out
+}
+
+fn row_key_string(table: &str, row: &Row) -> Option<String> {
+    match table {
+        "user_region_state" => identity_string(row.get("identity")).map(|s| format!("s:{s}")),
+        "player_action_state" => to_u64(row.get("auto_id")).map(|id| format!("n:{id}")),
+        "placeable_growth_timer" => to_u64(row.get("scheduled_id")).map(|id| format!("n:{id}")),
+        _ => to_u64(row.get("entity_id"))
+            .or_else(|| to_u64(row.get("id")))
+            .map(|id| format!("n:{id}"))
+            .or_else(|| identity_string(row.get("identity")).map(|s| format!("s:{s}"))),
+    }
+}
+
+pub struct QueryClient {
+    conn: Connection,
+    schema: Arc<Schema>,
+    state: QueryState,
+}
+
+impl QueryClient {
+    pub fn new(conn: Connection, schema: Arc<Schema>) -> Self {
+        QueryClient {
+            conn,
+            schema,
+            state: QueryState::new(),
+        }
+    }
+
+    pub fn state(&self) -> &QueryState {
+        &self.state
+    }
+
+    pub async fn reconcile(
+        &mut self,
+        desired: &BTreeMap<String, Vec<String>>,
+    ) -> Result<usize, String> {
+        let ops = self.state.reconcile(desired);
+        let mut subscribed = 0;
+        for op in ops {
+            match op {
+                SendOp::Subscribe {
+                    request_id,
+                    set_id,
+                    queries,
+                } => {
+                    self.conn.subscribe(request_id, set_id, &queries).await?;
+                    subscribed += 1;
+                }
+                SendOp::Unsubscribe {
+                    request_id,
+                    set_id,
+                } => {
+                    self.conn.unsubscribe(request_id, set_id).await?;
+                }
+            }
+        }
+        Ok(subscribed)
+    }
+
+    pub async fn read_message(&mut self) -> Result<ServerMessage, String> {
+        self.conn.next_message(&self.schema).await
+    }
+
+    pub fn handle_message(
+        &mut self,
+        msg: ServerMessage,
+    ) -> Result<(Vec<SendOp>, Option<ClientEvent>), String> {
+        self.state.on_message(msg)
+    }
+
+    pub async fn send_ops(&mut self, ops: Vec<SendOp>) -> Result<(), String> {
+        for op in ops {
+            match op {
+                SendOp::Subscribe {
+                    request_id,
+                    set_id,
+                    queries,
+                } => self.conn.subscribe(request_id, set_id, &queries).await?,
+                SendOp::Unsubscribe {
+                    request_id,
+                    set_id,
+                } => self.conn.unsubscribe(request_id, set_id).await?,
+            }
+        }
+        Ok(())
+    }
+
+    pub async fn ping(&mut self) -> Result<(), String> {
+        self.conn.ping().await
+    }
+
+    pub fn ping_ms(&self) -> i64 {
+        self.conn.ping_ms()
+    }
+
+    pub async fn close(&mut self) {
+        self.conn.close().await;
+    }
+
+    pub fn bytes_read(&self) -> u64 {
+        self.conn.bytes_read
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::protocol::TableUpdate as ProtoTableUpdate;
+    use crate::value::Val;
+    use std::collections::HashMap as Map;
+
+    fn obj(pairs: &[(&str, Val)]) -> Row {
+        let mut map = Map::new();
+        for (key, value) in pairs {
+            map.insert((*key).to_string(), value.clone());
+        }
+        Val::Object(map)
+    }
+
+    fn row(table: &str, id: u64, v: u64) -> Row {
+        match table {
+            "player_action_state" => obj(&[
+                ("auto_id", Val::UInt(id)),
+                ("entity_id", Val::UInt(1)),
+                ("v", Val::UInt(v)),
+            ]),
+            "user_region_state" => obj(&[
+                ("identity", Val::Str(format!("0x{:064x}", id))),
+                ("region_id", Val::UInt(v)),
+            ]),
+            _ => obj(&[("entity_id", Val::UInt(id)), ("v", Val::UInt(v))]),
+        }
+    }
+
+    fn applied(id: u32, rows: Vec<(&str, Vec<Row>)>) -> ServerMessage {
+        ServerMessage::SubscribeApplied {
+            request_id: id,
+            query_set_id: id,
+            rows: rows
+                .into_iter()
+                .map(|(table, rows)| TableRows {
+                    table: table.to_string(),
+                    rows,
+                })
+                .collect(),
+        }
+    }
+
+    fn unsubscribe_applied(id: u32) -> ServerMessage {
+        ServerMessage::UnsubscribeApplied {
+            request_id: 99,
+            query_set_id: id,
+            rows: None,
+        }
+    }
+
+    fn tx(sets: Vec<(u32, Vec<(&str, Vec<Row>, Vec<Row>)>)>) -> ServerMessage {
+        ServerMessage::TransactionUpdate {
+            query_sets: sets
+                .into_iter()
+                .map(|(id, tables)| QuerySetUpdate {
+                    query_set_id: id,
+                    tables: tables
+                        .into_iter()
+                        .map(|(table, inserts, deletes)| ProtoTableUpdate {
+                            table: table.to_string(),
+                            inserts,
+                            deletes,
+                            events: Vec::new(),
+                        })
+                        .collect(),
+                })
+                .collect(),
+        }
+    }
+
+    fn event_tx(set_id: u32, table: &str, events: Vec<Row>) -> ServerMessage {
+        ServerMessage::TransactionUpdate {
+            query_sets: vec![QuerySetUpdate {
+                query_set_id: set_id,
+                tables: vec![ProtoTableUpdate {
+                    table: table.to_string(),
+                    inserts: Vec::new(),
+                    deletes: Vec::new(),
+                    events,
+                }],
+            }],
+        }
+    }
+
+    fn desired(items: &[(&str, &str)]) -> BTreeMap<String, Vec<String>> {
+        items
+            .iter()
+            .map(|(key, query)| ((*key).to_string(), vec![(*query).to_string()]))
+            .collect()
+    }
+
+    fn subscribe_ids(ops: &[SendOp]) -> Vec<u32> {
+        ops.iter()
+            .filter_map(|op| match op {
+                SendOp::Subscribe { set_id, .. } => Some(*set_id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn unsubscribe_ids(ops: &[SendOp]) -> Vec<u32> {
+        ops.iter()
+            .filter_map(|op| match op {
+                SendOp::Unsubscribe { set_id, .. } => Some(*set_id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn table<'a>(tables: &'a [TableUpdate], name: &str) -> Option<&'a TableUpdate> {
+        tables.iter().find(|t| t.table == name)
+    }
+
+    fn ids(rows: &[Row]) -> Vec<u64> {
+        rows.iter()
+            .map(|row| {
+                to_u64(row.get("entity_id"))
+                    .or_else(|| to_u64(row.get("auto_id")))
+                    .unwrap_or(0)
+            })
+            .collect()
+    }
+
+    fn value_of(row: &Row) -> u64 {
+        to_u64(row.get("v")).unwrap_or(0)
+    }
+
+    #[test]
+    fn reconcile_adds_replaces_and_removes() {
+        let mut st = QueryState::new();
+        let ops = st.reconcile(&desired(&[("a", "SELECT a"), ("b", "SELECT b")]));
+        let sets = subscribe_ids(&ops);
+        assert_eq!(sets, vec![1, 2]);
+        st.on_message(applied(sets[0], vec![("t", vec![row("t", 1, 10)])]))
+            .unwrap();
+        st.on_message(applied(sets[1], vec![("t", vec![row("t", 2, 20)])]))
+            .unwrap();
+
+        // Change a's query and drop b. Old a stays active until new a applies.
+        let ops = st.reconcile(&desired(&[("a", "SELECT a2")]));
+        let new_sets = subscribe_ids(&ops);
+        assert_eq!(new_sets.len(), 1);
+        let new_a = new_sets[0];
+        assert!(unsubscribe_ids(&ops).contains(&2));
+        assert!(!unsubscribe_ids(&ops).contains(&sets[0]));
+        let old = desired(&[("a", "SELECT a2")]);
+        assert!(!st.all_desired_applied(&old));
+
+        // Dropping b removes its row while old a remains active.
+        let (_, event) = st.on_message(unsubscribe_applied(2)).unwrap();
+        match event {
+            Some(ClientEvent::Removed { key, tables }) => {
+                assert_eq!(key, "b");
+                assert_eq!(ids(&table(&tables, "t").unwrap().deletes), vec![2]);
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+
+        let (ops, event) = st
+            .on_message(applied(new_a, vec![("t", vec![row("t", 1, 11)])]))
+            .unwrap();
+        assert!(unsubscribe_ids(&ops).contains(&sets[0]));
+        match event {
+            Some(ClientEvent::Applied { key, tables }) => {
+                assert_eq!(key, "a");
+                let ins = table(&tables, "t").unwrap();
+                assert_eq!(ids(&ins.inserts), vec![1]);
+                assert_eq!(value_of(&ins.inserts[0]), 11);
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+        assert!(st.all_desired_applied(&old));
+
+        let (_, removed) = st.on_message(unsubscribe_applied(sets[0])).unwrap();
+        assert!(removed.is_none());
+        assert_eq!(st.state_full_ids(), vec![1]);
+    }
+
+    impl QueryState {
+        fn state_full_ids(&self) -> Vec<u64> {
+            self.full_tables()
+                .iter()
+                .flat_map(|t| ids(&t.inserts))
+                .collect()
+        }
+    }
+
+    #[test]
+    fn overlapping_rows_survive_removal_and_transactions_merge() {
+        let mut st = QueryState::new();
+        let desired_map = desired(&[("a", "qa"), ("b", "qb"), ("c", "qc")]);
+        let ids_set = subscribe_ids(&st.reconcile(&desired_map));
+        // a and b share (t, entity 1); c has entity 2.
+        st.on_message(applied(ids_set[0], vec![("t", vec![row("t", 1, 10)])]))
+            .unwrap();
+        st.on_message(applied(ids_set[1], vec![("t", vec![row("t", 1, 10)])]))
+            .unwrap();
+        st.on_message(applied(ids_set[2], vec![("t", vec![row("t", 2, 20)])]))
+            .unwrap();
+
+        // Transaction updating a and deleting from b: one merged insert,
+        // no delete because a still owns the row.
+        let (_, event) = st
+            .on_message(tx(vec![
+                (
+                    ids_set[0],
+                    vec![("t", vec![row("t", 1, 11)], vec![row("t", 1, 10)])],
+                ),
+                (ids_set[1], vec![("t", vec![], vec![row("t", 1, 10)])]),
+            ]))
+            .unwrap();
+        let tables = match event {
+            Some(ClientEvent::Transaction { tables }) => tables,
+            other => panic!("unexpected event: {other:?}"),
+        };
+        let t = table(&tables, "t").unwrap();
+        assert_eq!(ids(&t.inserts), vec![1]);
+        assert_eq!(value_of(&t.inserts[0]), 11);
+        assert!(t.deletes.is_empty());
+
+        // Now only a owns entity 1. Remove a -> entity 1 is deleted.
+        let ops = st.reconcile(&desired(&[("b", "qb"), ("c", "qc")]));
+        assert_eq!(unsubscribe_ids(&ops), vec![ids_set[0]]);
+        let (_, event) = st.on_message(unsubscribe_applied(ids_set[0])).unwrap();
+        let tables = match event {
+            Some(ClientEvent::Removed { key, tables }) => {
+                assert_eq!(key, "a");
+                tables
+            }
+            other => panic!("unexpected event: {other:?}"),
+        };
+        let t = table(&tables, "t").unwrap();
+        assert_eq!(ids(&t.deletes), vec![1]);
+        assert_eq!(st.state_full_ids(), vec![2]);
+    }
+
+    #[test]
+    fn removed_set_deletes_only_rows_no_other_set_owns() {
+        let mut st = QueryState::new();
+        let ids_set = subscribe_ids(&st.reconcile(&desired(&[("a", "qa"), ("b", "qb")])));
+        st.on_message(applied(
+            ids_set[0],
+            vec![("t", vec![row("t", 1, 10), row("t", 2, 20)])],
+        ))
+        .unwrap();
+        st.on_message(applied(
+            ids_set[1],
+            vec![("t", vec![row("t", 1, 10), row("t", 3, 30)])],
+        ))
+        .unwrap();
+        let ops = st.reconcile(&desired(&[("b", "qb")]));
+        let unsub = unsubscribe_ids(&ops)[0];
+        assert_eq!(unsub, ids_set[0]);
+        let (_, event) = st.on_message(unsubscribe_applied(unsub)).unwrap();
+        let tables = match event {
+            Some(ClientEvent::Removed { tables, .. }) => tables,
+            other => panic!("unexpected event: {other:?}"),
+        };
+        let t = table(&tables, "t").unwrap();
+        assert_eq!(ids(&t.deletes), vec![2]);
+        let mut full = st.state_full_ids();
+        full.sort_unstable();
+        assert_eq!(full, vec![1, 3]);
+    }
+
+    #[test]
+    fn events_are_forwarded_once_and_not_cached() {
+        let mut st = QueryState::new();
+        let ids_set = subscribe_ids(&st.reconcile(&desired(&[("a", "qa")])));
+        // Snapshot rows for the event table are ignored in the cache.
+        st.on_message(applied(
+            ids_set[0],
+            vec![("craft_event", vec![row("craft_event", 1, 99)])],
+        ))
+        .unwrap();
+        let event_row = row("craft_event", 1, 42);
+        let (_, event) = st
+            .on_message(event_tx(ids_set[0], "craft_event", vec![event_row]))
+            .unwrap();
+        let tables = match event {
+            Some(ClientEvent::Transaction { tables }) => tables,
+            other => panic!("unexpected event: {other:?}"),
+        };
+        let t = table(&tables, "craft_event").unwrap();
+        assert_eq!(t.events.len(), 1);
+        assert_eq!(value_of(&t.events[0]), 42);
+        assert!(t.inserts.is_empty());
+        assert!(st.full_tables().is_empty());
+    }
+
+    #[test]
+    fn latest_updated_row_wins_when_sets_overlap() {
+        let mut st = QueryState::new();
+        let ids_set = subscribe_ids(&st.reconcile(&desired(&[("a", "qa"), ("b", "qb")])));
+        // b (higher set id) has the latest row after its applied event.
+        st.on_message(applied(ids_set[0], vec![("t", vec![row("t", 1, 10)])]))
+            .unwrap();
+        st.on_message(applied(ids_set[1], vec![("t", vec![row("t", 1, 20)])]))
+            .unwrap();
+        let full = st.full_tables();
+        assert_eq!(value_of(&full[0].inserts[0]), 20);
+
+        // Updating only set a must still surface the new value.
+        let (_, event) = st
+            .on_message(tx(vec![(
+                ids_set[0],
+                vec![("t", vec![row("t", 1, 30)], vec![row("t", 1, 10)])],
+            )]))
+            .unwrap();
+        let tables = match event {
+            Some(ClientEvent::Transaction { tables }) => tables,
+            other => panic!("unexpected event: {other:?}"),
+        };
+        assert_eq!(value_of(&tables[0].inserts[0]), 30);
+        assert_eq!(value_of(&st.full_tables()[0].inserts[0]), 30);
+    }
+
+    #[test]
+    fn pending_replace_waits_for_apply_before_next_reconcile() {
+        let mut st = QueryState::new();
+        let ids_set = subscribe_ids(&st.reconcile(&desired(&[("a", "qa")])));
+        st.on_message(applied(ids_set[0], vec![("t", vec![row("t", 1, 1)])]))
+            .unwrap();
+        let first = st.reconcile(&desired(&[("a", "qa1")]));
+        assert_eq!(subscribe_ids(&first).len(), 1);
+        // Desired changes again while the replacement is still pending.
+        let ops = st.reconcile(&desired(&[("a", "qa2")]));
+        assert!(ops.is_empty());
+        let new_id = subscribe_ids(&first)[0];
+        st.on_message(applied(new_id, vec![("t", vec![row("t", 1, 2)])]))
+            .unwrap();
+        // After apply, reconcile replaces with the latest desired query.
+        let ops = st.reconcile(&desired(&[("a", "qa2")]));
+        let final_id = subscribe_ids(&ops)[0];
+        assert_eq!(ops.len(), 1);
+        st.on_message(applied(final_id, vec![("t", vec![row("t", 1, 3)])]))
+            .unwrap();
+        assert!(st.all_desired_applied(&desired(&[("a", "qa2")])));
+        assert_eq!(st.state_full_ids(), vec![1]);
+    }
+
+    #[test]
+    fn global_style_keys_can_be_cached_and_removed() {
+        let mut st = QueryState::new();
+        let ids_set = subscribe_ids(&st.reconcile(&desired(&[
+            ("translations", "SELECT * FROM translation_corrections"),
+            ("region:0x01", "SELECT * FROM user_region_state WHERE identity = 0x01"),
+        ])));
+        st.on_message(applied(
+            ids_set[0],
+            vec![("translation_corrections", vec![obj(&[("id", Val::UInt(7)), ("v", Val::UInt(1))])])],
+        ))
+        .unwrap();
+        st.on_message(applied(
+            ids_set[1],
+            vec![("user_region_state", vec![row("user_region_state", 1, 18)])],
+        ))
+        .unwrap();
+        let full = st.full_tables();
+        assert_eq!(full.len(), 2);
+        let (_, event) = st
+            .on_message(tx(vec![(
+                ids_set[0],
+                vec![(
+                    "translation_corrections",
+                    vec![],
+                    vec![obj(&[("id", Val::UInt(7)), ("v", Val::UInt(1))])],
+                )],
+            )]))
+            .unwrap();
+        let tables = match event {
+            Some(ClientEvent::Transaction { tables }) => tables,
+            other => panic!("unexpected event: {other:?}"),
+        };
+        let t = table(&tables, "translation_corrections").unwrap();
+        assert_eq!(t.deletes.len(), 1);
+        assert_eq!(st.full_tables().len(), 1);
+    }
+
+    #[test]
+    fn all_desired_applied_tracks_initial_sets() {
+        let mut st = QueryState::new();
+        let desired_map = desired(&[("a", "qa"), ("b", "qb")]);
+        let ids_set = subscribe_ids(&st.reconcile(&desired_map));
+        assert!(!st.all_desired_applied(&desired_map));
+        st.on_message(applied(ids_set[0], vec![])).unwrap();
+        assert!(!st.all_desired_applied(&desired_map));
+        st.on_message(applied(ids_set[1], vec![])).unwrap();
+        assert!(st.all_desired_applied(&desired_map));
+    }
+}

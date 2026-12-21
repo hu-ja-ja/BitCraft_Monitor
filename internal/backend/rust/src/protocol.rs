@@ -95,11 +95,15 @@ pub fn encode_subscribe(request_id: u32, query_set_id: u32, queries: &[String]) 
     out
 }
 
+/// UnsubscribeFlags::Default: do not send dropped rows back; the client
+/// already owns the rows it drops.
+pub const UNSUBSCRIBE_FLAGS_DEFAULT: u8 = 0;
+
 pub fn encode_unsubscribe(request_id: u32, query_set_id: u32) -> Vec<u8> {
     let mut out = vec![1u8]; // ClientMessage::Unsubscribe
     put_u32(&mut out, request_id);
     put_u32(&mut out, query_set_id);
-    out.push(0); // UnsubscribeFlags::Default
+    out.push(UNSUBSCRIBE_FLAGS_DEFAULT);
     out
 }
 
@@ -410,6 +414,23 @@ mod tests {
     use super::*;
     use crate::schema::load_schema;
     use std::path::Path;
+
+    #[test]
+    fn encodes_subscribe_and_unsubscribe_frames() {
+        let sub = encode_subscribe(7, 3, &["SELECT 1".to_string()]);
+        assert_eq!(sub[0], 0);
+        assert_eq!(&sub[1..5], &7u32.to_le_bytes());
+        assert_eq!(&sub[5..9], &3u32.to_le_bytes());
+        assert_eq!(&sub[9..13], &1u32.to_le_bytes());
+        assert_eq!(&sub[13..17], &8u32.to_le_bytes());
+        assert_eq!(&sub[17..], b"SELECT 1");
+
+        let unsub = encode_unsubscribe(8, 4);
+        assert_eq!(unsub[0], 1);
+        assert_eq!(&unsub[1..5], &8u32.to_le_bytes());
+        assert_eq!(&unsub[5..9], &4u32.to_le_bytes());
+        assert_eq!(unsub[9], 0, "default flags never request dropped rows");
+    }
 
     #[tokio::test]
     #[ignore]

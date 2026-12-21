@@ -15,6 +15,7 @@ mod hub;
 mod model;
 mod mygo;
 mod protocol;
+mod query;
 mod region;
 mod schema;
 mod static_parse;
