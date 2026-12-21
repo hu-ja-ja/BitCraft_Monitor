@@ -624,6 +624,10 @@ impl Store {
             .unwrap_or_default()
     }
 
+    pub fn iter_rows(&self, table: &str) -> impl Iterator<Item = &Row> {
+        self.tables.get(table).into_iter().flat_map(|m| m.values())
+    }
+
     pub fn rows_where(&self, table: &str, field: &str, id: u64) -> Vec<Row> {
         self.tables
             .get(table)
@@ -652,6 +656,10 @@ impl Store {
 
     pub fn sticky_accounts(&self) -> Vec<u64> {
         self.sticky.keys().copied().collect()
+    }
+
+    pub fn sticky_count(&self) -> usize {
+        self.sticky.len()
     }
 
     pub fn last_active(&self, account: u64) -> Option<i64> {

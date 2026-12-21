@@ -255,7 +255,7 @@ fn region_desired(
     if f.placeables {
         let tracked: HashSet<u64> = ids.iter().copied().collect();
         let mut by_owner: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
-        for row in store.rows("placeable_state") {
+        for row in store.iter_rows("placeable_state") {
             let Some(owner) = to_u64(row.get("owner_entity_id")) else {
                 continue;
             };
@@ -327,7 +327,7 @@ fn region_desired(
 fn building_ids_for(store: &Store, tracked: &HashSet<u64>, f: &Fetch) -> Vec<u64> {
     let mut seen = HashSet::new();
     if f.passive {
-        for row in store.rows("passive_craft_state") {
+        for row in store.iter_rows("passive_craft_state") {
             let Some(owner) = to_u64(row.get("owner_entity_id")) else {
                 continue;
             };
@@ -365,8 +365,8 @@ fn action_target_ids(store: &Store, action_type_want: i64, tracked: &HashSet<u64
             seen.insert(t);
         }
     };
-    for row in store.rows("player_action_state") {
-        include(&row);
+    for row in store.iter_rows("player_action_state") {
+        include(row);
     }
     for e in store.sticky_entries() {
         include(&e.work.row);
@@ -435,9 +435,9 @@ impl RegionShared {
         touched
     }
 
-    fn apply_live_update(self: &Arc<Self>, hub: &Arc<Hub>, tables: Vec<TableUpdate>) -> bool {
+    fn apply_live_update(self: &Arc<Self>, hub: &Arc<Hub>, tables: Vec<TableUpdate>) -> LiveUpdate {
         if tables.is_empty() {
-            return false;
+            return LiveUpdate::default();
         }
         let at = hub.server_now();
         let static_view = hub.static_view();
@@ -450,9 +450,28 @@ impl RegionShared {
             .map(|a| a.entity_id)
             .collect();
         let touched = tables_touch_assets(&tables);
+        let basic_replan = tables.iter().any(|t| {
+            matches!(
+                t.table.as_str(),
+                "player_action_state" | "passive_craft_state" | "placeable_state"
+            )
+        });
+        let sticky_input = tables.iter().any(|t| {
+            matches!(
+                t.table.as_str(),
+                "mobile_entity_state"
+                    | "player_state"
+                    | "resource_health_state"
+                    | "resource_state"
+                    | "project_site_state"
+                    | "progressive_action_state"
+                    | "terraform_progress_state"
+            )
+        });
         let mut events = Vec::new();
-        {
+        let needs_replan = {
             let mut inner = self.inner.lock().unwrap();
+            let sticky_before = inner.store.sticky_count();
             let changes = inner.store.Apply(&Batch {
                 tables,
                 at_micros: at,
@@ -467,22 +486,32 @@ impl RegionShared {
                     at,
                 ));
             }
+            let mut completion_event = false;
             for e in &events {
                 match e.kind {
                     EventKind::EventCraftDone
                     | EventKind::EventGatherDone
                     | EventKind::EventBuildDone
                     | EventKind::EventTerraformDone => {
+                        completion_event = true;
                         inner.store.clear_sticky(e.account_id);
                     }
                     _ => {}
                 }
             }
-        }
+            let sticky_after = inner.store.sticky_count();
+            basic_replan
+                || completion_event
+                || sticky_before != sticky_after
+                || (sticky_input && (sticky_before > 0 || sticky_after > 0))
+        };
         if !events.is_empty() {
             hub.emit_events(events);
         }
-        touched
+        LiveUpdate {
+            touched_assets: touched,
+            needs_replan,
+        }
     }
 }
 
@@ -509,6 +538,83 @@ fn active_asset_owners(st: &Store) -> HashSet<u64> {
         }
     }
     out
+}
+
+#[derive(Default)]
+struct LiveUpdate {
+    touched_assets: bool,
+    needs_replan: bool,
+}
+
+const DERIVED_RETENTION: Duration = Duration::from_secs(15);
+
+fn is_derived_key(key: &str) -> bool {
+    key.starts_with("target:") || key.starts_with("building:") || key.starts_with("placeable-timers:")
+}
+
+#[derive(Default)]
+struct Retention {
+    previous: BTreeMap<String, Vec<String>>,
+    until: HashMap<String, Instant>,
+}
+
+impl Retention {
+    fn plan(
+        &mut self,
+        want: BTreeMap<String, Vec<String>>,
+        now: Instant,
+    ) -> BTreeMap<String, Vec<String>> {
+        let previous = std::mem::take(&mut self.previous);
+        let mut planned = want.clone();
+        for (key, queries) in previous {
+            if want.contains_key(&key) || !is_derived_key(&key) {
+                self.until.remove(&key);
+                continue;
+            }
+            match self.until.get(&key).copied() {
+                Some(deadline) if now >= deadline => {
+                    self.until.remove(&key);
+                }
+                Some(_) => {
+                    planned.insert(key, queries);
+                }
+                None => {
+                    self.until.insert(key.clone(), now + DERIVED_RETENTION);
+                    planned.insert(key, queries);
+                }
+            }
+        }
+        self.until.retain(|key, _| planned.contains_key(key));
+        self.previous = planned.clone();
+        planned
+    }
+
+    fn next_deadline(&self) -> Option<Instant> {
+        self.until.values().copied().min()
+    }
+}
+
+async fn reconcile_region(
+    hub: &Arc<Hub>,
+    reg: &Arc<RegionShared>,
+    client: &mut QueryClient,
+    synced: bool,
+    retention: &mut Retention,
+    prune_pending: &mut bool,
+) -> Result<(), String> {
+    let want = reg.desired_queries(!synced);
+    let desired = if synced {
+        retention.plan(want, Instant::now())
+    } else {
+        want
+    };
+    let n = client.reconcile(&desired).await?;
+    hub.subscribes.fetch_add(n as i64, Ordering::Relaxed);
+    if synced && *prune_pending && client.state().all_desired_applied(&desired) {
+        *prune_pending = false;
+        spawn_prune_assets(hub, reg);
+    }
+    Ok(())
 }
 
 fn spawn_prune_assets(hub: &Arc<Hub>, reg: &Arc<RegionShared>) {
@@ -621,6 +727,7 @@ async fn run_region_connection(hub: &Arc<Hub>, reg: &Arc<RegionShared>) -> Resul
 
     let mut synced = false;
     let mut prune_pending = false;
+    let mut retention = Retention::default();
     let ping_ms = hub.ping_every_ms.load(Ordering::Relaxed).max(1000);
     let mut next_ping = tokio::time::Instant::now() + Duration::from_millis(ping_ms as u64);
     let mut hub_stop = hub.stop_tx.subscribe();
@@ -637,11 +744,14 @@ async fn run_region_connection(hub: &Arc<Hub>, reg: &Arc<RegionShared>) -> Resul
             client.close().await;
             return Ok(());
         }
+        let grace_at = retention.next_deadline();
+        let grace_sleep = grace_at.unwrap_or_else(|| Instant::now() + Duration::from_secs(3600));
         let step = tokio::select! {
             _ = hub_stop.changed() => { client.close().await; return Ok(()); }
             _ = reg_stop.changed() => { client.close().await; return Ok(()); }
             _ = tokio::time::sleep_until(next_ping) => Step::Ping,
             _ = reg.reconcile_notify.notified() => Step::Reconcile,
+            _ = tokio::time::sleep_until(tokio::time::Instant::from_std(grace_sleep)), if grace_at.is_some() => Step::Reconcile,
             msg = client.read_message() => Step::Message(msg),
         };
         match step {
@@ -653,21 +763,18 @@ async fn run_region_connection(hub: &Arc<Hub>, reg: &Arc<RegionShared>) -> Resul
                 }
             }
             Step::Reconcile => {
-                let desired = reg.desired_queries(!synced);
-                let n = match client.reconcile(&desired).await {
-                    Ok(n) => n,
-                    Err(e) => {
-                        client.close().await;
-                        return Err(e);
-                    }
-                };
-                hub.subscribes.fetch_add(n as i64, Ordering::Relaxed);
-                if synced
-                    && prune_pending
-                    && client.state().all_desired_applied(&desired)
+                if let Err(e) = reconcile_region(
+                    hub,
+                    reg,
+                    &mut client,
+                    synced,
+                    &mut retention,
+                    &mut prune_pending,
+                )
+                .await
                 {
-                    prune_pending = false;
-                    spawn_prune_assets(hub, reg);
+                    client.close().await;
+                    return Err(e);
                 }
             }
             Step::Message(msg) => {
@@ -693,15 +800,21 @@ async fn run_region_connection(hub: &Arc<Hub>, reg: &Arc<RegionShared>) -> Resul
                     return Err(e);
                 }
                 reg.set_ping_ms(client.ping_ms());
+                let mut replan = false;
                 if let Some(event) = event {
                     match event {
                         ClientEvent::Ping => {}
                         ClientEvent::Transaction { tables } => {
-                            if synced && reg.apply_live_update(hub, tables) {
-                                prune_pending = true;
+                            if synced {
+                                let effect = reg.apply_live_update(hub, tables);
+                                if effect.touched_assets {
+                                    prune_pending = true;
+                                }
+                                replan = effect.needs_replan;
                             }
                         }
                         ClientEvent::Applied { tables, .. } => {
+                            replan = true;
                             if !synced {
                                 let base = reg.desired_queries(true);
                                 if !base.is_empty() && client.state().all_desired_applied(&base) {
@@ -718,11 +831,13 @@ async fn run_region_connection(hub: &Arc<Hub>, reg: &Arc<RegionShared>) -> Resul
                             }
                         }
                         ClientEvent::Removed { tables, .. } => {
+                            replan = true;
                             if synced && reg.apply_snapshot_tables(hub, tables) {
                                 prune_pending = true;
                             }
                         }
                         ClientEvent::Rejected { key, tables, error } => {
+                            replan = true;
                             if is_required_region_key(&key) {
                                 invalidate_schema_cache(&hub.cache_dir, &db);
                                 client.close().await;
@@ -747,29 +862,19 @@ async fn run_region_connection(hub: &Arc<Hub>, reg: &Arc<RegionShared>) -> Resul
                         }
                     }
                 }
-                if !synced {
-                    let base = reg.desired_queries(true);
-                    let n = match client.reconcile(&base).await {
-                        Ok(n) => n,
-                        Err(e) => {
-                            client.close().await;
-                            return Err(e);
-                        }
-                    };
-                    hub.subscribes.fetch_add(n as i64, Ordering::Relaxed);
-                } else {
-                    let desired = reg.desired_queries(false);
-                    let n = match client.reconcile(&desired).await {
-                        Ok(n) => n,
-                        Err(e) => {
-                            client.close().await;
-                            return Err(e);
-                        }
-                    };
-                    hub.subscribes.fetch_add(n as i64, Ordering::Relaxed);
-                    if prune_pending && client.state().all_desired_applied(&desired) {
-                        prune_pending = false;
-                        spawn_prune_assets(hub, reg);
+                if replan {
+                    if let Err(e) = reconcile_region(
+                        hub,
+                        reg,
+                        &mut client,
+                        synced,
+                        &mut retention,
+                        &mut prune_pending,
+                    )
+                    .await
+                    {
+                        client.close().await;
+                        return Err(e);
                     }
                 }
             }
@@ -1195,6 +1300,43 @@ mod tests {
         assert!(desired["player:1"]
             .iter()
             .all(|q| !q.contains("health_state")));
+    }
+
+    #[test]
+    fn retention_keeps_derived_sets_briefly_and_drops_base_immediately() {
+        let t0 = Instant::now();
+        let mut retention = Retention::default();
+        let map = |items: &[(&str, &str)]| -> BTreeMap<String, Vec<String>> {
+            items
+                .iter()
+                .map(|(key, query)| ((*key).to_string(), vec![(*query).to_string()]))
+                .collect()
+        };
+        let base = map(&[("target:extract:1", "q"), ("player:1", "p")]);
+        assert_eq!(retention.plan(base, t0).len(), 2);
+
+        let player_only = map(&[("player:1", "p")]);
+        let retained = retention.plan(player_only.clone(), t0 + Duration::from_secs(1));
+        assert!(retained.contains_key("target:extract:1"));
+        assert_eq!(
+            retention.next_deadline(),
+            Some(t0 + Duration::from_secs(1) + DERIVED_RETENTION)
+        );
+
+        let expired = retention.plan(player_only.clone(), t0 + Duration::from_secs(16));
+        assert!(!expired.contains_key("target:extract:1"));
+        assert!(retention.next_deadline().is_none());
+
+        let dropped = retention.plan(BTreeMap::new(), t0 + Duration::from_secs(17));
+        assert!(dropped.is_empty(), "base sets drop without grace");
+
+        let target = map(&[("target:build:2", "q")]);
+        assert!(retention.plan(target.clone(), t0 + Duration::from_secs(18)).contains_key("target:build:2"));
+        let held = retention.plan(BTreeMap::new(), t0 + Duration::from_secs(19));
+        assert!(held.contains_key("target:build:2"));
+        let again = retention.plan(target, t0 + Duration::from_secs(20));
+        assert!(again.contains_key("target:build:2"));
+        assert!(retention.next_deadline().is_none());
     }
 
     #[test]
