@@ -239,7 +239,7 @@ impl Hub {
                 .collect()
         };
         for r in regions {
-            r.schedule_reload(true);
+            r.request_reconcile();
         }
     }
 

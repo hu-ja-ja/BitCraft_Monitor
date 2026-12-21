@@ -8,21 +8,16 @@ use crate::mygo::{Account, EventKind, Fetch};
 use crate::protocol::{
     subscribe_url, Connection, QuerySetUpdate, ServerMessage, TableRows, GLOBAL_PORT,
 };
+use crate::query::{ClientEvent, QueryClient};
 use crate::schema::{load_schema, Schema};
-use crate::static_parse::fetch_snapshot;
 use crate::store::{Batch, Store, TableUpdate};
 use crate::translate::merge_text;
 use crate::value::{row_key, to_u64};
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
 use tokio::sync::{watch, Notify};
-
-const RELOAD_DEBOUNCE: Duration = Duration::from_secs(1);
-const RELOAD_GAP: Duration = Duration::from_secs(30);
-const TARGET_FETCH_DEBOUNCE: Duration = Duration::from_millis(250);
-const TARGET_FETCH_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub struct RegionInner {
     pub accounts: Vec<Account>,
@@ -30,16 +25,8 @@ pub struct RegionInner {
     pub store: Store,
     pub live: bool,
     pub synced: bool,
-    pub buildings: Vec<u64>,
-    pub placeables: Vec<u64>,
-    pub resources: Vec<u64>,
-    pub sites: Vec<u64>,
-    pub terraforms: Vec<u64>,
     pub stamina_stale: bool,
-    pub reload_scheduled: bool,
-    pub last_reload: Option<Instant>,
     pub ping_ms: i64,
-    pub target_running: bool,
     pub schema: Option<Arc<Schema>>,
 }
 
@@ -48,7 +35,7 @@ pub struct RegionShared {
     pub region: i64,
     port: AtomicI64,
     pub inner: Mutex<RegionInner>,
-    reload_notify: Notify,
+    reconcile_notify: Notify,
     stop_tx: watch::Sender<bool>,
 }
 
@@ -73,19 +60,11 @@ impl RegionShared {
                 store: Store::new(),
                 live: false,
                 synced: false,
-                buildings: Vec::new(),
-                placeables: Vec::new(),
-                resources: Vec::new(),
-                sites: Vec::new(),
-                terraforms: Vec::new(),
                 stamina_stale: false,
-                reload_scheduled: false,
-                last_reload: None,
                 ping_ms: 0,
-                target_running: false,
                 schema: None,
             }),
-            reload_notify: Notify::new(),
+            reconcile_notify: Notify::new(),
             stop_tx,
         })
     }
@@ -111,89 +90,31 @@ impl RegionShared {
         accounts: Vec<Account>,
         live: Option<HashMap<u64, bool>>,
     ) {
-        let hub = self.hub.upgrade();
-        let mut inner = self.inner.lock().unwrap();
-        let old_ids: HashSet<u64> = inner.accounts.iter().map(|a| a.entity_id).collect();
-        let new_ids: HashSet<u64> = accounts.iter().map(|a| a.entity_id).collect();
         let live_ids: Option<HashSet<u64>> =
             live.map(|m| m.into_iter().filter(|(_, v)| *v).map(|(k, _)| k).collect());
-        let live_changed = match (&inner.live_ids, &live_ids) {
-            (None, None) => false,
-            (Some(a), Some(b)) => {
-                let check: HashSet<u64> = old_ids.iter().chain(new_ids.iter()).copied().collect();
-                check.iter().any(|id| a.contains(id) != b.contains(id))
-            }
-            _ => {
-                // Compare per tracked id: None means every id is live.
-                let check: HashSet<u64> = old_ids.iter().chain(new_ids.iter()).copied().collect();
-                let is_live = |m: &Option<HashSet<u64>>, id: u64| match m {
-                    None => true,
-                    Some(s) => s.contains(&id),
-                };
-                check
-                    .iter()
-                    .any(|id| is_live(&inner.live_ids, *id) != is_live(&live_ids, *id))
-            }
-        };
-        let ids_changed = old_ids != new_ids;
-        inner.accounts = accounts;
-        inner.live_ids = live_ids;
-        if ids_changed || live_changed {
-            inner.synced = false;
-        }
-        let live_set = inner.live_ids.clone();
-        drop(inner);
-        if let (Some(hub), Some(live_set)) = (hub, live_set) {
+        let changed = {
             let mut inner = self.inner.lock().unwrap();
-            let sticky = inner.store.sticky_accounts();
-            for id in sticky {
-                if !live_set.contains(&id) {
-                    inner.store.drop_sticky(id);
+            let old_ids: HashSet<u64> = inner.accounts.iter().map(|a| a.entity_id).collect();
+            let new_ids: HashSet<u64> = accounts.iter().map(|a| a.entity_id).collect();
+            let changed = old_ids != new_ids || inner.live_ids != live_ids;
+            inner.accounts = accounts;
+            inner.live_ids = live_ids;
+            if let Some(live_set) = inner.live_ids.clone() {
+                for id in inner.store.sticky_accounts() {
+                    if !live_set.contains(&id) {
+                        inner.store.drop_sticky(id);
+                    }
                 }
             }
-            drop(inner);
-            let _ = &hub;
-        }
-        if ids_changed || live_changed {
-            self.schedule_reload(true);
+            changed
+        };
+        if changed {
+            self.request_reconcile();
         }
     }
 
-    pub fn schedule_reload(self: &Arc<Self>, pace: bool) {
-        let Some(hub) = self.hub.upgrade() else {
-            return;
-        };
-        let wait = {
-            let mut inner = self.inner.lock().unwrap();
-            if inner.reload_scheduled {
-                return;
-            }
-            inner.reload_scheduled = true;
-            if !pace {
-                RELOAD_DEBOUNCE
-            } else {
-                reload_wait(inner.last_reload, Instant::now())
-            }
-        };
-        let reg = self.clone();
-        hub.handle.spawn(async move {
-            tokio::time::sleep(wait).await;
-            let mut inner = reg.inner.lock().unwrap();
-            inner.reload_scheduled = false;
-            if pace {
-                inner.last_reload = Some(Instant::now());
-            } else {
-                inner.last_reload = None;
-            }
-            drop(inner);
-            if !*reg.stop_tx.borrow() {
-                reg.reload_notify.notify_one();
-            }
-        });
-    }
-
-    pub fn reload_pending(&self) -> bool {
-        self.inner.lock().unwrap().reload_scheduled
+    pub fn request_reconcile(&self) {
+        self.reconcile_notify.notify_one();
     }
 
     pub fn set_ping_interval_ms(&self, _ms: i64) {}
@@ -202,62 +123,20 @@ impl RegionShared {
         self.inner.lock().unwrap().ping_ms = ms;
     }
 
-    pub fn queries(&self) -> Vec<String> {
+    pub fn desired_queries(&self, base_only: bool) -> BTreeMap<String, Vec<String>> {
         let Some(hub) = self.hub.upgrade() else {
-            return Vec::new();
+            return BTreeMap::new();
         };
         let f = hub.fetch_options();
         let inner = self.inner.lock().unwrap();
-        region_queries(&inner, &f)
+        region_desired(
+            &inner.accounts,
+            inner.live_ids.as_ref(),
+            &inner.store,
+            &f,
+            base_only,
+        )
     }
-
-    fn refresh_derived_locked(&self, inner: &mut RegionInner, f: &Fetch) -> bool {
-        let tracked: HashSet<u64> = inner.accounts.iter().map(|a| a.entity_id).collect();
-        let mut next_b = Vec::new();
-        let mut next_p = Vec::new();
-        let mut next_r = Vec::new();
-        let mut next_s = Vec::new();
-        let mut next_t = Vec::new();
-        if f.passive || f.current {
-            next_b = building_ids_for(&inner.store, &tracked, f);
-        }
-        if f.placeables {
-            next_p = placeable_ids_for(&inner.store, &tracked);
-        }
-        if f.current {
-            next_r = action_target_ids(&inner.store, ACTION_EXTRACT, &tracked);
-            next_s = action_target_ids(&inner.store, ACTION_BUILD, &tracked);
-            next_t = action_target_ids(&inner.store, ACTION_TERRAFORM, &tracked);
-        }
-        let changed = next_b != inner.buildings
-            || next_p != inner.placeables
-            || next_r != inner.resources
-            || next_s != inner.sites
-            || next_t != inner.terraforms;
-        inner.buildings = next_b;
-        inner.placeables = next_p;
-        inner.resources = next_r;
-        inner.sites = next_s;
-        inner.terraforms = next_t;
-        changed
-    }
-}
-
-fn reload_wait(last: Option<Instant>, now: Instant) -> Duration {
-    let Some(last) = last else {
-        return RELOAD_DEBOUNCE;
-    };
-    if last > now {
-        return RELOAD_DEBOUNCE;
-    }
-    let elapsed = now.duration_since(last);
-    if elapsed < RELOAD_GAP {
-        let rest = RELOAD_GAP - elapsed;
-        if rest > RELOAD_DEBOUNCE {
-            return rest;
-        }
-    }
-    RELOAD_DEBOUNCE
 }
 
 fn id_condition(col: &str, ids: &[u64]) -> String {
@@ -291,126 +170,159 @@ fn spawn_building_ids() -> Vec<u64> {
     ids
 }
 
-fn region_queries(inner: &RegionInner, f: &Fetch) -> Vec<String> {
-    let mut ids: Vec<u64> = inner.accounts.iter().map(|a| a.entity_id).collect();
+fn region_desired(
+    accounts: &[Account],
+    live_ids: Option<&HashSet<u64>>,
+    store: &Store,
+    f: &Fetch,
+    base_only: bool,
+) -> BTreeMap<String, Vec<String>> {
+    let mut desired: BTreeMap<String, Vec<String>> = BTreeMap::new();
+    let mut ids: Vec<u64> = accounts.iter().map(|a| a.entity_id).collect();
     ids.sort_unstable();
     ids.dedup();
     if ids.is_empty() {
-        return Vec::new();
+        return desired;
     }
-    let live: Vec<u64> = inner
-        .accounts
+    let live: Vec<u64> = ids
         .iter()
-        .filter(|a| {
-            inner
-                .live_ids
-                .as_ref()
-                .map(|s| s.contains(&a.entity_id))
-                .unwrap_or(true)
-        })
-        .map(|a| a.entity_id)
+        .copied()
+        .filter(|id| live_ids.map(|s| s.contains(id)).unwrap_or(true))
         .collect();
-    let mut live_sorted = live.clone();
-    live_sorted.sort_unstable();
-    live_sorted.dedup();
-    let mut q: Vec<String> = Vec::new();
-    if !live_sorted.is_empty() {
-        let cond = id_condition("entity_id", &live_sorted);
-        q.push(format!("SELECT * FROM player_state WHERE {cond}"));
-        q.push(format!("SELECT * FROM stamina_state WHERE {cond}"));
-        q.push(format!("SELECT * FROM mobile_entity_state WHERE {cond}"));
-        q.push(format!("SELECT * FROM character_stats_state WHERE {cond}"));
-        q.push(format!("SELECT * FROM player_action_state WHERE {cond}"));
-        q.push(format!("SELECT * FROM mounting_state WHERE {cond}"));
-        q.push(format!("SELECT * FROM active_buff_state WHERE {cond}"));
-        q.push(format!(
-            "SELECT * FROM craft_event WHERE {}",
-            id_condition("actor_entity_id", &live_sorted)
-        ));
+
+    for &id in &live {
+        let cond = format!("entity_id = {id}");
+        let mut queries = vec![
+            format!("SELECT * FROM player_state WHERE {cond}"),
+            format!("SELECT * FROM stamina_state WHERE {cond}"),
+            format!("SELECT * FROM mobile_entity_state WHERE {cond}"),
+            format!("SELECT * FROM character_stats_state WHERE {cond}"),
+            format!("SELECT * FROM player_action_state WHERE {cond}"),
+            format!("SELECT * FROM mounting_state WHERE {cond}"),
+            format!("SELECT * FROM active_buff_state WHERE {cond}"),
+            format!("SELECT * FROM craft_event WHERE actor_entity_id = {id}"),
+        ];
         if f.satiation {
-            q.push(format!("SELECT * FROM satiation_state WHERE {cond}"));
+            queries.push(format!("SELECT * FROM satiation_state WHERE {cond}"));
         }
         if f.health {
-            q.push(format!("SELECT * FROM health_state WHERE {cond}"));
+            queries.push(format!("SELECT * FROM health_state WHERE {cond}"));
         }
-        if f.spawns {
-            q.push(format!(
+        desired.insert(format!("player:{id}"), queries);
+    }
+
+    for &id in &ids {
+        let mut queries = Vec::new();
+        if f.passive {
+            queries.push(format!(
+                "SELECT * FROM passive_craft_state WHERE owner_entity_id = {id}"
+            ));
+        }
+        if f.placeables {
+            queries.push(format!(
+                "SELECT * FROM placeable_state WHERE owner_entity_id = {id}"
+            ));
+        }
+        if !queries.is_empty() {
+            desired.insert(format!("assets:{id}"), queries);
+        }
+    }
+
+    if f.spawns && !live.is_empty() {
+        let mut queries = Vec::new();
+        let resources = spawn_resource_ids();
+        if !resources.is_empty() {
+            queries.push(format!(
                 "SELECT * FROM resource_state WHERE {}",
-                id_condition("resource_id", &spawn_resource_ids())
-            ));
-            q.push(format!(
-                "SELECT * FROM building_state WHERE {}",
-                id_condition("building_description_id", &spawn_building_ids())
+                id_condition("resource_id", &resources)
             ));
         }
+        let buildings = spawn_building_ids();
+        if !buildings.is_empty() {
+            queries.push(format!(
+                "SELECT * FROM building_state WHERE {}",
+                id_condition("building_description_id", &buildings)
+            ));
+        }
+        if !queries.is_empty() {
+            desired.insert("spawns".to_string(), queries);
+        }
     }
-    if f.passive {
-        q.push(format!(
-            "SELECT * FROM passive_craft_state WHERE {}",
-            id_condition("owner_entity_id", &ids)
-        ));
+
+    if base_only {
+        return desired;
     }
+
     if f.placeables {
-        q.push(format!(
-            "SELECT * FROM placeable_state WHERE {}",
-            id_condition("owner_entity_id", &ids)
-        ));
-        let p = placeable_ids_for(
-            &inner.store,
-            &inner.accounts.iter().map(|a| a.entity_id).collect(),
-        );
-        if !p.is_empty() {
-            q.push(format!(
-                "SELECT * FROM placeable_growth_timer WHERE {}",
-                id_condition("entity_id", &p)
-            ));
-        }
-    }
-    if f.passive || f.current {
         let tracked: HashSet<u64> = ids.iter().copied().collect();
-        let b = building_ids_for(&inner.store, &tracked, f);
-        if !b.is_empty() {
-            q.push(format!(
-                "SELECT * FROM building_state WHERE {}",
-                id_condition("entity_id", &b)
-            ));
-            if f.current {
-                q.push(format!(
-                    "SELECT * FROM progressive_action_state WHERE {}",
-                    id_condition("building_entity_id", &b)
-                ));
+        let mut by_owner: BTreeMap<u64, Vec<u64>> = BTreeMap::new();
+        for row in store.rows("placeable_state") {
+            let Some(owner) = to_u64(row.get("owner_entity_id")) else {
+                continue;
+            };
+            if !tracked.contains(&owner) {
+                continue;
+            }
+            if let Some(entity_id) = to_u64(row.get("entity_id")) {
+                by_owner.entry(owner).or_default().push(entity_id);
+            }
+        }
+        for (owner, mut placeables) in by_owner {
+            placeables.sort_unstable();
+            placeables.dedup();
+            if !placeables.is_empty() {
+                desired.insert(
+                    format!("placeable-timers:{owner}"),
+                    vec![format!(
+                        "SELECT * FROM placeable_growth_timer WHERE {}",
+                        id_condition("entity_id", &placeables)
+                    )],
+                );
             }
         }
     }
-    if f.current {
-        let tracked: HashSet<u64> = ids.iter().copied().collect();
-        let s = action_target_ids(&inner.store, ACTION_BUILD, &tracked);
-        if !s.is_empty() {
-            q.push(format!(
-                "SELECT * FROM project_site_state WHERE {}",
-                id_condition("entity_id", &s)
-            ));
-        }
-        let t = action_target_ids(&inner.store, ACTION_TERRAFORM, &tracked);
-        if !t.is_empty() {
-            q.push(format!(
-                "SELECT * FROM terraform_progress_state WHERE {}",
-                id_condition("entity_id", &t)
-            ));
-        }
-        let res = action_target_ids(&inner.store, ACTION_EXTRACT, &tracked);
-        if !res.is_empty() {
-            q.push(format!(
-                "SELECT * FROM resource_health_state WHERE {}",
-                id_condition("entity_id", &res)
-            ));
-            q.push(format!(
-                "SELECT * FROM resource_state WHERE {}",
-                id_condition("entity_id", &res)
-            ));
+
+    let tracked: HashSet<u64> = ids.iter().copied().collect();
+    if f.passive || f.current {
+        for id in building_ids_for(store, &tracked, f) {
+            let mut queries =
+                vec![format!("SELECT * FROM building_state WHERE entity_id = {id}")];
+            if f.current {
+                queries.push(format!(
+                    "SELECT * FROM progressive_action_state WHERE building_entity_id = {id}"
+                ));
+            }
+            desired.insert(format!("building:{id}"), queries);
         }
     }
-    q
+    if f.current {
+        for id in action_target_ids(store, ACTION_EXTRACT, &tracked) {
+            desired.insert(
+                format!("target:extract:{id}"),
+                vec![
+                    format!("SELECT * FROM resource_health_state WHERE entity_id = {id}"),
+                    format!("SELECT * FROM resource_state WHERE entity_id = {id}"),
+                ],
+            );
+        }
+        for id in action_target_ids(store, ACTION_BUILD, &tracked) {
+            desired.insert(
+                format!("target:build:{id}"),
+                vec![format!(
+                    "SELECT * FROM project_site_state WHERE entity_id = {id}"
+                )],
+            );
+        }
+        for id in action_target_ids(store, ACTION_TERRAFORM, &tracked) {
+            desired.insert(
+                format!("target:terraform:{id}"),
+                vec![format!(
+                    "SELECT * FROM terraform_progress_state WHERE entity_id = {id}"
+                )],
+            );
+        }
+    }
+    desired
 }
 
 fn building_ids_for(store: &Store, tracked: &HashSet<u64>, f: &Fetch) -> Vec<u64> {
@@ -430,22 +342,6 @@ fn building_ids_for(store: &Store, tracked: &HashSet<u64>, f: &Fetch) -> Vec<u64
     }
     if f.current {
         for id in action_target_ids(store, ACTION_CRAFT, tracked) {
-            seen.insert(id);
-        }
-    }
-    sorted_ids(seen)
-}
-
-fn placeable_ids_for(store: &Store, tracked: &HashSet<u64>) -> Vec<u64> {
-    let mut seen = HashSet::new();
-    for row in store.rows("placeable_state") {
-        let Some(owner) = to_u64(row.get("owner_entity_id")) else {
-            continue;
-        };
-        if !tracked.contains(&owner) {
-            continue;
-        }
-        if let Some(id) = to_u64(row.get("entity_id")) {
             seen.insert(id);
         }
     }
@@ -479,51 +375,28 @@ fn action_target_ids(store: &Store, action_type_want: i64, tracked: &HashSet<u64
     sorted_ids(seen)
 }
 
-fn tables_to_batch(tables: Vec<TableRows>) -> Batch {
-    Batch {
-        tables: tables
-            .into_iter()
-            .map(|t| TableUpdate {
-                table: t.table,
-                inserts: t.rows,
-                deletes: Vec::new(),
-                events: Vec::new(),
-            })
-            .collect(),
-        at_micros: 0,
-    }
-}
-
-fn updates_to_tables(updates: Vec<QuerySetUpdate>) -> Vec<TableUpdate> {
-    let mut out = Vec::new();
-    for q in updates {
-        for t in q.tables {
-            out.push(TableUpdate {
-                table: t.table,
-                inserts: t.inserts,
-                deletes: t.deletes,
-                events: t.events,
-            });
-        }
-    }
-    out
+fn tables_touch_assets(tables: &[TableUpdate]) -> bool {
+    tables.iter().any(|t| {
+        matches!(
+            t.table.as_str(),
+            "passive_craft_state" | "placeable_state" | "placeable_growth_timer"
+        )
+    })
 }
 
 impl RegionShared {
-    pub fn handle_snapshot(self: &Arc<Self>, hub: &Arc<Hub>, rows: Vec<TableRows>) {
-        let mut b = tables_to_batch(rows);
-        if b.at_micros == 0 {
-            b.at_micros = hub.server_now();
-        }
-        let f = hub.fetch_options();
-        let counts: Vec<(String, usize)> = b
-            .tables
+    fn handle_initial_snapshot(self: &Arc<Self>, hub: &Arc<Hub>, tables: Vec<TableUpdate>) {
+        let counts: Vec<(String, usize)> = tables
             .iter()
             .map(|t| (t.table.clone(), t.inserts.len()))
             .collect();
-        let (changed, active_ids, reload_pending) = {
+        let batch = Batch {
+            tables,
+            at_micros: hub.server_now(),
+        };
+        {
             let mut inner = self.inner.lock().unwrap();
-            inner.store.Replace(&b);
+            inner.store.Replace(&batch);
             if let Some(live_ids) = inner.live_ids.clone() {
                 for id in inner.store.sticky_accounts() {
                     if !live_ids.contains(&id) {
@@ -537,11 +410,7 @@ impl RegionShared {
             }
             inner.synced = true;
             inner.live = true;
-            let changed = self.refresh_derived_locked(&mut inner, &f);
-            let active = active_asset_owners(&inner.store);
-            let reload_pending = inner.reload_scheduled;
-            (changed, active, reload_pending)
-        };
+        }
         hub.log(
             0,
             format!(
@@ -551,39 +420,28 @@ impl RegionShared {
                 counts
             ),
         );
-        if !changed && !reload_pending {
-            let hub2 = hub.clone();
-            let region = self.region;
-            hub.handle.spawn(async move {
-                hub2.prune_asset_regions_with(region, &active_ids);
-            });
-        }
-        if changed {
-            self.schedule_reload(true);
-        }
-        self.request_target_fetch(hub.clone());
     }
 
-    pub fn handle_update(self: &Arc<Self>, hub: &Arc<Hub>, tables: Vec<TableUpdate>) {
+    fn apply_snapshot_tables(self: &Arc<Self>, hub: &Arc<Hub>, tables: Vec<TableUpdate>) -> bool {
+        let touched = tables_touch_assets(&tables);
         if tables.is_empty() {
-            return;
+            return touched;
+        }
+        let batch = Batch {
+            tables,
+            at_micros: hub.server_now(),
+        };
+        let mut inner = self.inner.lock().unwrap();
+        inner.store.Apply(&batch);
+        touched
+    }
+
+    fn apply_live_update(self: &Arc<Self>, hub: &Arc<Hub>, tables: Vec<TableUpdate>) -> bool {
+        if tables.is_empty() {
+            return false;
         }
         let at = hub.server_now();
-        let f = hub.fetch_options();
         let static_view = hub.static_view();
-        let has_player_action = tables.iter().any(|t| t.table == "player_action_state");
-        let has_dynamic = tables.iter().any(|t| {
-            matches!(
-                t.table.as_str(),
-                "passive_craft_state" | "placeable_state" | "player_action_state"
-            )
-        });
-        let has_asset = tables.iter().any(|t| {
-            matches!(
-                t.table.as_str(),
-                "passive_craft_state" | "placeable_state" | "placeable_growth_timer"
-            )
-        });
         let tracked: HashSet<u64> = self
             .inner
             .lock()
@@ -592,16 +450,16 @@ impl RegionShared {
             .iter()
             .map(|a| a.entity_id)
             .collect();
+        let touched = tables_touch_assets(&tables);
         let mut events = Vec::new();
-        let (synced, dynamic_changed, active_ids, reload_pending) = {
+        {
             let mut inner = self.inner.lock().unwrap();
             let changes = inner.store.Apply(&Batch {
                 tables,
                 at_micros: at,
             });
-            let synced = inner.synced;
             events.extend(detect_spawns(&changes, static_view.as_deref(), &tracked));
-            if synced {
+            if inner.synced {
                 events.extend(detect_events(
                     &changes,
                     &mut inner.store,
@@ -621,205 +479,11 @@ impl RegionShared {
                     _ => {}
                 }
             }
-            let dynamic_changed = if has_dynamic {
-                self.refresh_derived_locked(&mut inner, &f)
-            } else {
-                false
-            };
-            let active = active_asset_owners(&inner.store);
-            let reload_pending = inner.reload_scheduled;
-            (synced, dynamic_changed, active, reload_pending)
-        };
+        }
         if !events.is_empty() {
             hub.emit_events(events);
         }
-        let mut prune = synced && has_asset && !reload_pending;
-        if dynamic_changed {
-            self.schedule_reload(true);
-            prune = false;
-        }
-        if prune {
-            let hub2 = hub.clone();
-            let region = self.region;
-            hub.handle.spawn(async move {
-                hub2.prune_asset_regions_with(region, &active_ids);
-            });
-        }
-        if has_player_action {
-            self.request_target_fetch(hub.clone());
-        }
-    }
-
-    fn request_target_fetch(self: &Arc<Self>, hub: Arc<Hub>) {
-        if hub.stopped() {
-            return;
-        }
-        let queries = self.missing_target_queries();
-        if queries.is_empty() {
-            return;
-        }
-        {
-            let mut inner = self.inner.lock().unwrap();
-            if inner.target_running {
-                return;
-            }
-            inner.target_running = true;
-        }
-        let reg = self.clone();
-        hub.handle.spawn(async move {
-            tokio::time::sleep(TARGET_FETCH_DEBOUNCE).await;
-            let hub2 = reg.hub.upgrade();
-            if let Some(hub) = hub2 {
-                reg.run_target_fetch(&hub, queries).await;
-            }
-            let mut inner = reg.inner.lock().unwrap();
-            inner.target_running = false;
-        });
-    }
-
-    async fn run_target_fetch(self: &Arc<Self>, hub: &Arc<Hub>, queries: Vec<String>) {
-        if hub.stopped() || queries.is_empty() {
-            return;
-        }
-        let schema = {
-            let inner = self.inner.lock().unwrap();
-            inner.schema.clone()
-        };
-        let schema = match schema {
-            Some(s) => s,
-            None => {
-                let db = format!("idc-{}", self.region);
-                match load_schema(&hub.http, &hub.cache_dir, self.port() as u16, &db).await {
-                    Ok(s) => Arc::new(s),
-                    Err(_) => return,
-                }
-            }
-        };
-        let (epoch, seq) = {
-            let inner = self.inner.lock().unwrap();
-            inner.store.target_fetch_token()
-        };
-        let db = format!("idc-{}", self.region);
-        let rows = match fetch_snapshot(
-            self.port() as u16,
-            &db,
-            &queries,
-            &schema,
-            &hub.user_agent,
-            TARGET_FETCH_TIMEOUT,
-        )
-        .await
-        {
-            Ok(r) => r,
-            Err(e) => {
-                hub.log(0, format!("target fetch failed: {e}"));
-                return;
-            }
-        };
-        let batch = tables_to_batch(rows);
-        let mut inner = self.inner.lock().unwrap();
-        inner.store.merge_target_rows(&batch, epoch, seq);
-    }
-
-    fn missing_target_queries(&self) -> Vec<String> {
-        let hub = match self.hub.upgrade() {
-            Some(h) => h,
-            None => return Vec::new(),
-        };
-        if !hub.fetch_options().current {
-            return Vec::new();
-        }
-        let inner = self.inner.lock().unwrap();
-        let st = &inner.store;
-        let mut by_entity: HashMap<u64, Vec<crate::value::Row>> = HashMap::new();
-        for row in st.rows("player_action_state") {
-            if let Some(id) = to_u64(row.get("entity_id")) {
-                by_entity.entry(id).or_default().push(row);
-            }
-        }
-        let mut work: Vec<(crate::value::Row, u64)> = Vec::new();
-        for rows in by_entity.values() {
-            let refs: Vec<&crate::value::Row> = rows.iter().collect();
-            if let Some(row) = crate::model::select_action_row(&refs) {
-                if crate::model::action_type(&row)
-                    .map(crate::model::is_work_action)
-                    .unwrap_or(false)
-                {
-                    work.push((row, 0));
-                }
-            }
-        }
-        for e in st.sticky_entries() {
-            work.push((e.work.row, e.work.project));
-        }
-        let mut seen: HashSet<String> = HashSet::new();
-        for (row, project) in work {
-            let atype = crate::model::action_type(&row).unwrap_or(0);
-            match atype {
-                ACTION_EXTRACT => {
-                    if let Some(target) = crate::model::action_target(Some(&row)) {
-                        let id = target.to_string();
-                        if st.row("resource_state", target).is_none() {
-                            seen.insert(format!(
-                                "SELECT * FROM resource_state WHERE entity_id = {id}"
-                            ));
-                        }
-                        if st.row("resource_health_state", target).is_none() {
-                            seen.insert(format!(
-                                "SELECT * FROM resource_health_state WHERE entity_id = {id}"
-                            ));
-                        }
-                    }
-                }
-                ACTION_BUILD => {
-                    if let Some(target) = crate::model::action_target(Some(&row)) {
-                        if st.row("project_site_state", target).is_none() {
-                            seen.insert(format!(
-                                "SELECT * FROM project_site_state WHERE entity_id = {target}"
-                            ));
-                        }
-                    }
-                }
-                ACTION_TERRAFORM => {
-                    if let Some(target) = crate::model::action_target(Some(&row)) {
-                        if st.row("terraform_progress_state", target).is_none() {
-                            seen.insert(format!(
-                                "SELECT * FROM terraform_progress_state WHERE entity_id = {target}"
-                            ));
-                        }
-                    }
-                }
-                ACTION_CRAFT => {
-                    if let Some((owner, building, recipe)) =
-                        crate::model::craft_row_target(Some(&row))
-                    {
-                        let found = if project != 0 {
-                            st.row("progressive_action_state", project)
-                                .map(|r| crate::model::project_matches(r, building, recipe))
-                                .unwrap_or(false)
-                        } else {
-                            st.craft_project(owner)
-                                .and_then(|id| st.row("progressive_action_state", id))
-                                .map(|r| crate::model::project_matches(r, building, recipe))
-                                .unwrap_or(false)
-                                || st
-                                    .rows("progressive_action_state")
-                                    .iter()
-                                    .any(|r| crate::model::project_matches(r, building, recipe))
-                        };
-                        if !found {
-                            seen.insert(format!(
-                                "SELECT * FROM progressive_action_state WHERE building_entity_id = {building}"
-                            ));
-                        }
-                    }
-                }
-                _ => {}
-            }
-        }
-        let mut out: Vec<String> = seen.into_iter().collect();
-        out.sort();
-        out
+        touched
     }
 }
 
@@ -846,6 +510,15 @@ fn active_asset_owners(st: &Store) -> HashSet<u64> {
         }
     }
     out
+}
+
+fn spawn_prune_assets(hub: &Arc<Hub>, reg: &Arc<RegionShared>) {
+    let active = active_asset_owners(&reg.inner.lock().unwrap().store);
+    let hub2 = hub.clone();
+    let region = reg.region;
+    hub.handle.spawn(async move {
+        hub2.prune_asset_regions_with(region, &active);
+    });
 }
 
 // ---- region connection task ----
@@ -905,9 +578,8 @@ pub async fn run_region(hub: Arc<Hub>, reg: Arc<RegionShared>) {
         }
         {
             let mut inner = reg.inner.lock().unwrap();
-            if inner.live {
-                inner.live = false;
-            }
+            inner.live = false;
+            inner.synced = false;
             inner.stamina_stale = true;
             inner.ping_ms = 0;
         }
@@ -937,179 +609,141 @@ async fn run_region_connection(hub: &Arc<Hub>, reg: &Arc<RegionShared>) -> Resul
     hub.dials.fetch_add(1, Ordering::Relaxed);
     let mut conn = Connection::connect(&url, &hub.user_agent).await?;
     let _ = conn.handshake().await?;
-    let mut next_set_id: u32 = 1;
-    let mut next_req: u32 = 1;
-    let mut queries = reg.queries();
-    if queries.is_empty() {
-        return Err("no subscription queries".into());
-    }
-    hub.subscribes.fetch_add(1, Ordering::Relaxed);
-    conn.subscribe(next_req, next_set_id, &queries).await?;
-    next_req += 1;
-    // Wait for the initial SubscribeApplied.
-    let applied = wait_applied(&mut conn, &schema, hub, reg, Duration::from_secs(60), None).await?;
-    reg.handle_snapshot(hub, applied);
-    hub.bytes_read
-        .fetch_add(conn.bytes_read as i64, Ordering::Relaxed);
-    hub.request_clock_sync(port as u16, &db);
+    let mut client = QueryClient::new(conn, schema.clone());
+
+    let initial = reg.desired_queries(true);
+    let subscribed = client.reconcile(&initial).await?;
+    hub.subscribes
+        .fetch_add(subscribed as i64, Ordering::Relaxed);
+
+    let mut synced = false;
+    let mut prune_pending = false;
     let ping_ms = hub.ping_every_ms.load(Ordering::Relaxed).max(1000);
     let mut next_ping = tokio::time::Instant::now() + Duration::from_millis(ping_ms as u64);
     let mut hub_stop = hub.stop_tx.subscribe();
     let mut reg_stop = reg.stop_tx.subscribe();
+
+    enum Step {
+        Message(Result<ServerMessage, String>),
+        Reconcile,
+        Ping,
+    }
+
     loop {
         if *hub_stop.borrow() || *reg_stop.borrow() {
-            conn.close().await;
+            client.close().await;
             return Ok(());
         }
-        tokio::select! {
-            _ = hub_stop.changed() => {
-                conn.close().await;
-                return Ok(());
-            }
-            _ = reg_stop.changed() => {
-                conn.close().await;
-                return Ok(());
-            }
-            _ = tokio::time::sleep_until(next_ping) => {
+        let step = tokio::select! {
+            _ = hub_stop.changed() => { client.close().await; return Ok(()); }
+            _ = reg_stop.changed() => { client.close().await; return Ok(()); }
+            _ = tokio::time::sleep_until(next_ping) => Step::Ping,
+            _ = reg.reconcile_notify.notified() => Step::Reconcile,
+            msg = client.read_message() => Step::Message(msg),
+        };
+        match step {
+            Step::Ping => {
                 let every = hub.ping_every_ms.load(Ordering::Relaxed).max(1000);
                 next_ping = tokio::time::Instant::now() + Duration::from_millis(every as u64);
-                if conn.ping().await.is_ok() {
-                    reg.set_ping_ms(conn.ping_ms());
+                if client.ping().await.is_ok() {
+                    reg.set_ping_ms(client.ping_ms());
                 }
             }
-            _ = reg.reload_notify.notified() => {
-                // Unsubscribe the current set, then subscribe the fresh query set.
-                let old_set = next_set_id;
-                {
-                    let mut inner = reg.inner.lock().unwrap();
-                    inner.synced = false;
-                }
-                hub.subscribes.fetch_add(1, Ordering::Relaxed);
-                if let Err(e) = conn.unsubscribe(next_req, old_set).await {
-                    conn.close().await;
-                    return Err(e);
-                }
-                next_req += 1;
-                // Wait for UnsubscribeApplied, still applying updates to the store.
-                let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-                loop {
-                    let msg = tokio::select! {
-                        _ = hub_stop.changed() => { conn.close().await; return Ok(()); }
-                        _ = reg_stop.changed() => { conn.close().await; return Ok(()); }
-                        m = tokio::time::timeout_at(deadline, conn.next_message(&schema)) => {
-                            match m {
-                                Ok(Ok(m)) => m,
-                                Ok(Err(e)) => { conn.close().await; return Err(e); }
-                                Err(_) => { conn.close().await; return Err("unsubscribe timed out".into()); }
-                            }
-                        }
-                    };
-                    match msg {
-                        ServerMessage::UnsubscribeApplied { query_set_id, .. } if query_set_id == old_set => break,
-                        ServerMessage::TransactionUpdate { query_sets } => {
-                            let tables = updates_to_tables(query_sets);
-                            reg.handle_update(hub, tables);
-                        }
-                        ServerMessage::SubscriptionError { error, .. } => {
-                            conn.close().await;
-                            return Err(format!("subscription error: {error}"));
-                        }
-                        _ => {}
-                    }
-                }
-                queries = reg.queries();
-                if queries.is_empty() {
-                    conn.close().await;
-                    return Err("no subscription queries".into());
-                }
-                next_set_id = next_set_id.wrapping_add(1).max(1);
-                let set_id = next_set_id;
-                hub.subscribes.fetch_add(1, Ordering::Relaxed);
-                if let Err(e) = conn.subscribe(next_req, set_id, &queries).await {
-                    conn.close().await;
-                    return Err(e);
-                }
-                next_req += 1;
-                next_set_id = set_id;
-                let applied = match wait_applied(&mut conn, &schema, hub, reg, Duration::from_secs(60), Some(set_id)).await {
-                    Ok(a) => a,
-                    Err(e) => { conn.close().await; return Err(e); }
-                };
-                reg.handle_snapshot(hub, applied);
-            }
-            msg = conn.next_message(&schema) => {
-                reg.set_ping_ms(conn.ping_ms());
-                match msg {
-                    Ok(ServerMessage::TransactionUpdate { query_sets }) => {
-                        let tables = updates_to_tables(query_sets);
-                        reg.handle_update(hub, tables);
-                    }
-                    Ok(ServerMessage::SubscriptionError { error, .. }) => {
-                        conn.close().await;
-                        return Err(format!("subscription error: {error}"));
-                    }
-                    Ok(ServerMessage::SubscribeApplied { .. }) => {}
-                    Ok(ServerMessage::UnsubscribeApplied { .. }) => {}
-                    Ok(ServerMessage::InitialConnection { .. }) => {}
-                    Ok(ServerMessage::Other(t)) => {
-                        if t == 255 {
-                            // Pong: ping_ms was already refreshed above.
-                        } else {
-                            hub.log(0, format!("unknown server message tag {t}"));
-                        }
-                    }
+            Step::Reconcile => {
+                let desired = reg.desired_queries(!synced);
+                let n = match client.reconcile(&desired).await {
+                    Ok(n) => n,
                     Err(e) => {
-                        conn.close().await;
+                        client.close().await;
                         return Err(e);
                     }
+                };
+                hub.subscribes.fetch_add(n as i64, Ordering::Relaxed);
+                if synced
+                    && prune_pending
+                    && client.state().all_desired_applied(&desired)
+                {
+                    prune_pending = false;
+                    spawn_prune_assets(hub, reg);
                 }
             }
-        }
-    }
-}
-
-async fn wait_applied(
-    conn: &mut Connection,
-    schema: &Schema,
-    hub: &Arc<Hub>,
-    reg: &Arc<RegionShared>,
-    timeout: Duration,
-    want_set: Option<u32>,
-) -> Result<Vec<TableRows>, String> {
-    let deadline = tokio::time::Instant::now() + timeout;
-    let mut hub_stop = hub.stop_tx.subscribe();
-    let mut reg_stop = reg.stop_tx.subscribe();
-    loop {
-        if *hub_stop.borrow() || *reg_stop.borrow() {
-            return Err("stopped".into());
-        }
-        let msg = tokio::select! {
-            _ = hub_stop.changed() => return Err("stopped".into()),
-            _ = reg_stop.changed() => return Err("stopped".into()),
-            m = tokio::time::timeout_at(deadline, conn.next_message(schema)) => {
-                match m {
-                    Ok(Ok(m)) => m,
-                    Ok(Err(e)) => return Err(e),
-                    Err(_) => return Err("subscription timed out".into()),
+            Step::Message(msg) => {
+                let msg = match msg {
+                    Ok(msg) => msg,
+                    Err(e) => {
+                        client.close().await;
+                        return Err(e);
+                    }
+                };
+                let (ops, event) = match client.handle_message(msg) {
+                    Ok(value) => value,
+                    Err(e) => {
+                        client.close().await;
+                        return Err(e);
+                    }
+                };
+                if let Err(e) = client.send_ops(ops).await {
+                    client.close().await;
+                    return Err(e);
+                }
+                reg.set_ping_ms(client.ping_ms());
+                if let Some(event) = event {
+                    match event {
+                        ClientEvent::Ping => {}
+                        ClientEvent::Transaction { tables } => {
+                            if synced && reg.apply_live_update(hub, tables) {
+                                prune_pending = true;
+                            }
+                        }
+                        ClientEvent::Applied { tables, .. } => {
+                            if !synced {
+                                let base = reg.desired_queries(true);
+                                if !base.is_empty() && client.state().all_desired_applied(&base) {
+                                    let tables = client.state().full_tables();
+                                    reg.handle_initial_snapshot(hub, tables);
+                                    synced = true;
+                                    prune_pending = true;
+                                    hub.bytes_read
+                                        .fetch_add(client.bytes_read() as i64, Ordering::Relaxed);
+                                    hub.request_clock_sync(port as u16, &db);
+                                }
+                            } else if reg.apply_snapshot_tables(hub, tables) {
+                                prune_pending = true;
+                            }
+                        }
+                        ClientEvent::Removed { tables, .. } => {
+                            if synced && reg.apply_snapshot_tables(hub, tables) {
+                                prune_pending = true;
+                            }
+                        }
+                    }
+                }
+                if !synced {
+                    let base = reg.desired_queries(true);
+                    let n = match client.reconcile(&base).await {
+                        Ok(n) => n,
+                        Err(e) => {
+                            client.close().await;
+                            return Err(e);
+                        }
+                    };
+                    hub.subscribes.fetch_add(n as i64, Ordering::Relaxed);
+                } else {
+                    let desired = reg.desired_queries(false);
+                    let n = match client.reconcile(&desired).await {
+                        Ok(n) => n,
+                        Err(e) => {
+                            client.close().await;
+                            return Err(e);
+                        }
+                    };
+                    hub.subscribes.fetch_add(n as i64, Ordering::Relaxed);
+                    if prune_pending && client.state().all_desired_applied(&desired) {
+                        prune_pending = false;
+                        spawn_prune_assets(hub, reg);
+                    }
                 }
             }
-        };
-        match msg {
-            ServerMessage::SubscribeApplied {
-                query_set_id, rows, ..
-            } => {
-                if want_set.map(|w| w == query_set_id).unwrap_or(true) {
-                    return Ok(rows);
-                }
-            }
-            ServerMessage::SubscriptionError { error, .. } => {
-                return Err(format!("subscription rejected: {error}"));
-            }
-            ServerMessage::TransactionUpdate { query_sets } => {
-                let tables = updates_to_tables(query_sets);
-                reg.handle_update(hub, tables);
-            }
-            _ => {}
         }
     }
 }
@@ -1447,4 +1081,206 @@ fn handle_global_tables(hub: &Arc<Hub>, tables: Vec<TableUpdate>, snapshot: bool
 #[allow(dead_code)]
 fn _unused(_: fn(&str, u64) -> Option<u64>, _: fn(Option<&str>) -> Option<String>, _: &Schema) {
     let _ = (row_key, merge_text);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::value::{Row, Val};
+    use std::collections::HashMap as Map;
+
+    fn account(id: u64) -> Account {
+        Account {
+            entity_id: id,
+            username: format!("user{id}"),
+            region: 1,
+            asset_regions: Vec::new(),
+            window_key: String::new(),
+        }
+    }
+
+    fn row(pairs: &[(&str, Val)]) -> Row {
+        let mut map = Map::new();
+        for (key, value) in pairs {
+            map.insert((*key).to_string(), value.clone());
+        }
+        Val::Object(map)
+    }
+
+    fn all_fetch() -> Fetch {
+        Fetch {
+            health: true,
+            satiation: true,
+            current: true,
+            passive: true,
+            placeables: true,
+            spawns: true,
+        }
+    }
+
+    fn store_with(rows: &[(&str, Vec<Row>)]) -> Store {
+        let mut store = Store::new();
+        store.Replace(&Batch {
+            tables: rows
+                .iter()
+                .map(|(table, rows)| TableUpdate {
+                    table: (*table).to_string(),
+                    inserts: rows.clone(),
+                    deletes: Vec::new(),
+                    events: Vec::new(),
+                })
+                .collect(),
+            at_micros: 1,
+        });
+        store
+    }
+
+    fn enum_val(variant: i64) -> Val {
+        Val::Array(vec![Val::Int(variant)])
+    }
+
+    fn some_val(value: u64) -> Val {
+        Val::Array(vec![Val::Int(0), Val::UInt(value)])
+    }
+
+    #[test]
+    fn base_queries_split_player_assets_and_spawns() {
+        let accounts = vec![account(1), account(2)];
+        let live: HashSet<u64> = [1].into_iter().collect();
+        let desired = region_desired(
+            &accounts,
+            Some(&live),
+            &Store::new(),
+            &all_fetch(),
+            true,
+        );
+        let player = desired.get("player:1").expect("live player set");
+        assert!(player.iter().any(|q| q.contains("FROM player_state")));
+        assert!(player
+            .iter()
+            .any(|q| q.contains("FROM craft_event") && q.contains("actor_entity_id = 1")));
+        assert!(player.iter().any(|q| q.contains("FROM satiation_state")));
+        assert!(player.iter().any(|q| q.contains("FROM health_state")));
+        assert!(player.iter().all(|q| !q.contains(" OR ")));
+        assert!(!desired.contains_key("player:2"));
+        assert!(desired
+            .get("assets:1")
+            .unwrap()
+            .iter()
+            .any(|q| q.contains("passive_craft_state") && q.contains("owner_entity_id = 1")));
+        assert!(desired
+            .get("assets:2")
+            .unwrap()
+            .iter()
+            .any(|q| q.contains("placeable_state") && q.contains("owner_entity_id = 2")));
+        let spawns = desired.get("spawns").expect("spawns set");
+        assert!(spawns.iter().any(|q| q.contains("FROM resource_state")));
+        assert!(spawns.iter().any(|q| q.contains("FROM building_state")));
+        assert!(!desired
+            .keys()
+            .any(|k| k.starts_with("building:")
+                || k.starts_with("target:")
+                || k.starts_with("placeable-timers:")));
+
+        let mut f = all_fetch();
+        f.spawns = false;
+        f.health = false;
+        let desired = region_desired(&accounts, Some(&live), &Store::new(), &f, true);
+        assert!(!desired.contains_key("spawns"));
+        assert!(desired["player:1"]
+            .iter()
+            .all(|q| !q.contains("health_state")));
+    }
+
+    #[test]
+    fn derived_queries_follow_store_targets_and_fetch_flags() {
+        let accounts = vec![account(1), account(2)];
+        let live: HashSet<u64> = [1].into_iter().collect();
+        let store = store_with(&[
+            (
+                "placeable_state",
+                vec![
+                    row(&[
+                        ("entity_id", Val::UInt(10)),
+                        ("owner_entity_id", Val::UInt(1)),
+                    ]),
+                    row(&[
+                        ("entity_id", Val::UInt(11)),
+                        ("owner_entity_id", Val::UInt(1)),
+                    ]),
+                    row(&[
+                        ("entity_id", Val::UInt(12)),
+                        ("owner_entity_id", Val::UInt(2)),
+                    ]),
+                ],
+            ),
+            (
+                "passive_craft_state",
+                vec![row(&[
+                    ("entity_id", Val::UInt(900)),
+                    ("owner_entity_id", Val::UInt(1)),
+                    ("building_entity_id", Val::UInt(20)),
+                ])],
+            ),
+            (
+                "player_action_state",
+                vec![
+                    row(&[
+                        ("auto_id", Val::UInt(1)),
+                        ("entity_id", Val::UInt(1)),
+                        ("action_type", enum_val(ACTION_EXTRACT)),
+                        ("target", some_val(30)),
+                    ]),
+                    row(&[
+                        ("auto_id", Val::UInt(2)),
+                        ("entity_id", Val::UInt(1)),
+                        ("action_type", enum_val(ACTION_CRAFT)),
+                        ("target", some_val(40)),
+                        ("recipe_id", some_val(5)),
+                    ]),
+                ],
+            ),
+        ]);
+
+        let desired = region_desired(&accounts, Some(&live), &store, &all_fetch(), false);
+        let timers = desired.get("placeable-timers:1").expect("owner 1 timers");
+        assert_eq!(
+            timers[0],
+            "SELECT * FROM placeable_growth_timer WHERE entity_id = 10 OR entity_id = 11"
+        );
+        assert!(desired
+            .get("placeable-timers:2")
+            .unwrap()[0]
+            .contains("entity_id = 12"));
+        let b20 = desired.get("building:20").expect("passive building");
+        assert!(b20.iter().any(|q| q.contains("building_state")));
+        assert!(b20.iter().any(|q| q.contains("progressive_action_state")));
+        let b40 = desired.get("building:40").expect("craft target building");
+        assert!(b40.iter().any(|q| q.contains("building_state WHERE entity_id = 40")));
+        let target = desired
+            .get("target:extract:30")
+            .expect("extract target");
+        assert!(target.iter().any(|q| q.contains("resource_health_state")));
+        assert!(target.iter().any(|q| q.contains("resource_state")));
+
+        let mut f = all_fetch();
+        f.current = false;
+        let desired = region_desired(&accounts, Some(&live), &store, &f, false);
+        assert!(!desired.keys().any(|k| k.starts_with("target:")));
+        assert!(!desired.contains_key("building:40"));
+        let b20 = desired.get("building:20").expect("passive building");
+        assert_eq!(b20.len(), 1);
+        assert!(b20[0].contains("building_state"));
+        assert!(desired.contains_key("placeable-timers:1"));
+
+        let mut f = all_fetch();
+        f.placeables = false;
+        let desired = region_desired(&accounts, Some(&live), &store, &f, false);
+        assert!(!desired
+            .keys()
+            .any(|k| k.starts_with("placeable-timers:")));
+        assert!(desired["assets:1"]
+            .iter()
+            .all(|q| !q.contains("placeable_state")));
+    }
 }

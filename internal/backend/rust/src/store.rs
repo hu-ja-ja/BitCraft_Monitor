@@ -66,9 +66,6 @@ pub struct Store {
     stamina_low: HashMap<u64, f64>,
     sticky: HashMap<u64, StickyWork>,
     last_active: HashMap<u64, i64>,
-    pub epoch: u64,
-    pub seq: u64,
-    stamps: HashMap<String, HashMap<u64, u64>>,
 }
 
 impl Store {
@@ -99,8 +96,6 @@ impl Store {
         let old_projects = self.craft_project.clone();
         self.tables = next;
         self.craft_project = HashMap::new();
-        self.epoch = self.epoch.wrapping_add(1);
-        self.stamps = HashMap::new();
         self.apply_sticky_snapshot_locked(&old_projects);
     }
 
@@ -126,36 +121,6 @@ impl Store {
                 self.last_active.insert(id, at);
             }
         }
-    }
-
-    /// mergeTargetRows folds rows from a targeted snapshot into the cache
-    /// without touching event detection. It reports false when a full snapshot
-    /// replaced the cache since the fetch started.
-    pub fn merge_target_rows(&mut self, b: &Batch, epoch: u64, seq: u64) -> bool {
-        if self.epoch != epoch {
-            return false;
-        }
-        for t in &b.tables {
-            if t.table == "craft_event" {
-                continue;
-            }
-            let rows = self.tables.entry(t.table.clone()).or_default();
-            for row in &t.inserts {
-                let Some(id) = row_key(&t.table, row) else {
-                    continue;
-                };
-                if rows.contains_key(&id) {
-                    continue;
-                }
-                if let Some(m) = self.stamps.get(&t.table) {
-                    if m.get(&id).copied().unwrap_or(0) > seq {
-                        continue;
-                    }
-                }
-                rows.insert(id, row.clone());
-            }
-        }
-        true
     }
 
     pub fn Apply(&mut self, b: &Batch) -> Vec<Change> {
@@ -220,32 +185,9 @@ impl Store {
             changes.extend(table_changes);
         }
         self.note_craft_project(&changes);
-        self.record_row_stamps_locked(&changes);
         self.apply_sticky_changes_locked(&changes);
         self.note_idle_activity_locked(&changes, at);
         changes
-    }
-
-    fn record_row_stamps_locked(&mut self, changes: &[Change]) {
-        if changes.is_empty() {
-            return;
-        }
-        self.seq = self.seq.wrapping_add(1);
-        for ch in changes {
-            if !target_fetch_table(&ch.table) {
-                continue;
-            }
-            if ch.after.is_some() {
-                if let Some(m) = self.stamps.get_mut(&ch.table) {
-                    m.remove(&ch.key);
-                }
-                continue;
-            }
-            self.stamps
-                .entry(ch.table.clone())
-                .or_default()
-                .insert(ch.key, self.seq);
-        }
     }
 
     #[allow(clippy::collapsible_match)]
@@ -802,10 +744,6 @@ impl Store {
     pub fn craft_project(&self, account: u64) -> Option<u64> {
         self.craft_project.get(&account).copied()
     }
-
-    pub fn target_fetch_token(&self) -> (u64, u64) {
-        (self.epoch, self.seq)
-    }
 }
 
 fn signed_in(row: Option<&Row>) -> bool {
@@ -863,17 +801,6 @@ fn moved_from(from: &MobilePos, to: &MobilePos) -> bool {
         return true;
     }
     (to.x - from.x).abs() >= MOVE_TOLERANCE || (to.z - from.z).abs() >= MOVE_TOLERANCE
-}
-
-fn target_fetch_table(table: &str) -> bool {
-    matches!(
-        table,
-        "resource_state"
-            | "resource_health_state"
-            | "project_site_state"
-            | "terraform_progress_state"
-            | "progressive_action_state"
-    )
 }
 
 fn sticky_target_deleted(changes: &[Change], work: &StickyWork) -> bool {
