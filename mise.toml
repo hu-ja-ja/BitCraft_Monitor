@@ -32,11 +32,8 @@ description = "Test the release script checks"
 run = "pwsh -NoProfile -File scripts/release.test.ps1"
 
 [tasks.fmt]
-description = "Format Go and Rust code"
-run = [
-  "go fmt ./...",
-  "cargo fmt --manifest-path internal/backend/rust/Cargo.toml",
-]
+description = "Format Go code"
+run = "go fmt ./..."
 
 [tasks.lint]
 description = "Vet and lint Go and Rust code"

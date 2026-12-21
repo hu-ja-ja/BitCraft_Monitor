@@ -4,16 +4,7 @@
 // The declarations of package backend, which the implementation implements,
 // and the functions Go calls. See docs/native-modules.md.
 
-#![allow(
-    dead_code,
-    unused_imports,
-    unused_variables,
-    unused_mut,
-    unused_parens,
-    non_snake_case,
-    non_camel_case_types,
-    clippy::all
-)]
+#![allow(dead_code, unused_imports, unused_variables, unused_mut, unused_parens, non_snake_case, non_camel_case_types, clippy::all)]
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -22,14 +13,7 @@ use std::time::{Duration, SystemTime};
 /// Backend is the monitor backend.
 pub trait Backend: Send + Sync {
     /// Start runs the backend until the returned closer is closed.
-    fn start(
-        &self,
-        cfg: Config,
-        accounts: Vec<Account>,
-        on_events: Arc<dyn Fn(Vec<Event>) -> Result<(), Error> + Send + Sync>,
-        on_accounts: Arc<dyn Fn(Vec<Account>) -> Result<(), Error> + Send + Sync>,
-        on_log: Arc<dyn Fn(i64, String) -> Result<(), Error> + Send + Sync>,
-    ) -> Box<dyn Closer>;
+    fn start(&self, cfg: Config, accounts: Vec<Account>, on_events: Arc<dyn Fn(Vec<Event>) -> Result<(), Error> + Send + Sync>, on_accounts: Arc<dyn Fn(Vec<Account>) -> Result<(), Error> + Send + Sync>, on_log: Arc<dyn Fn(i64, String) -> Result<(), Error> + Send + Sync>) -> Box<dyn Closer>;
     /// Snapshot returns the current UI state.
     fn snapshot(&self) -> Snapshot;
     /// Catalog returns the current localized game-data catalog.
@@ -486,12 +470,14 @@ impl StaticState {
 /// The errors package backend declares, with native.NewError, which Go
 /// compares with errors.Is. Return one as Err(BackendError::…into()).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
-pub enum BackendError {}
+pub enum BackendError {
+}
 
 impl BackendError {
     /// The error's code, which Go knows it by.
     pub fn code(&self) -> &'static str {
-        match *self {}
+        match *self {
+        }
     }
 
     fn from_code(code: &str) -> Option<Self> {
@@ -502,30 +488,18 @@ impl BackendError {
 }
 
 impl From<BackendError> for Error {
-    fn from(e: BackendError) -> Self {
-        Error::Module(e)
-    }
+    fn from(e: BackendError) -> Self { Error::Module(e) }
 }
 
 // The functions Go calls.
 
 #[no_mangle]
 pub unsafe extern "C" fn mygo_backend_init(cb: Callback, id_base: u64, malloc: Malloc, free: Free) {
-    let _ = RUNTIME.set(Runtime {
-        cb,
-        id_base,
-        malloc,
-        free,
-    });
+    let _ = RUNTIME.set(Runtime { cb, id_base, malloc, free });
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mygo_backend_new_Backend(
-    obj: u64,
-    args: *const u8,
-    n: usize,
-    call: u64,
-) -> *mut u8 {
+pub unsafe extern "C" fn mygo_backend_new_Backend(obj: u64, args: *const u8, n: usize, call: u64) -> *mut u8 {
     run(|_w| {
         let v: Arc<dyn Backend> = crate::make_backend()?;
         _w.u64(retain(Obj::Backend(v)));
@@ -534,12 +508,7 @@ pub unsafe extern "C" fn mygo_backend_new_Backend(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mygo_backend_Backend_Start(
-    obj: u64,
-    args: *const u8,
-    n: usize,
-    call: u64,
-) -> *mut u8 {
+pub unsafe extern "C" fn mygo_backend_Backend_Start(obj: u64, args: *const u8, n: usize, call: u64) -> *mut u8 {
     run(|_w| {
         let _o = obj_backend(obj)?;
         let _a = &mut Reader::new(args, n);
@@ -580,12 +549,7 @@ pub unsafe extern "C" fn mygo_backend_Backend_Start(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mygo_backend_Backend_Snapshot(
-    obj: u64,
-    args: *const u8,
-    n: usize,
-    call: u64,
-) -> *mut u8 {
+pub unsafe extern "C" fn mygo_backend_Backend_Snapshot(obj: u64, args: *const u8, n: usize, call: u64) -> *mut u8 {
     run(|_w| {
         let _o = obj_backend(obj)?;
         let _r = _o.snapshot();
@@ -595,12 +559,7 @@ pub unsafe extern "C" fn mygo_backend_Backend_Snapshot(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mygo_backend_Backend_Catalog(
-    obj: u64,
-    args: *const u8,
-    n: usize,
-    call: u64,
-) -> *mut u8 {
+pub unsafe extern "C" fn mygo_backend_Backend_Catalog(obj: u64, args: *const u8, n: usize, call: u64) -> *mut u8 {
     run(|_w| {
         let _o = obj_backend(obj)?;
         let _r = _o.catalog();
@@ -610,12 +569,7 @@ pub unsafe extern "C" fn mygo_backend_Backend_Catalog(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mygo_backend_Backend_Accounts(
-    obj: u64,
-    args: *const u8,
-    n: usize,
-    call: u64,
-) -> *mut u8 {
+pub unsafe extern "C" fn mygo_backend_Backend_Accounts(obj: u64, args: *const u8, n: usize, call: u64) -> *mut u8 {
     run(|_w| {
         let _o = obj_backend(obj)?;
         let _r = _o.accounts();
@@ -625,12 +579,7 @@ pub unsafe extern "C" fn mygo_backend_Backend_Accounts(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mygo_backend_Backend_AddAccount(
-    obj: u64,
-    args: *const u8,
-    n: usize,
-    call: u64,
-) -> *mut u8 {
+pub unsafe extern "C" fn mygo_backend_Backend_AddAccount(obj: u64, args: *const u8, n: usize, call: u64) -> *mut u8 {
     run(|_w| {
         let _o = obj_backend(obj)?;
         let _a = &mut Reader::new(args, n);
@@ -655,12 +604,7 @@ pub unsafe extern "C" fn mygo_backend_Backend_RemoveAccount_direct(obj: u64, _p0
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mygo_backend_Backend_SetAccountWindowKey(
-    obj: u64,
-    args: *const u8,
-    n: usize,
-    call: u64,
-) -> *mut u8 {
+pub unsafe extern "C" fn mygo_backend_Backend_SetAccountWindowKey(obj: u64, args: *const u8, n: usize, call: u64) -> *mut u8 {
     run(|_w| {
         let _o = obj_backend(obj)?;
         let _a = &mut Reader::new(args, n);
@@ -672,11 +616,7 @@ pub unsafe extern "C" fn mygo_backend_Backend_SetAccountWindowKey(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mygo_backend_Backend_MoveAccount_direct(
-    obj: u64,
-    _p0: u64,
-    _p1: u64,
-) -> u64 {
+pub unsafe extern "C" fn mygo_backend_Backend_MoveAccount_direct(obj: u64, _p0: u64, _p1: u64) -> u64 {
     guard(|| {
         let _o = match obj_backend(obj) {
             Ok(o) => o,
@@ -688,12 +628,7 @@ pub unsafe extern "C" fn mygo_backend_Backend_MoveAccount_direct(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mygo_backend_Backend_SetFetch(
-    obj: u64,
-    args: *const u8,
-    n: usize,
-    call: u64,
-) -> *mut u8 {
+pub unsafe extern "C" fn mygo_backend_Backend_SetFetch(obj: u64, args: *const u8, n: usize, call: u64) -> *mut u8 {
     run(|_w| {
         let _o = obj_backend(obj)?;
         let _a = &mut Reader::new(args, n);
@@ -704,12 +639,7 @@ pub unsafe extern "C" fn mygo_backend_Backend_SetFetch(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mygo_backend_Backend_SetGameLocale(
-    obj: u64,
-    args: *const u8,
-    n: usize,
-    call: u64,
-) -> *mut u8 {
+pub unsafe extern "C" fn mygo_backend_Backend_SetGameLocale(obj: u64, args: *const u8, n: usize, call: u64) -> *mut u8 {
     run(|_w| {
         let _o = obj_backend(obj)?;
         let _a = &mut Reader::new(args, n);
@@ -720,10 +650,7 @@ pub unsafe extern "C" fn mygo_backend_Backend_SetGameLocale(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mygo_backend_Backend_SetPingIntervalMillis_direct(
-    obj: u64,
-    _p0: u64,
-) -> u64 {
+pub unsafe extern "C" fn mygo_backend_Backend_SetPingIntervalMillis_direct(obj: u64, _p0: u64) -> u64 {
     guard(|| {
         let _o = match obj_backend(obj) {
             Ok(o) => o,
@@ -736,12 +663,7 @@ pub unsafe extern "C" fn mygo_backend_Backend_SetPingIntervalMillis_direct(
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mygo_backend_Backend_Search(
-    obj: u64,
-    args: *const u8,
-    n: usize,
-    call: u64,
-) -> *mut u8 {
+pub unsafe extern "C" fn mygo_backend_Backend_Search(obj: u64, args: *const u8, n: usize, call: u64) -> *mut u8 {
     start(|| {
         let _o = obj_backend(obj)?;
         let _a = &mut Reader::new(args, n);
@@ -764,9 +686,7 @@ enum Obj {
 fn obj_backend(h: u64) -> Result<Arc<dyn Backend>, Error> {
     match object(h)? {
         Obj::Backend(o) => Ok(Arc::clone(o)),
-        _ => Err(Error::Go(
-            "Go passed an object that is not a Backend".into(),
-        )),
+        _ => Err(Error::Go("Go passed an object that is not a Backend".into())),
     }
 }
 
@@ -778,12 +698,7 @@ fn close_obj(o: &Obj) -> Result<(), Error> {
 }
 
 #[no_mangle]
-pub unsafe extern "C" fn mygo_backend_close(
-    obj: u64,
-    args: *const u8,
-    n: usize,
-    call: u64,
-) -> *mut u8 {
+pub unsafe extern "C" fn mygo_backend_close(obj: u64, args: *const u8, n: usize, call: u64) -> *mut u8 {
     run(|_| close_obj(object(obj)?))
 }
 
@@ -1336,8 +1251,7 @@ fn enc_StaticState(w: &mut Writer, v: &StaticState) {
 
 fn dec_StaticState(r: &mut Reader) -> Result<StaticState, Error> {
     let raw = r.i64()?;
-    StaticState::from_value(raw)
-        .ok_or_else(|| Error::Go(format!("StaticState has no value {}", raw)))
+    StaticState::from_value(raw).ok_or_else(|| Error::Go(format!("StaticState has no value {}", raw)))
 }
 
 fn enc_StringName(w: &mut Writer, v: &StringName) {
@@ -1775,11 +1689,7 @@ impl std::fmt::Display for Error {
             Error::Closed => f.write_str("closed"),
             Error::Canceled => f.write_str("canceled"),
             Error::Go(m) => f.write_str(m),
-            Error::Other {
-                domain,
-                number,
-                message,
-            } => {
+            Error::Other { domain, number, message } => {
                 if message.is_empty() {
                     write!(f, "{} error {}", domain, number)
                 } else {
@@ -1925,9 +1835,7 @@ struct Runtime {
 static RUNTIME: std::sync::OnceLock<Runtime> = std::sync::OnceLock::new();
 
 fn rt() -> &'static Runtime {
-    RUNTIME
-        .get()
-        .expect("the module is not initialized: Go loads it")
+    RUNTIME.get().expect("the module is not initialized: Go loads it")
 }
 
 const KIND_RESULT: u64 = 1;
@@ -2172,11 +2080,7 @@ fn write_error(w: &mut Writer, e: &Error) {
         Error::Closed => (ERR_CLOSED, "", "", 0, String::new()),
         Error::Canceled => (ERR_CANCELED, "", "", 0, String::new()),
         Error::Go(m) => (ERR_GO, "", "", 0, m.clone()),
-        Error::Other {
-            domain,
-            number,
-            message,
-        } => (ERR_OTHER, "", domain.as_str(), *number, message.clone()),
+        Error::Other { domain, number, message } => (ERR_OTHER, "", domain.as_str(), *number, message.clone()),
     };
     w.u8(kind);
     w.string(code);
@@ -2193,17 +2097,11 @@ fn read_error(r: &mut Reader) -> Error {
         let number = r.i64()?;
         let message = r.string()?;
         Ok(match kind {
-            ERR_CODE => BackendError::from_code(&code)
-                .map(Error::Module)
-                .unwrap_or(Error::Go(message)),
+            ERR_CODE => BackendError::from_code(&code).map(Error::Module).unwrap_or(Error::Go(message)),
             ERR_UNSUPPORTED => Error::Unsupported,
             ERR_CLOSED => Error::Closed,
             ERR_CANCELED => Error::Canceled,
-            ERR_OTHER if !domain.is_empty() => Error::Other {
-                domain,
-                number,
-                message,
-            },
+            ERR_OTHER if !domain.is_empty() => Error::Other { domain, number, message },
             _ => Error::Go(message),
         })
     };
@@ -2262,9 +2160,7 @@ fn send(kind: u64, id: u64, status: i64, w: Option<&Writer>) -> *mut u8 {
     let rt = rt();
     unsafe {
         match w {
-            Some(w) if !w.data().is_empty() => {
-                (rt.cb)(kind, id, status, w.data().as_ptr(), w.data().len())
-            }
+            Some(w) if !w.data().is_empty() => (rt.cb)(kind, id, status, w.data().as_ptr(), w.data().len()),
             _ => (rt.cb)(kind, id, status, std::ptr::null(), 0),
         }
     }
@@ -2313,11 +2209,7 @@ impl<V> Table<V> {
     }
 
     fn put(&self, k: u64, v: V) {
-        self.m
-            .lock()
-            .unwrap()
-            .get_or_insert_with(HashMap::new)
-            .insert(k, v);
+        self.m.lock().unwrap().get_or_insert_with(HashMap::new).insert(k, v);
     }
 
     fn remove(&self, k: u64) -> Option<V> {
@@ -2325,12 +2217,7 @@ impl<V> Table<V> {
     }
 
     fn with<R>(&self, k: u64, f: impl FnOnce(&V) -> R) -> Option<R> {
-        self.m
-            .lock()
-            .unwrap()
-            .as_ref()
-            .and_then(|m| m.get(&k))
-            .map(f)
+        self.m.lock().unwrap().as_ref().and_then(|m| m.get(&k)).map(f)
     }
 }
 
@@ -2455,11 +2342,7 @@ impl GoFunc {
         }
     }
 
-    fn ask<R>(
-        &self,
-        w: Writer,
-        read: impl FnOnce(&mut Reader) -> Result<R, Error>,
-    ) -> Result<R, Error> {
+    fn ask<R>(&self, w: Writer, read: impl FnOnce(&mut Reader) -> Result<R, Error>) -> Result<R, Error> {
         if self.id == 0 {
             return Err(Error::Closed);
         }
@@ -2477,22 +2360,13 @@ impl Drop for GoFunc {
 
 /// Calls the method of a value of Go's that w names, with the arguments
 /// after it.
-fn invoke<R>(
-    id: u64,
-    w: Writer,
-    read: impl FnOnce(&mut Reader) -> Result<R, Error>,
-) -> Result<R, Error> {
+fn invoke<R>(id: u64, w: Writer, read: impl FnOnce(&mut Reader) -> Result<R, Error>) -> Result<R, Error> {
     answer(send(KIND_INVOKE, id, 0, Some(&w)), read)
 }
 
 /// Calls a method of Go's that takes a context, which ctx cancels, and
 /// waits for its answer.
-fn invoke_async<R>(
-    id: u64,
-    ctx: &Context,
-    w: Writer,
-    read: impl FnOnce(&mut Reader) -> Result<R, Error>,
-) -> Result<R, Error> {
+fn invoke_async<R>(id: u64, ctx: &Context, w: Writer, read: impl FnOnce(&mut Reader) -> Result<R, Error>) -> Result<R, Error> {
     let cont = next_id();
     let (tx, rx) = std::sync::mpsc::channel::<usize>();
     CONTS.put(cont, tx);

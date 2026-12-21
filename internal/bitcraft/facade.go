@@ -191,6 +191,7 @@ func (h *Hub) Start(parent context.Context, accounts []Account) {
 		cfg,
 		rawAccounts,
 		func(events []backend.Event) error {
+			defer h.recoverCallback("backend events")
 			converted := make([]Event, len(events))
 			for i, e := range events {
 				converted[i] = fromBackendEvent(e)
@@ -204,6 +205,7 @@ func (h *Hub) Start(parent context.Context, accounts []Account) {
 			return nil
 		},
 		func(accounts []backend.Account) error {
+			defer h.recoverCallback("backend accounts")
 			converted := make([]Account, len(accounts))
 			for i, a := range accounts {
 				converted[i] = fromBackendAccount(a)
@@ -241,6 +243,12 @@ func (h *Hub) Start(parent context.Context, accounts []Account) {
 			<-parent.Done()
 			h.Stop()
 		}()
+	}
+}
+
+func (h *Hub) recoverCallback(where string) {
+	if r := recover(); r != nil && h.log != nil {
+		h.log.Error("panic recovered", "in", where, "panic", r)
 	}
 }
 

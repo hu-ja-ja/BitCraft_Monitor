@@ -29,7 +29,14 @@ func TestLiveBackend(t *testing.T) {
 		t.Fatal(err)
 	}
 	var events int
-	hub.SetNotify(func(evs []Event) { events += len(evs) })
+	hub.SetNotify(func(evs []Event) {
+		events += len(evs)
+		// The real app reads static data and accounts from inside onEvents;
+		// keep that path in the live check to catch reentrancy deadlocks.
+		_ = hub.Static()
+		_ = hub.Accounts()
+		_ = hub.Snapshot()
+	})
 	hub.SetPersist(func(accounts []Account) {
 		if len(accounts) > 0 {
 			t.Logf("persist region=%d", accounts[0].Region)
