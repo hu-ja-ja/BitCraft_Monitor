@@ -259,6 +259,10 @@ pub async fn load_schema(
     }
 }
 
+pub fn invalidate_schema_cache(cache_dir: &Path, db: &str) {
+    let _ = std::fs::remove_file(cache_dir.join(format!("schema_{db}.json")));
+}
+
 pub async fn load_schema_url(
     client: &reqwest::Client,
     cache_dir: &Path,

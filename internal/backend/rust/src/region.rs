@@ -5,9 +5,11 @@ use crate::game::*;
 use crate::hub::Hub;
 use crate::model::*;
 use crate::mygo::{Account, EventKind, Fetch};
-use crate::protocol::{subscribe_url, Connection, ServerMessage, GLOBAL_PORT};
+use crate::protocol::{
+    is_decode_error, subscribe_url, Connection, ServerMessage, GLOBAL_PORT,
+};
 use crate::query::{ClientEvent, QueryClient};
-use crate::schema::{load_schema, Schema};
+use crate::schema::{invalidate_schema_cache, load_schema, Schema};
 use crate::store::{Batch, Store, TableUpdate};
 use crate::value::to_u64;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -591,6 +593,10 @@ pub async fn run_region(hub: Arc<Hub>, reg: Arc<RegionShared>) {
     }
 }
 
+fn is_required_region_key(key: &str) -> bool {
+    key.starts_with("player:") || key.starts_with("assets:")
+}
+
 async fn run_region_connection(hub: &Arc<Hub>, reg: &Arc<RegionShared>) -> Result<(), String> {
     let port = reg.port();
     let db = format!("idc-{}", reg.region);
@@ -668,6 +674,9 @@ async fn run_region_connection(hub: &Arc<Hub>, reg: &Arc<RegionShared>) -> Resul
                 let msg = match msg {
                     Ok(msg) => msg,
                     Err(e) => {
+                        if is_decode_error(&e) {
+                            invalidate_schema_cache(&hub.cache_dir, &db);
+                        }
                         client.close().await;
                         return Err(e);
                     }
@@ -710,6 +719,29 @@ async fn run_region_connection(hub: &Arc<Hub>, reg: &Arc<RegionShared>) -> Resul
                         }
                         ClientEvent::Removed { tables, .. } => {
                             if synced && reg.apply_snapshot_tables(hub, tables) {
+                                prune_pending = true;
+                            }
+                        }
+                        ClientEvent::Rejected { key, tables, error } => {
+                            if is_required_region_key(&key) {
+                                invalidate_schema_cache(&hub.cache_dir, &db);
+                                client.close().await;
+                                return Err(format!(
+                                    "region {} subscription rejected key={key}: {error}",
+                                    reg.region
+                                ));
+                            }
+                            hub.log(
+                                2,
+                                format!(
+                                    "region {} subscription rejected key={key}: {error}",
+                                    reg.region
+                                ),
+                            );
+                            if synced
+                                && !tables.is_empty()
+                                && reg.apply_snapshot_tables(hub, tables)
+                            {
                                 prune_pending = true;
                             }
                         }
@@ -884,6 +916,9 @@ async fn run_global_connection(hub: &Arc<Hub>) -> Result<(), String> {
                 let msg = match msg {
                     Ok(msg) => msg,
                     Err(e) => {
+                        if is_decode_error(&e) {
+                            invalidate_schema_cache(&hub.cache_dir, "idc-global");
+                        }
                         client.close().await;
                         return Err(e);
                     }
@@ -911,6 +946,12 @@ async fn run_global_connection(hub: &Arc<Hub>) -> Result<(), String> {
                         }
                         ClientEvent::Removed { tables, .. } | ClientEvent::Transaction { tables } => {
                             handle_global_tables(hub, &tables, false);
+                        }
+                        ClientEvent::Rejected { key, tables, error } => {
+                            hub.log(2, format!("global subscription rejected key={key}: {error}"));
+                            if !tables.is_empty() {
+                                handle_global_tables(hub, &tables, false);
+                            }
                         }
                     }
                 }

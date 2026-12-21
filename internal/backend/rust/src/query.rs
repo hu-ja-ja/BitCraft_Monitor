@@ -34,6 +34,11 @@ pub enum ClientEvent {
     Transaction {
         tables: Vec<TableUpdate>,
     },
+    Rejected {
+        key: String,
+        tables: Vec<TableUpdate>,
+        error: String,
+    },
     Ping,
 }
 
@@ -60,6 +65,7 @@ pub struct QueryState {
     seq: u64,
     sets: HashMap<u32, SetEntry>,
     by_key: HashMap<String, u32>,
+    failed: HashMap<String, Vec<String>>,
 }
 
 impl Default for QueryState {
@@ -76,6 +82,7 @@ impl QueryState {
             seq: 0,
             sets: HashMap::new(),
             by_key: HashMap::new(),
+            failed: HashMap::new(),
         }
     }
 
@@ -107,8 +114,13 @@ impl QueryState {
     /// messages to send. Replacements keep the old set active until the new
     /// set is applied, so no target disappears while it is reloaded.
     pub fn reconcile(&mut self, desired: &BTreeMap<String, Vec<String>>) -> Vec<SendOp> {
+        self.failed
+            .retain(|key, queries| desired.get(key) == Some(queries));
         let mut ops = Vec::new();
         for (key, queries) in desired {
+            if self.failed.get(key) == Some(queries) {
+                continue;
+            }
             let existing = self
                 .by_key
                 .get(key)
@@ -204,7 +216,7 @@ impl QueryState {
                 query_set_id,
                 error,
                 ..
-            } => Err(format!("subscription error set {query_set_id}: {error}")),
+            } => Ok(self.on_subscription_error(query_set_id, error)),
             ServerMessage::TransactionUpdate { query_sets } => {
                 Ok((Vec::new(), Some(self.on_transaction(query_sets))))
             }
@@ -288,6 +300,59 @@ impl QueryState {
         Some(ClientEvent::Removed { key, tables })
     }
 
+    fn on_subscription_error(
+        &mut self,
+        set_id: u32,
+        error: String,
+    ) -> (Vec<SendOp>, Option<ClientEvent>) {
+        let Some(entry) = self.sets.get(&set_id) else {
+            return (
+                Vec::new(),
+                Some(ClientEvent::Rejected {
+                    key: format!("set:{set_id}"),
+                    tables: Vec::new(),
+                    error,
+                }),
+            );
+        };
+        let key = entry.key.clone();
+        let queries = entry.queries.clone();
+        let was_active = entry.active;
+        let affected = if was_active {
+            row_keys(&entry.rows)
+        } else {
+            HashSet::new()
+        };
+        let before = self.capture_aggregate(&affected);
+        self.sets.remove(&set_id);
+        if self.by_key.get(&key) == Some(&set_id) {
+            let fallback = self
+                .sets
+                .iter()
+                .filter(|(_, other)| other.key == key && other.active && !other.retiring)
+                .map(|(id, _)| *id)
+                .max();
+            match fallback {
+                Some(id) => {
+                    self.by_key.insert(key.clone(), id);
+                }
+                None => {
+                    self.by_key.remove(&key);
+                }
+            }
+        }
+        let tables = if was_active {
+            self.diff_tables(&affected, &before)
+        } else {
+            Vec::new()
+        };
+        self.failed.insert(key.clone(), queries);
+        (
+            Vec::new(),
+            Some(ClientEvent::Rejected { key, tables, error }),
+        )
+    }
+
     fn on_transaction(&mut self, query_sets: Vec<QuerySetUpdate>) -> ClientEvent {
         let active_ids: HashSet<u32> = query_sets
             .iter()
@@ -368,6 +433,9 @@ impl QueryState {
     /// and no other set is still active.
     pub fn all_desired_applied(&self, desired: &BTreeMap<String, Vec<String>>) -> bool {
         for (key, queries) in desired {
+            if self.failed.get(key) == Some(queries) {
+                continue;
+            }
             let Some(&set_id) = self.by_key.get(key) else {
                 return false;
             };
@@ -1011,6 +1079,56 @@ mod tests {
         let t = table(&tables, "translation_corrections").unwrap();
         assert_eq!(t.deletes.len(), 1);
         assert_eq!(st.full_tables().len(), 1);
+    }
+
+    #[test]
+    fn subscription_error_restores_old_set_and_blocks_retry() {
+        let mut st = QueryState::new();
+        let ids_set = subscribe_ids(&st.reconcile(&desired(&[("a", "q1")])));
+        st.on_message(applied(ids_set[0], vec![("t", vec![row("t", 1, 10)])]))
+            .unwrap();
+        let new_ids = subscribe_ids(&st.reconcile(&desired(&[("a", "q2")])));
+        let new_id = new_ids[0];
+        let (ops, event) = st
+            .on_message(ServerMessage::SubscriptionError {
+                request_id: Some(1),
+                query_set_id: new_id,
+                error: "bad query".into(),
+            })
+            .unwrap();
+        assert!(ops.is_empty());
+        match event {
+            Some(ClientEvent::Rejected { key, error, .. }) => {
+                assert_eq!(key, "a");
+                assert!(error.contains("bad query"));
+            }
+            other => panic!("unexpected event: {other:?}"),
+        }
+        // The old set is still active and serves its row.
+        assert_eq!(st.state_full_ids(), vec![1]);
+
+        // The same rejected query is not sent again.
+        let a2 = desired(&[("a", "q2")]);
+        assert!(st.reconcile(&a2).is_empty());
+        assert!(st.all_desired_applied(&a2));
+
+        // A different query retries.
+        let ops = st.reconcile(&desired(&[("a", "q3")]));
+        assert_eq!(subscribe_ids(&ops).len(), 1);
+
+        // A rejected set with no fallback also stops retrying.
+        let mut st = QueryState::new();
+        let ids_set = subscribe_ids(&st.reconcile(&desired(&[("b", "q1")])));
+        let (_, event) = st
+            .on_message(ServerMessage::SubscriptionError {
+                request_id: Some(1),
+                query_set_id: ids_set[0],
+                error: "nope".into(),
+            })
+            .unwrap();
+        assert!(matches!(event, Some(ClientEvent::Rejected { .. })));
+        assert!(st.reconcile(&desired(&[("b", "q1")])).is_empty());
+        assert!(st.all_desired_applied(&desired(&[("b", "q1")])));
     }
 
     #[test]

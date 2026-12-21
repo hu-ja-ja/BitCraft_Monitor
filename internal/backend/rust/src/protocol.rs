@@ -15,6 +15,17 @@ pub const BIN_PROTOCOL: &str = "v2.bsatn.spacetimedb";
 pub const RELAY_HOST: &str = "relay.bitcraftsync.app";
 pub const GLOBAL_PORT: u16 = 3000;
 
+const DECODE_ERROR_PREFIX: &str = "decode: ";
+
+/// True when a receive error likely came from a stale or mismatched schema.
+pub fn is_decode_error(err: &str) -> bool {
+    err.starts_with(DECODE_ERROR_PREFIX) || err.contains("unsupported compression tag")
+}
+
+fn decode_err(err: impl std::fmt::Display) -> String {
+    format!("{DECODE_ERROR_PREFIX}{err}")
+}
+
 pub fn subscribe_url(port: u16, db: &str) -> String {
     format!("wss://{RELAY_HOST}:{port}/v1/database/{db}/subscribe?compression=None")
 }
@@ -150,11 +161,15 @@ impl Connection {
                 Some(Ok(Message::Binary(data))) => {
                     self.bytes_read += data.len() as u64;
                     let mut r = Reader::new(&data);
-                    let compression = r.u8().map_err(|e| format!("greeting compression: {e}"))?;
+                    let compression = r
+                        .u8()
+                        .map_err(|e| decode_err(format!("greeting compression: {e}")))?;
                     if compression != 0 {
-                        return Err(format!("unsupported compression tag {compression}"));
+                        return Err(decode_err(format!(
+                            "unsupported compression tag {compression}"
+                        )));
                     }
-                    let msg = decode_message_payload(&mut r, None)?;
+                    let msg = decode_message_payload(&mut r, None).map_err(decode_err)?;
                     if let ServerMessage::InitialConnection { identity, token } = msg {
                         return Ok((identity, token));
                     }
@@ -198,11 +213,15 @@ impl Connection {
                 Some(Ok(Message::Binary(data))) => {
                     self.bytes_read += data.len() as u64;
                     let mut r = Reader::new(&data);
-                    let compression = r.u8().map_err(|e| format!("frame compression: {e}"))?;
+                    let compression = r
+                        .u8()
+                        .map_err(|e| decode_err(format!("frame compression: {e}")))?;
                     if compression != 0 {
-                        return Err(format!("unsupported compression tag {compression}"));
+                        return Err(decode_err(format!(
+                            "unsupported compression tag {compression}"
+                        )));
                     }
-                    return decode_message_payload(&mut r, Some(schema));
+                    return decode_message_payload(&mut r, Some(schema)).map_err(decode_err);
                 }
                 Some(Ok(Message::Ping(payload))) => {
                     self.stream
