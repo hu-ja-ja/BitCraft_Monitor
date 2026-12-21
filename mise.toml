@@ -1,6 +1,6 @@
 [tools]
 go = "1.27.5"
-mr-boxington = "1.31.0"
+mr-boxington = "2.5.1"
 rust = { version = "1.100.1", targets = ["x86_64-pc-windows-msvc"], components = ["clippy", "rustfmt"], mr_boxington = true }
 
 [tasks.dev]
