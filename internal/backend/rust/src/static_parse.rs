@@ -147,6 +147,10 @@ fn has_buff_families(s: &StaticData) -> bool {
 
 const STATIC_PARTS_MAX_AGE_MICROS: i64 = 7 * 24 * 3600 * 1_000_000;
 
+pub fn static_complete(s: &StaticData) -> bool {
+    STATIC_PARTS.iter().all(|part| part.has(s))
+}
+
 pub fn static_stale_parts(
     s: Option<&StaticData>,
     now: i64,

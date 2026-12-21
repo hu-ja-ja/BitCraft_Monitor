@@ -137,10 +137,15 @@ impl Hub {
         };
         let static_path = cache_dir.join("static.json");
         if let Some(s) = load_static_cache(&static_path) {
+            let complete = static_complete(&s);
             let arc = Arc::new(s);
             inner.static_base = Some(arc.clone());
             inner.static_view = Some(arc);
-            inner.static_state = StaticState::StaticReady;
+            inner.static_state = if complete {
+                StaticState::StaticReady
+            } else {
+                StaticState::StaticLoading
+            };
             inner.catalog_version = 1;
         }
         Arc::new(Hub {
@@ -798,10 +803,15 @@ impl Hub {
     // ---- static data ----
 
     pub fn set_static_base(&self, s: StaticData) {
+        let complete = static_complete(&s);
         {
             let mut inner = self.inner.lock().unwrap();
             inner.static_base = Some(Arc::new(s));
-            inner.static_state = StaticState::StaticReady;
+            inner.static_state = if complete {
+                StaticState::StaticReady
+            } else {
+                StaticState::StaticLoading
+            };
             inner.static_err.clear();
         }
         self.rebuild_static_view();
