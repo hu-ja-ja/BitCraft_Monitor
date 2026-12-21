@@ -51,6 +51,7 @@ pub struct QuerySetUpdate {
 }
 
 #[derive(Debug, Clone)]
+#[allow(dead_code)]
 pub enum ServerMessage {
     InitialConnection {
         identity: String,

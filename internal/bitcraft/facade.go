@@ -351,17 +351,14 @@ func (h *Hub) refreshCatalog(version int64) {
 		return
 	}
 	h.mu.Lock()
-	same := version == h.catalogVer
-	h.mu.Unlock()
-	if same {
+	defer h.mu.Unlock()
+	if version == h.catalogVer {
 		return
 	}
 	cat := h.native.Catalog()
 	st := buildStatic(&cat)
-	h.mu.Lock()
 	h.static = st
 	h.catalogVer = version
-	h.mu.Unlock()
 }
 
 // Static returns the current localized game-data view.

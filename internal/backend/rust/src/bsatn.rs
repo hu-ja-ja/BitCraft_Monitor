@@ -14,10 +14,6 @@ impl<'a> Reader<'a> {
         Reader { data, pos: 0 }
     }
 
-    pub fn remaining(&self) -> usize {
-        self.data.len().saturating_sub(self.pos)
-    }
-
     pub fn take(&mut self, n: usize) -> Result<&'a [u8], String> {
         let end = self
             .pos
@@ -89,11 +85,6 @@ impl<'a> Reader<'a> {
     pub fn string(&mut self) -> Result<String, String> {
         let b = self.bytes()?;
         String::from_utf8(b.to_vec()).map_err(|e| format!("bsatn utf8: {e}"))
-    }
-
-    pub fn skip(&mut self, n: usize) -> Result<(), String> {
-        self.take(n)?;
-        Ok(())
     }
 }
 

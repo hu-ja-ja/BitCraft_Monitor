@@ -5,9 +5,7 @@ use crate::game::*;
 use crate::hub::Hub;
 use crate::model::*;
 use crate::mygo::{Account, EventKind, Fetch};
-use crate::protocol::{
-    is_decode_error, subscribe_url, Connection, ServerMessage, GLOBAL_PORT,
-};
+use crate::protocol::{is_decode_error, subscribe_url, Connection, ServerMessage, GLOBAL_PORT};
 use crate::query::{ClientEvent, QueryClient};
 use crate::schema::{invalidate_schema_cache, load_schema, Schema};
 use crate::store::{Batch, Store, TableUpdate};
@@ -80,10 +78,6 @@ impl RegionShared {
         self.inner.lock().unwrap().live
     }
 
-    pub fn synced(&self) -> bool {
-        self.inner.lock().unwrap().synced
-    }
-
     pub fn set_accounts(
         self: &Arc<Self>,
         accounts: Vec<Account>,
@@ -115,8 +109,6 @@ impl RegionShared {
     pub fn request_reconcile(&self) {
         self.reconcile_notify.notify_one();
     }
-
-    pub fn set_ping_interval_ms(&self, _ms: i64) {}
 
     pub fn set_ping_ms(&self, ms: i64) {
         self.inner.lock().unwrap().ping_ms = ms;
@@ -284,8 +276,9 @@ fn region_desired(
     let tracked: HashSet<u64> = ids.iter().copied().collect();
     if f.passive || f.current {
         for id in building_ids_for(store, &tracked, f) {
-            let mut queries =
-                vec![format!("SELECT * FROM building_state WHERE entity_id = {id}")];
+            let mut queries = vec![format!(
+                "SELECT * FROM building_state WHERE entity_id = {id}"
+            )];
             if f.current {
                 queries.push(format!(
                     "SELECT * FROM progressive_action_state WHERE building_entity_id = {id}"
@@ -501,6 +494,7 @@ impl RegionShared {
             }
             let sticky_after = inner.store.sticky_count();
             basic_replan
+                || touched
                 || completion_event
                 || sticky_before != sticky_after
                 || (sticky_input && (sticky_before > 0 || sticky_after > 0))
@@ -549,7 +543,9 @@ struct LiveUpdate {
 const DERIVED_RETENTION: Duration = Duration::from_secs(15);
 
 fn is_derived_key(key: &str) -> bool {
-    key.starts_with("target:") || key.starts_with("building:") || key.starts_with("placeable-timers:")
+    key.starts_with("target:")
+        || key.starts_with("building:")
+        || key.starts_with("placeable-timers:")
 }
 
 #[derive(Default)]
@@ -899,10 +895,7 @@ fn global_desired_for(
     locale: &str,
 ) -> BTreeMap<String, Vec<String>> {
     let mut desired = BTreeMap::new();
-    if !locale.is_empty()
-        && locale != "en"
-        && crate::translate::valid_game_locale(locale)
-    {
+    if !locale.is_empty() && locale != "en" && crate::translate::valid_game_locale(locale) {
         desired.insert(
             format!("translations:{locale}"),
             vec![format!(
@@ -1094,11 +1087,15 @@ async fn run_global_connection(hub: &Arc<Hub>) -> Result<(), String> {
                             let replace = key.starts_with("translations");
                             handle_global_tables(hub, &tables, replace);
                         }
-                        ClientEvent::Removed { tables, .. } | ClientEvent::Transaction { tables } => {
+                        ClientEvent::Removed { tables, .. }
+                        | ClientEvent::Transaction { tables } => {
                             handle_global_tables(hub, &tables, false);
                         }
                         ClientEvent::Rejected { key, tables, error } => {
-                            hub.log(2, format!("global subscription rejected key={key}: {error}"));
+                            hub.log(
+                                2,
+                                format!("global subscription rejected key={key}: {error}"),
+                            );
                             if !tables.is_empty() {
                                 handle_global_tables(hub, &tables, false);
                             }
@@ -1140,14 +1137,10 @@ fn handle_global_tables(hub: &Arc<Hub>, tables: &[TableUpdate], replace_translat
             "user_state" => {
                 let ids: Vec<u64> = hub.accounts().iter().map(|a| a.entity_id).collect();
                 let mut inner = hub.inner.lock().unwrap();
-                for row in &t.deletes {
-                    let Some(id) = to_u64(row.get("entity_id")) else {
-                        continue;
-                    };
-                    if ids.contains(&id) {
-                        inner.global_identities.remove(&id);
-                    }
-                }
+                // A region transfer deletes and reinserts user_state, so a
+                // delete alone must not forget the identity: the region update
+                // that follows is matched through it. sync_regions drops
+                // identities of accounts no longer tracked.
                 for row in &t.inserts {
                     let Some(id) = to_u64(row.get("entity_id")) else {
                         continue;
@@ -1257,13 +1250,7 @@ mod tests {
     fn base_queries_split_player_assets_and_spawns() {
         let accounts = vec![account(1), account(2)];
         let live: HashSet<u64> = [1].into_iter().collect();
-        let desired = region_desired(
-            &accounts,
-            Some(&live),
-            &Store::new(),
-            &all_fetch(),
-            true,
-        );
+        let desired = region_desired(&accounts, Some(&live), &Store::new(), &all_fetch(), true);
         let player = desired.get("player:1").expect("live player set");
         assert!(player.iter().any(|q| q.contains("FROM player_state")));
         assert!(player
@@ -1286,11 +1273,9 @@ mod tests {
         let spawns = desired.get("spawns").expect("spawns set");
         assert!(spawns.iter().any(|q| q.contains("FROM resource_state")));
         assert!(spawns.iter().any(|q| q.contains("FROM building_state")));
-        assert!(!desired
-            .keys()
-            .any(|k| k.starts_with("building:")
-                || k.starts_with("target:")
-                || k.starts_with("placeable-timers:")));
+        assert!(!desired.keys().any(|k| k.starts_with("building:")
+            || k.starts_with("target:")
+            || k.starts_with("placeable-timers:")));
 
         let mut f = all_fetch();
         f.spawns = false;
@@ -1331,7 +1316,9 @@ mod tests {
         assert!(dropped.is_empty(), "base sets drop without grace");
 
         let target = map(&[("target:build:2", "q")]);
-        assert!(retention.plan(target.clone(), t0 + Duration::from_secs(18)).contains_key("target:build:2"));
+        assert!(retention
+            .plan(target.clone(), t0 + Duration::from_secs(18))
+            .contains_key("target:build:2"));
         let held = retention.plan(BTreeMap::new(), t0 + Duration::from_secs(19));
         assert!(held.contains_key("target:build:2"));
         let again = retention.plan(target, t0 + Duration::from_secs(20));
@@ -1424,18 +1411,15 @@ mod tests {
             timers[0],
             "SELECT * FROM placeable_growth_timer WHERE entity_id = 10 OR entity_id = 11"
         );
-        assert!(desired
-            .get("placeable-timers:2")
-            .unwrap()[0]
-            .contains("entity_id = 12"));
+        assert!(desired.get("placeable-timers:2").unwrap()[0].contains("entity_id = 12"));
         let b20 = desired.get("building:20").expect("passive building");
         assert!(b20.iter().any(|q| q.contains("building_state")));
         assert!(b20.iter().any(|q| q.contains("progressive_action_state")));
         let b40 = desired.get("building:40").expect("craft target building");
-        assert!(b40.iter().any(|q| q.contains("building_state WHERE entity_id = 40")));
-        let target = desired
-            .get("target:extract:30")
-            .expect("extract target");
+        assert!(b40
+            .iter()
+            .any(|q| q.contains("building_state WHERE entity_id = 40")));
+        let target = desired.get("target:extract:30").expect("extract target");
         assert!(target.iter().any(|q| q.contains("resource_health_state")));
         assert!(target.iter().any(|q| q.contains("resource_state")));
 
@@ -1452,11 +1436,72 @@ mod tests {
         let mut f = all_fetch();
         f.placeables = false;
         let desired = region_desired(&accounts, Some(&live), &store, &f, false);
-        assert!(!desired
-            .keys()
-            .any(|k| k.starts_with("placeable-timers:")));
+        assert!(!desired.keys().any(|k| k.starts_with("placeable-timers:")));
         assert!(desired["assets:1"]
             .iter()
             .all(|q| !q.contains("placeable_state")));
+    }
+
+    #[tokio::test]
+    async fn user_state_delete_keeps_identity() {
+        use crate::hub::{AccountsCallback, EventCallback, LogCallback};
+        let cfg = crate::mygo::Config {
+            cache_dir: std::env::temp_dir()
+                .join("bitcraft-monitor-review-test")
+                .to_string_lossy()
+                .to_string(),
+            user_agent: String::new(),
+        };
+        let on_events: EventCallback = Arc::new(|_| Ok(()));
+        let on_accounts: AccountsCallback = Arc::new(|_| Ok(()));
+        let on_log: LogCallback = Arc::new(|_, _| Ok(()));
+        let hub = Hub::new(
+            cfg,
+            vec![account(1)],
+            on_events,
+            on_accounts,
+            on_log,
+            tokio::runtime::Handle::current(),
+        );
+        let ident = format!("0x{}", "ab".repeat(32));
+        let row = row(&[
+            ("entity_id", Val::UInt(1)),
+            (
+                "identity",
+                Val::Object(Map::from([(
+                    "__identity__".to_string(),
+                    Val::Str(ident.clone()),
+                )])),
+            ),
+        ]);
+        handle_global_tables(
+            &hub,
+            &[TableUpdate {
+                table: "user_state".into(),
+                inserts: vec![row.clone()],
+                deletes: Vec::new(),
+                events: Vec::new(),
+            }],
+            false,
+        );
+        assert_eq!(
+            hub.inner.lock().unwrap().global_identities.get(&1),
+            Some(&ident)
+        );
+        handle_global_tables(
+            &hub,
+            &[TableUpdate {
+                table: "user_state".into(),
+                inserts: Vec::new(),
+                deletes: vec![row],
+                events: Vec::new(),
+            }],
+            false,
+        );
+        assert_eq!(
+            hub.inner.lock().unwrap().global_identities.get(&1),
+            Some(&ident),
+            "delete alone must not forget the identity"
+        );
     }
 }

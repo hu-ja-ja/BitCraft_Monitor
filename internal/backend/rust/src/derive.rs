@@ -336,13 +336,41 @@ fn current_action(st: &Store, static_data: Option<&StaticData>, id: u64) -> Opti
     let work = st.sticky_work_for(id)?;
     let mut action = resolve_action(st, static_data, id, &work.row, work.project)?;
     if sticky_action_finished(st, static_data, id, &work.row, work.project) {
-        // Caller cannot mutate here; stale sticky is cleared by the next
-        // transaction or by the Hub. Keep returning None, matching Go's
-        // observable result.
+        // Stale sticky state is dropped by clear_finished_sticky when the Hub
+        // builds the next snapshot.
         return None;
     }
     action.paused = true;
     Some(action)
+}
+
+/// Drops a paused-work memory whose action can no longer be displayed because
+/// the target is finished or gone. Matches the Go view, which cleared stale
+/// sticky state while building the account view.
+pub fn clear_finished_sticky(st: &mut Store, static_data: Option<&StaticData>, owner: u64) {
+    if !st.has_sticky(owner) || attacking(st, owner) {
+        return;
+    }
+    let rows = st.rows_where("player_action_state", "entity_id", owner);
+    let refs: Vec<&Row> = rows.iter().collect();
+    if let Some(row) = select_action_row(&refs) {
+        let atype = enum_tag(row.get("action_type"));
+        if is_work_action(atype) {
+            if !work_row_paused(&row) {
+                return;
+            }
+        } else if atype != ACTION_NONE {
+            return;
+        }
+    }
+    let Some(work) = st.sticky_work_for(owner) else {
+        return;
+    };
+    if resolve_action(st, static_data, owner, &work.row, work.project).is_none()
+        || sticky_action_finished(st, static_data, owner, &work.row, work.project)
+    {
+        st.clear_sticky(owner);
+    }
 }
 
 fn sticky_action_finished(
@@ -1672,20 +1700,11 @@ mod tests {
     fn f(n: f64) -> Val {
         Val::Float(n)
     }
-    fn s(v: &str) -> Val {
-        Val::Str(v.to_string())
-    }
     fn some(v: Val) -> Val {
         Val::Array(vec![i(0), v])
     }
-    fn none() -> Val {
-        Val::Array(vec![i(1), obj(&[])])
-    }
     fn enum_v(tag: i64) -> Val {
         Val::Array(vec![i(tag), obj(&[])])
-    }
-    fn ts(micros: i64) -> Val {
-        obj(&[("__timestamp_micros_since_unix_epoch__", i(micros))])
     }
 
     fn tracked(ids: &[u64]) -> HashSet<u64> {
@@ -1958,6 +1977,62 @@ mod tests {
         });
         assert!(st.sticky_work_for(5).is_none());
     }
+
+    #[test]
+    fn finished_sticky_is_cleared_while_incomplete_work_stays() {
+        let mut static_data = StaticData::new();
+        static_data.constructions.insert(
+            9,
+            Construction {
+                name: "Wall".into(),
+                actions: 2,
+                building_id: 0,
+            },
+        );
+        let build = |paused: bool| {
+            obj(&[
+                ("auto_id", u(1)),
+                ("entity_id", u(5)),
+                ("action_type", enum_v(ACTION_BUILD)),
+                ("layer", enum_v(0)),
+                ("target", some(u(50))),
+                ("client_cancel", Val::Bool(paused)),
+                ("last_action_result", enum_v(if paused { 3 } else { 0 })),
+            ])
+        };
+        let site = |progress: i64| {
+            obj(&[
+                ("entity_id", u(50)),
+                ("construction_recipe_id", i(9)),
+                ("progress", i(progress)),
+            ])
+        };
+        let mut st = Store::new();
+        st.Replace(&snapshot_batch(vec![
+            ("player_action_state", vec![build(false)]),
+            ("project_site_state", vec![site(1)]),
+        ]));
+        assert!(st.sticky_work_for(5).is_some());
+        st.Apply(&Batch {
+            tables: vec![TableUpdate {
+                table: "player_action_state".into(),
+                inserts: vec![build(true)],
+                deletes: vec![build(false)],
+                events: vec![],
+            }],
+            at_micros: 2_000_000,
+        });
+        assert!(st.sticky_work_for(5).is_some(), "paused work stays");
+        clear_finished_sticky(&mut st, Some(&static_data), 5);
+        assert!(st.sticky_work_for(5).is_some(), "incomplete work stays");
+
+        st.Replace(&snapshot_batch(vec![("project_site_state", vec![site(2)])]));
+        clear_finished_sticky(&mut st, Some(&static_data), 5);
+        assert!(
+            st.sticky_work_for(5).is_none(),
+            "finished sticky is dropped"
+        );
+    }
 }
 
 #[cfg(test)]
@@ -1979,14 +2054,8 @@ mod event_tests {
     fn i(n: i64) -> Val {
         Val::Int(n)
     }
-    fn f(n: f64) -> Val {
-        Val::Float(n)
-    }
     fn b(v: bool) -> Val {
         Val::Bool(v)
-    }
-    fn s(v: &str) -> Val {
-        Val::Str(v.to_string())
     }
     fn some(v: Val) -> Val {
         Val::Array(vec![i(0), v])

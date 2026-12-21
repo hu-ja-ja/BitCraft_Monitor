@@ -1,9 +1,8 @@
 //! SATS-JSON schema loading, caching and type resolution.
 
-use crate::value::{Row, Val};
 use serde_json::Value as Json;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, SystemTime};
 
 #[derive(Clone, Debug)]
@@ -46,10 +45,6 @@ pub struct Schema {
 }
 
 impl Schema {
-    pub fn table(&self, name: &str) -> Option<&TableSchema> {
-        self.tables.get(name)
-    }
-
     pub fn table_type(&self, name: &str) -> Option<&AlgType> {
         let table = self.tables.get(name)?;
         self.types.get(table.product_type_ref)
@@ -354,57 +349,6 @@ pub async fn load_schema(
 pub fn invalidate_schema_cache(cache_dir: &Path, db: &str) {
     let _ = std::fs::remove_file(cache_dir.join(format!("schema_{db}.json")));
 }
-
-pub async fn load_schema_url(
-    client: &reqwest::Client,
-    cache_dir: &Path,
-    url: &str,
-    cache_key: &str,
-) -> Result<Schema, String> {
-    std::fs::create_dir_all(cache_dir).ok();
-    let path: PathBuf = cache_dir.join(format!("schema_{cache_key}.json"));
-    let cached = std::fs::read_to_string(&path).ok().and_then(|text| {
-        let fresh = std::fs::metadata(&path)
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| SystemTime::now().duration_since(t).ok())
-            .map(|age| age < SCHEMA_MAX_AGE)
-            .unwrap_or(false);
-        Schema::parse(&text).ok().map(|s| (s, fresh))
-    });
-    if let Some((schema, true)) = cached {
-        return Ok(schema);
-    }
-    let fetched = async {
-        let resp = client
-            .get(url)
-            .send()
-            .await
-            .map_err(|e| format!("schema fetch: {e}"))?;
-        if !resp.status().is_success() {
-            return Err(format!("schema fetch: {}", resp.status()));
-        }
-        let text = resp.text().await.map_err(|e| format!("schema read: {e}"))?;
-        let schema = Schema::parse(&text)?;
-        Ok::<(Schema, String), String>((schema, text))
-    }
-    .await;
-    match fetched {
-        Ok((schema, text)) => {
-            let _ = std::fs::write(&path, text);
-            Ok(schema)
-        }
-        Err(err) => match cached {
-            Some((schema, _)) => Ok(schema),
-            None => Err(err),
-        },
-    }
-}
-
-// Keep Row/Val referenced so the decoder module can share these types.
-pub type DecodedRow = Row;
-#[allow(dead_code)]
-fn _unused(_v: Val) {}
 
 #[cfg(test)]
 mod tests {

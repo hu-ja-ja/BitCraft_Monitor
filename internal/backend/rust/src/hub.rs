@@ -3,17 +3,17 @@
 use crate::api::Api;
 use crate::game::*;
 use crate::mygo::{Account, Config, Event, Fetch, Player, RelayState, Snapshot, StaticState};
-use crate::protocol::{is_decode_error, Connection, ServerMessage, TableRows};
+use crate::protocol::is_decode_error;
 use crate::schema::{invalidate_schema_cache, load_schema};
 use crate::static_parse::*;
-use crate::store::{now_micros, Batch, Store, TableUpdate};
+use crate::store::{now_micros, Store, TableUpdate};
 use crate::translate::{
     load_game_text, merge_text, valid_game_locale, GameText, TranslationCorrection,
 };
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
-use std::sync::{Arc, Mutex, Weak};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tokio::sync::watch;
 
@@ -60,7 +60,6 @@ pub struct HubInner {
 }
 
 pub struct Hub {
-    pub cfg: Config,
     pub cache_dir: PathBuf,
     pub user_agent: String,
     pub http: reqwest::Client,
@@ -81,7 +80,6 @@ pub struct Hub {
     pub bytes_read: AtomicI64,
     pub global_reload: tokio::sync::Notify,
     pub static_rebuild_lock: Mutex<()>,
-    pub clock_sync_lock: Mutex<()>,
 }
 
 #[derive(Default)]
@@ -149,7 +147,6 @@ impl Hub {
             inner.catalog_version = 1;
         }
         Arc::new(Hub {
-            cfg,
             cache_dir,
             user_agent,
             http,
@@ -170,7 +167,6 @@ impl Hub {
             bytes_read: AtomicI64::new(0),
             global_reload: tokio::sync::Notify::new(),
             static_rebuild_lock: Mutex::new(()),
-            clock_sync_lock: Mutex::new(()),
         })
     }
 
@@ -353,6 +349,13 @@ impl Hub {
                 &extras,
             );
             view.connected = connected;
+            if let Some((_, guard)) = guards.iter_mut().find(|(rid, _)| *rid == acc.region) {
+                crate::derive::clear_finished_sticky(
+                    &mut guard.store,
+                    static_view.as_deref(),
+                    acc.entity_id,
+                );
+            }
             views.push(view);
         }
         let relay = if any_live && !any_down {
@@ -553,24 +556,13 @@ impl Hub {
                 crate::region::run_region(hub, r).await;
             });
         }
-        // Update global tracked ids.
-        let ids_changed = {
+        // Drop identities of accounts that are no longer tracked.
+        {
             let mut inner = self.inner.lock().unwrap();
-            let mut sorted = ids.clone();
+            let mut sorted = ids;
             sorted.sort_unstable();
-            let old = inner
-                .accounts
-                .iter()
-                .map(|a| a.entity_id)
-                .collect::<HashSet<_>>();
-            let _ = old;
-            let current_global: HashSet<u64> = inner.global_identities.keys().copied().collect();
-            let _ = current_global;
-            // Always prune identities not tracked.
             inner.global_identities.retain(|id, _| sorted.contains(id));
-            sorted
-        };
-        let _ = ids_changed;
+        }
         self.global_reload.notify_one();
     }
 
@@ -599,13 +591,18 @@ impl Hub {
             return inner.accounts[idx].asset_regions.len() != before;
         }
         let old = inner.accounts[idx].region;
+        let tracking_off = !inner.fetch.passive || !inner.fetch.placeables;
         let keep = if old > 0 && old != region {
-            match inner.regions.get(&old) {
-                Some(reg) => {
-                    let ri = reg.inner.lock().unwrap();
-                    !ri.synced || has_active_assets(&ri.store, id)
+            if tracking_off {
+                true
+            } else {
+                match inner.regions.get(&old) {
+                    Some(reg) => {
+                        let ri = reg.inner.lock().unwrap();
+                        !ri.synced || has_active_assets(&ri.store, id)
+                    }
+                    None => true,
                 }
-                None => true,
             }
         } else {
             false
@@ -634,40 +631,17 @@ impl Hub {
         }
         let accounts = {
             let mut inner = self.inner.lock().unwrap();
+            // A hidden group is no longer subscribed, so its empty store says
+            // nothing about owned assets; keep the regions until both are back.
+            if !inner.fetch.passive || !inner.fetch.placeables {
+                return;
+            }
             let mut changed = false;
             for acc in inner.accounts.iter_mut() {
                 if !acc.asset_regions.contains(&region) {
                     continue;
                 }
                 if acc.region == region || !active.contains(&acc.entity_id) {
-                    acc.asset_regions.retain(|r| *r != region);
-                    changed = true;
-                }
-            }
-            if changed {
-                Some(inner.accounts.clone())
-            } else {
-                None
-            }
-        };
-        if let Some(accounts) = accounts {
-            self.sync_regions();
-            self.persist_accounts(accounts);
-        }
-    }
-
-    pub fn prune_asset_regions(self: &Arc<Self>, region: i64, st: &Store) {
-        if region <= 0 {
-            return;
-        }
-        let accounts = {
-            let mut inner = self.inner.lock().unwrap();
-            let mut changed = false;
-            for acc in inner.accounts.iter_mut() {
-                if !acc.asset_regions.contains(&region) {
-                    continue;
-                }
-                if acc.region == region || !has_active_assets(st, acc.entity_id) {
                     acc.asset_regions.retain(|r| *r != region);
                     changed = true;
                 }
@@ -720,14 +694,13 @@ impl Hub {
             }
             tokio::select! {
                 _ = stop.changed() => return,
-                _ = tokio::time::sleep(Duration::from_secs(6 * 3600)) => self.refresh_profiles().await,
+                _ = tokio::time::sleep(Duration::from_secs(30 * 60)) => self.refresh_profiles().await,
             }
         }
     }
 
     pub async fn refresh_meta(self: &Arc<Self>) -> bool {
-        let (ports, ports_ok) = self.api.ports().await;
-        let names = self.api.region_names().await;
+        let ((ports, ports_ok), names) = tokio::join!(self.api.ports(), self.api.region_names());
         let restart = {
             let mut inner = self.inner.lock().unwrap();
             let mut restart = Vec::new();
@@ -972,6 +945,7 @@ impl Hub {
                         part.merge(&mut next, &data);
                         next.fetched_at = now_micros();
                         next.schema_sig = sig.clone();
+                        next.part_sigs.insert(part.name.to_string(), sig.clone());
                         next.parts.insert(part.name.to_string(), next.fetched_at);
                         if let Err(e) = save_static_cache(&cache_path, &next) {
                             self.log(2, format!("static cache save failed: {e}"));
@@ -1332,6 +1306,11 @@ pub fn save_static_cache(path: &Path, s: &StaticData) -> Result<(), String> {
     let mut root = serde_json::Map::new();
     root.insert("fetched_at".into(), serde_json::json!(s.fetched_at));
     root.insert("schema_sig".into(), serde_json::json!(s.schema_sig));
+    let mut part_sigs = serde_json::Map::new();
+    for (k, v) in &s.part_sigs {
+        part_sigs.insert(k.clone(), serde_json::json!(v));
+    }
+    root.insert("part_sigs".into(), serde_json::Value::Object(part_sigs));
     let mut parts = serde_json::Map::new();
     for (k, v) in &s.parts {
         parts.insert(k.clone(), serde_json::json!(v));
@@ -1435,6 +1414,3 @@ pub fn save_static_cache(path: &Path, s: &StaticData) -> Result<(), String> {
     std::fs::write(&tmp, text).map_err(|e| format!("static write: {e}"))?;
     std::fs::rename(&tmp, path).map_err(|e| format!("static rename: {e}"))
 }
-
-#[allow(dead_code)]
-fn _unused(_: Weak<Hub>, _: &Connection, _: &ServerMessage, _: &[TableRows], _: Batch) {}

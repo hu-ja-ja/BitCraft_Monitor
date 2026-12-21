@@ -1,7 +1,7 @@
 [tools]
 go = "1.27.5"
 mr-boxington = "2.5.1"
-rust = { version = "1.100.1", targets = ["x86_64-pc-windows-msvc"], components = ["clippy", "rustfmt"], mr_boxington = true }
+rust = { version = "1.100.1", targets = ["x86_64-pc-windows-msvc"], components = ["clippy", "rustfmt", "rust-src"], mr_boxington = true }
 
 [tasks.dev]
 description = "Run the app with live reload"
@@ -32,13 +32,17 @@ description = "Test the release script checks"
 run = "pwsh -NoProfile -File scripts/release.test.ps1"
 
 [tasks.fmt]
-description = "Format Go code"
-run = "go fmt ./..."
+description = "Format Go and Rust code"
+run = [
+  "go fmt ./...",
+  "cargo fmt --manifest-path internal/backend/rust/Cargo.toml",
+]
 
 [tasks.lint]
 description = "Vet and lint Go and Rust code"
 run = [
   "go vet ./...",
+  "cargo fmt --manifest-path internal/backend/rust/Cargo.toml --check",
   "cargo clippy --manifest-path internal/backend/rust/Cargo.toml --target x86_64-pc-windows-msvc -- -D warnings",
 ]
 

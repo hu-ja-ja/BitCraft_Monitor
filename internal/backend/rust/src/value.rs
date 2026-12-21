@@ -7,7 +7,6 @@ pub type Row = Val;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Val {
-    Null,
     Bool(bool),
     Int(i64),
     UInt(u64),
@@ -42,13 +41,6 @@ impl Val {
     pub fn as_str(&self) -> Option<&str> {
         match self {
             Val::Str(s) => Some(s),
-            _ => None,
-        }
-    }
-
-    pub fn as_bool(&self) -> Option<bool> {
-        match self {
-            Val::Bool(b) => Some(*b),
             _ => None,
         }
     }
@@ -100,11 +92,6 @@ pub fn enum_index(v: Option<&Val>) -> Option<i64> {
     to_i64(Some(tag))
 }
 
-pub fn enum_payload(v: Option<&Val>) -> Option<&Val> {
-    let arr = v?.as_array()?;
-    arr.get(1)
-}
-
 /// option_value reads SpacetimeDB's Option encoding, [variant, payload],
 /// where variant 0 is some.
 pub fn option_value(v: Option<&Val>) -> Option<&Val> {
@@ -128,18 +115,6 @@ pub fn timestamp_micros(v: Option<&Val>) -> Option<i64> {
         Val::Int(i) => Some(*i),
         Val::UInt(u) => Some(*u as i64),
         Val::Array(a) if a.len() == 1 => to_u64(a.first()).map(|u| u as i64),
-        _ => None,
-    }
-}
-
-pub fn duration_micros(v: Option<&Val>) -> Option<i64> {
-    match v? {
-        Val::Object(m) => {
-            let n = m.get("__time_duration_micros__")?;
-            to_i64(Some(n))
-        }
-        Val::Int(i) => Some(*i),
-        Val::UInt(u) => i64::try_from(*u).ok(),
         _ => None,
     }
 }
@@ -172,8 +147,4 @@ pub fn identity_string(v: Option<&Val>) -> Option<String> {
         return None;
     }
     Some(format!("0x{s}"))
-}
-
-pub fn micros_to_time_string(micros: i64) -> String {
-    format!("{micros}")
 }

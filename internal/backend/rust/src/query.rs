@@ -28,6 +28,7 @@ pub enum ClientEvent {
         tables: Vec<TableUpdate>,
     },
     Removed {
+        #[allow(dead_code)]
         key: String,
         tables: Vec<TableUpdate>,
     },
@@ -121,10 +122,11 @@ impl QueryState {
             if self.failed.get(key) == Some(queries) {
                 continue;
             }
-            let existing = self
-                .by_key
-                .get(key)
-                .and_then(|sid| self.sets.get(sid).map(|entry| (entry.queries.clone(), entry.applied, entry.retiring)));
+            let existing = self.by_key.get(key).and_then(|sid| {
+                self.sets
+                    .get(sid)
+                    .map(|entry| (entry.queries.clone(), entry.applied, entry.retiring))
+            });
             if let Some((old_queries, applied, retiring)) = existing {
                 if retiring || old_queries == *queries {
                     continue;
@@ -205,9 +207,7 @@ impl QueryState {
             ServerMessage::Other(255) => Ok((Vec::new(), Some(ClientEvent::Ping))),
             ServerMessage::Other(_) => Ok((Vec::new(), None)),
             ServerMessage::SubscribeApplied {
-                query_set_id,
-                rows,
-                ..
+                query_set_id, rows, ..
             } => Ok(self.on_subscribe_applied(query_set_id, rows)),
             ServerMessage::UnsubscribeApplied { query_set_id, .. } => {
                 Ok((Vec::new(), self.on_unsubscribe_applied(query_set_id)))
@@ -408,11 +408,13 @@ impl QueryState {
                 }
                 for row in &t.inserts {
                     if let Some(key) = row_key_string(&t.table, row) {
-                        entry
-                            .rows
-                            .entry(t.table.clone())
-                            .or_default()
-                            .insert(key, OwnedRow { seq, row: row.clone() });
+                        entry.rows.entry(t.table.clone()).or_default().insert(
+                            key,
+                            OwnedRow {
+                                seq,
+                                row: row.clone(),
+                            },
+                        );
                     }
                 }
             }
@@ -488,9 +490,7 @@ impl QueryState {
             };
             let better = match best {
                 None => true,
-                Some((seq, sid, _)) => {
-                    owned.seq > seq || (owned.seq == seq && *set_id < sid)
-                }
+                Some((seq, sid, _)) => owned.seq > seq || (owned.seq == seq && *set_id < sid),
             };
             if better {
                 best = Some((owned.seq, *set_id, &owned.row));
@@ -505,10 +505,7 @@ impl QueryState {
     ) -> HashMap<(String, String), Option<Row>> {
         let mut out = HashMap::with_capacity(keys.len());
         for (table, key) in keys {
-            out.insert(
-                (table.clone(), key.clone()),
-                self.aggregate_row(table, key),
-            );
+            out.insert((table.clone(), key.clone()), self.aggregate_row(table, key));
         }
         out
     }
@@ -644,10 +641,7 @@ impl QueryClient {
                     self.conn.subscribe(request_id, set_id, &queries).await?;
                     subscribed += 1;
                 }
-                SendOp::Unsubscribe {
-                    request_id,
-                    set_id,
-                } => {
+                SendOp::Unsubscribe { request_id, set_id } => {
                     self.conn.unsubscribe(request_id, set_id).await?;
                 }
             }
@@ -674,10 +668,9 @@ impl QueryClient {
                     set_id,
                     queries,
                 } => self.conn.subscribe(request_id, set_id, &queries).await?,
-                SendOp::Unsubscribe {
-                    request_id,
-                    set_id,
-                } => self.conn.unsubscribe(request_id, set_id).await?,
+                SendOp::Unsubscribe { request_id, set_id } => {
+                    self.conn.unsubscribe(request_id, set_id).await?
+                }
             }
         }
         Ok(())
@@ -1048,11 +1041,17 @@ mod tests {
         let mut st = QueryState::new();
         let ids_set = subscribe_ids(&st.reconcile(&desired(&[
             ("translations", "SELECT * FROM translation_corrections"),
-            ("region:0x01", "SELECT * FROM user_region_state WHERE identity = 0x01"),
+            (
+                "region:0x01",
+                "SELECT * FROM user_region_state WHERE identity = 0x01",
+            ),
         ])));
         st.on_message(applied(
             ids_set[0],
-            vec![("translation_corrections", vec![obj(&[("id", Val::UInt(7)), ("v", Val::UInt(1))])])],
+            vec![(
+                "translation_corrections",
+                vec![obj(&[("id", Val::UInt(7)), ("v", Val::UInt(1))])],
+            )],
         ))
         .unwrap();
         st.on_message(applied(

@@ -2,7 +2,7 @@
 //! from the Go backend.
 
 use crate::model::*;
-use crate::value::{row_id, row_key, timestamp_micros, to_f64, to_i64, to_u64, Row};
+use crate::value::{row_key, timestamp_micros, Row};
 use std::collections::{HashMap, HashSet};
 
 pub const MOVE_TOLERANCE: f64 = 500.0;
@@ -53,7 +53,6 @@ pub struct StickyWork {
 
 #[derive(Clone, Debug)]
 pub struct StickyEntry {
-    pub account: u64,
     pub work: StickyWork,
 }
 
@@ -644,13 +643,14 @@ impl Store {
         self.sticky.get(&account).cloned()
     }
 
+    pub fn has_sticky(&self, account: u64) -> bool {
+        self.sticky.contains_key(&account)
+    }
+
     pub fn sticky_entries(&self) -> Vec<StickyEntry> {
         self.sticky
-            .iter()
-            .map(|(&account, work)| StickyEntry {
-                account,
-                work: work.clone(),
-            })
+            .values()
+            .map(|work| StickyEntry { work: work.clone() })
             .collect()
     }
 
@@ -883,19 +883,4 @@ pub fn now_micros() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_micros() as i64)
         .unwrap_or(0)
-}
-
-// Keep imports used by ported helpers available.
-#[allow(dead_code)]
-fn _keep(_: fn(Option<&crate::value::Val>) -> Option<u64>) {}
-#[allow(dead_code)]
-fn _keep2() {
-    let _ = (
-        row_id,
-        schedule_at_micros,
-        to_f64,
-        to_i64,
-        to_u64,
-        MOVE_TOLERANCE,
-    );
 }

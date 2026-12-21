@@ -1,6 +1,6 @@
 //! Static game data model, localization, catalog generation and fetch/parse.
 
-use crate::value::{enum_index, option_value, to_bool, to_f64, to_i64, to_u64, Row, Val};
+use crate::value::{enum_index, option_value, to_bool, to_f64, to_i64, Val};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -64,6 +64,7 @@ pub struct StaticData {
     pub fetched_at: i64,
     pub schema_sig: String,
     pub parts: HashMap<String, i64>,
+    pub part_sigs: HashMap<String, String>,
     pub recipes: HashMap<i64, Recipe>,
     pub items: HashMap<i64, String>,
     pub cargo: HashMap<i64, String>,
@@ -378,25 +379,6 @@ pub fn gypsite_pits() -> &'static HashMap<i64, i64> {
 }
 
 // The active-inactive mapping above must match spawns.go exactly.
-pub fn gypsite_tiers() -> &'static HashMap<i64, i64> {
-    use std::sync::OnceLock;
-    static MAP: OnceLock<HashMap<i64, i64>> = OnceLock::new();
-    MAP.get_or_init(|| {
-        HashMap::from([
-            (974225980, 1),
-            (889481955, 2),
-            (640884139, 3),
-            (1999373592, 4),
-            (1644972108, 5),
-            (1324294934, 6),
-            (100197889, 7),
-            (1536772145, 8),
-            (60513246, 9),
-            (1636401484, 10),
-        ])
-    })
-}
-
 pub fn spawn_buildings() -> &'static HashMap<i64, i64> {
     use std::sync::OnceLock;
     static MAP: OnceLock<HashMap<i64, i64>> = OnceLock::new();
@@ -418,17 +400,6 @@ pub fn spawn_buildings() -> &'static HashMap<i64, i64> {
 
 pub const SPAWN_GROUP_GYPSITE: &str = "gypsite_pit";
 pub const SPAWN_GROUP_MUD_HOLE: &str = "mud_hole";
-
-pub fn spawn_group_defaults(group: &str) -> Option<&'static str> {
-    match group {
-        "Geode" => Some("Gem Geodes"),
-        "Magnetic Rock" => Some("Magnetic Rocks"),
-        "Trophy Fish" => Some("Trophy Fish"),
-        SPAWN_GROUP_GYPSITE => Some("Gypsite Pits"),
-        SPAWN_GROUP_MUD_HOLE => Some("Mud Holes"),
-        _ => None,
-    }
-}
 
 pub fn spawn_label_sources(group: &str) -> Option<&'static str> {
     match group {
@@ -521,10 +492,6 @@ impl StaticData {
         self.placeables.get(&id).cloned().unwrap_or_default()
     }
 
-    pub fn placeable_expires(&self, id: i64) -> bool {
-        matches!(self.placeable_growth.get(&id), Some(false))
-    }
-
     pub fn construction(&self, id: i64) -> Option<&Construction> {
         self.constructions.get(&id)
     }
@@ -584,18 +551,6 @@ impl StaticData {
             .filter(|s| !s.is_empty())
             .unwrap_or_else(|| "Other".to_string());
         Some(("placeable".into(), id, group))
-    }
-
-    pub fn spawn_group_name(&self, group: &str) -> String {
-        if let Some(label) = self.spawn_group_labels.get(group) {
-            if !label.is_empty() {
-                return label.clone();
-            }
-        }
-        if let Some(label) = spawn_group_defaults(group) {
-            return label.to_string();
-        }
-        group.to_string()
     }
 
     pub fn localized(&self, tr: &dyn Fn(&str) -> String) -> StaticData {
@@ -1021,8 +976,4 @@ pub fn growth_replaces(v: Option<&Val>) -> bool {
         }
     }
     false
-}
-#[allow(dead_code)]
-fn _unused(_: &Row, _: fn(Option<&Val>) -> Option<u64>) {
-    let _ = to_u64;
 }

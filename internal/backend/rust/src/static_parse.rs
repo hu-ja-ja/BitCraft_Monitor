@@ -9,8 +9,7 @@ use crate::mygo::{
 use crate::protocol::{subscribe_url, Connection, ServerMessage, TableRows};
 use crate::schema::Schema;
 use crate::store::now_micros;
-use crate::value::{enum_index, option_value, to_bool, to_f64, to_i64, Row};
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::path::Path;
 use std::time::Duration;
 
@@ -167,9 +166,16 @@ pub fn static_stale_parts(
             continue;
         }
         if let Some(sig) = schema_sig {
-            if !sig.is_empty() && s.schema_sig != sig {
-                out.push(part);
-                continue;
+            if !sig.is_empty() {
+                let part_sig = s
+                    .part_sigs
+                    .get(part.name)
+                    .map(String::as_str)
+                    .unwrap_or(s.schema_sig.as_str());
+                if !part_sig.is_empty() && part_sig != sig {
+                    out.push(part);
+                    continue;
+                }
             }
         }
         let at = s
@@ -482,9 +488,7 @@ where
             .map_err(|_| "static snapshot timed out".to_string())??;
         match msg {
             ServerMessage::SubscribeApplied {
-                query_set_id,
-                rows,
-                ..
+                query_set_id, rows, ..
             } => {
                 let Some(part) = pending.remove(&query_set_id) else {
                     continue;
@@ -527,6 +531,13 @@ pub fn load_static_cache(path: &Path) -> Option<StaticData> {
     if let Some(m) = v.get("parts").and_then(|v| v.as_object()) {
         for (k, t) in m {
             s.parts.insert(k.clone(), parse_time_field(Some(t)));
+        }
+    }
+    if let Some(m) = v.get("part_sigs").and_then(|v| v.as_object()) {
+        for (k, sig) in m {
+            if let Some(sig) = sig.as_str() {
+                s.part_sigs.insert(k.clone(), sig.to_string());
+            }
         }
     }
     if s.parts.is_empty() && s.fetched_at > 0 {
@@ -999,15 +1010,92 @@ fn id_names(map: &HashMap<i64, String>) -> Vec<IDName> {
         .collect()
 }
 
-#[allow(dead_code)]
-fn _unused(_: fn(Option<&crate::value::Val>) -> Option<i64>, _: &Row, _: &HashSet<i64>) {
-    let _ = (enum_index, option_value, to_bool, to_f64, to_i64);
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::value::Val;
+
+    fn complete_static() -> StaticData {
+        let mut s = StaticData::new();
+        s.fetched_at = 1_000_000;
+        s.items.insert(1, "A".into());
+        s.cargo.insert(1, "C".into());
+        s.buildings.insert(1, "B".into());
+        s.placeables.insert(1, "P".into());
+        s.placeable_tags.insert(1, "T".into());
+        s.placeable_tiers.insert(1, 1);
+        s.placeable_growth.insert(1, true);
+        s.resources.insert(
+            1,
+            ResourceInfo {
+                name: "R".into(),
+                max_health: 1.0,
+            },
+        );
+        s.buffs.insert(
+            1,
+            BuffInfo {
+                name: "Buff".into(),
+                raw_name: "Buff".into(),
+                category: "food".into(),
+                ..Default::default()
+            },
+        );
+        s.stat_names.insert(1, "S".into());
+        s.constructions.insert(
+            1,
+            Construction {
+                name: "C".into(),
+                actions: 1,
+                building_id: 1,
+            },
+        );
+        s.terraforms.insert(1, 1);
+        s.recipes.insert(
+            1,
+            Recipe {
+                id: 1,
+                name: "R".into(),
+                ..Default::default()
+            },
+        );
+        s.spawn_placeables.insert(1);
+        s.buff_origins.insert(
+            1,
+            vec![BuffOrigin {
+                kind: "food".into(),
+                id: 1,
+                ..Default::default()
+            }],
+        );
+        s
+    }
+
+    #[test]
+    fn stale_parts_use_per_part_schema_signatures() {
+        let now = 1_000_001;
+        let mut s = complete_static();
+        s.schema_sig = "new".into();
+        for part in STATIC_PARTS {
+            s.part_sigs.insert(part.name.into(), "new".into());
+        }
+        assert!(static_stale_parts(Some(&s), now, Some("new")).is_empty());
+
+        s.part_sigs.insert("recipes".into(), "old".into());
+        let stale = static_stale_parts(Some(&s), now, Some("new"));
+        assert_eq!(
+            stale.iter().map(|p| p.name).collect::<Vec<_>>(),
+            vec!["recipes"]
+        );
+
+        // Caches written before per-part signatures fall back to schema_sig.
+        s.part_sigs.clear();
+        s.schema_sig = "old".into();
+        assert_eq!(
+            static_stale_parts(Some(&s), now, Some("new")).len(),
+            STATIC_PARTS.len()
+        );
+    }
 
     fn obj(pairs: &[(&str, Val)]) -> Val {
         let mut m = HashMap::new();

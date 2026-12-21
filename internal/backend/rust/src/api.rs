@@ -74,11 +74,7 @@ impl Api {
         let status = resp.status();
         let text = resp.text().await.map_err(|e| format!("{path}: {e}"))?;
         if !status.is_success() {
-            let mut msg = text.trim().to_string();
-            if msg.len() > 200 {
-                msg.truncate(200);
-            }
-            return Err(format!("{path}: {status} {msg}"));
+            return Err(format!("{path}: {status} {}", error_excerpt(&text)));
         }
         serde_json::from_str(&text).map_err(|e| format!("{path}: {e}"))
     }
@@ -326,5 +322,21 @@ fn parse_i64(v: &serde_json::Value) -> Option<i64> {
         serde_json::Value::Number(n) => n.as_i64().or_else(|| n.as_u64().map(|u| u as i64)),
         serde_json::Value::String(s) => s.trim().parse::<i64>().ok(),
         _ => None,
+    }
+}
+
+/// Trims a relay error body to a short, char-safe excerpt.
+fn error_excerpt(text: &str) -> String {
+    text.trim().chars().take(200).collect()
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn error_excerpt_truncates_on_char_boundary() {
+        let long = "あ".repeat(300);
+        let excerpt = super::error_excerpt(&long);
+        assert_eq!(excerpt.chars().count(), 200);
+        assert_eq!(super::error_excerpt("  short  "), "short");
     }
 }
