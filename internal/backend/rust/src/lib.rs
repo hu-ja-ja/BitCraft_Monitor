@@ -424,18 +424,45 @@ mod tests {
                     .find(|s| s.entity_id == a.entity_id)
                     .map(|s| s.asset_regions.clone())
                     .unwrap_or_default();
+                let current = match &a.current {
+                    Some(c) => format!(
+                        "type={} value={:.0}/{:.0}",
+                        c.action_type, c.value, c.max
+                    ),
+                    None => "none".to_string(),
+                };
                 eprintln!(
-                    "account {} id={} region={} asset_regions={:?} online={} current={} passive={} placeables={} buffs={}",
+                    "account {} id={} region={} asset_regions={:?} online={} current=[{}] passive={} placeables={} buffs={}",
                     a.username,
                     a.entity_id,
                     a.region,
                     extra,
                     a.online,
-                    a.current.as_ref().map(|c| c.action_type).unwrap_or(0),
+                    current,
                     a.passive.len(),
                     a.placeables.len(),
                     a.buffs.len()
                 );
+            }
+            {
+                let regions: Vec<(i64, Arc<crate::region::RegionShared>)> = {
+                    let inner = hub.inner.lock().unwrap();
+                    inner.regions.iter().map(|(r, reg)| (*r, reg.clone())).collect()
+                };
+                for a in &snap.accounts {
+                    let Some(c) = &a.current else { continue };
+                    let Some((_, reg)) = regions.iter().find(|(r, _)| *r == a.region) else {
+                        continue;
+                    };
+                    let inner = reg.inner.lock().unwrap();
+                    let craft_project = inner.store.craft_project(a.entity_id);
+                    if c.action_type == crate::model::ACTION_CRAFT {
+                        eprintln!(
+                            "craft owner={} target={} recipe={} value={:.0}/{:.0} craft_project={:?}",
+                            a.entity_id, c.target, c.recipe_id, c.value, c.max, craft_project
+                        );
+                    }
+                }
             }
             eprintln!("=== traffic setup (initial sync, before reset) ===");
             eprintln!("{}", hub.traffic.report());

@@ -17,6 +17,8 @@ pub const PASSIVE_COMPLETE: i64 = 2;
 
 pub const MAX_SATIATION_STAT: usize = 51;
 
+pub const RECENT_CRAFT_MICROS: i64 = 2 * 60 * 1_000_000;
+
 pub fn is_work_action(action: i64) -> bool {
     matches!(
         action,

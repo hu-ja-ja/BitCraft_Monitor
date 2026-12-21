@@ -9,7 +9,7 @@ use crate::protocol::{is_decode_error, subscribe_url, Connection, ServerMessage,
 use crate::query::{ClientEvent, QueryClient};
 use crate::store::{Batch, Store, TableUpdate};
 use crate::value::to_u64;
-use std::collections::{BTreeMap, HashMap, HashSet};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
 use std::time::{Duration, Instant};
@@ -116,6 +116,7 @@ impl RegionShared {
             return BTreeMap::new();
         };
         let f = hub.fetch_options();
+        let now = hub.server_now();
         let inner = self.inner.lock().unwrap();
         region_desired(
             &inner.accounts,
@@ -123,6 +124,7 @@ impl RegionShared {
             &inner.store,
             &f,
             base_only,
+            now,
         )
     }
 }
@@ -164,6 +166,7 @@ fn region_desired(
     store: &Store,
     f: &Fetch,
     base_only: bool,
+    now: i64,
 ) -> BTreeMap<String, Vec<String>> {
     let mut desired: BTreeMap<String, Vec<String>> = BTreeMap::new();
     let mut ids: Vec<u64> = accounts.iter().map(|a| a.entity_id).collect();
@@ -271,15 +274,18 @@ fn region_desired(
     }
 
     let tracked: HashSet<u64> = ids.iter().copied().collect();
+    let craft_filters = if f.current {
+        craft_filters_by_building(store, &tracked, now)
+    } else {
+        BTreeMap::new()
+    };
     if f.passive || f.current {
         for id in building_ids_for(store, &tracked, f) {
             let mut queries = vec![format!(
                 "SELECT * FROM building_state WHERE entity_id = {id}"
             )];
             if f.current {
-                queries.push(format!(
-                    "SELECT * FROM progressive_action_state WHERE building_entity_id = {id}"
-                ));
+                queries.push(progressive_query(id, craft_filters.get(&id), &ids));
             }
             desired.insert(format!("building:{id}"), queries);
         }
@@ -312,6 +318,109 @@ fn region_desired(
         }
     }
     desired
+}
+
+#[derive(Default)]
+struct CraftFilter {
+    projects: BTreeSet<u64>,
+    fallback_recipes: BTreeSet<i64>,
+    unrestricted: bool,
+}
+
+fn craft_filters_by_building(
+    store: &Store,
+    tracked: &HashSet<u64>,
+    now: i64,
+) -> BTreeMap<u64, CraftFilter> {
+    let mut out: BTreeMap<u64, CraftFilter> = BTreeMap::new();
+    let mut add_filter = |owner: u64, building: u64, recipe: Option<i64>| {
+        let entry = out.entry(building).or_default();
+        let Some(recipe) = recipe.filter(|r| *r >= 0) else {
+            entry.unrestricted = true;
+            return;
+        };
+        if let Some(project) = store.craft_project(owner) {
+            if store
+                .row("progressive_action_state", project)
+                .map(|p| project_matches(p, building, recipe))
+                .unwrap_or(false)
+            {
+                entry.projects.insert(project);
+                return;
+            }
+        }
+        entry.fallback_recipes.insert(recipe);
+    };
+    let mut include = |row: &crate::value::Row| {
+        if !is_craft_action(Some(row)) {
+            return;
+        }
+        let Some(owner) = to_u64(row.get("entity_id")) else {
+            return;
+        };
+        if !tracked.contains(&owner) {
+            return;
+        }
+        let Some(building) =
+            crate::value::option_value(row.get("target")).and_then(|v| to_u64(Some(v)))
+        else {
+            return;
+        };
+        let recipe = crate::value::option_value(row.get("recipe_id"))
+            .and_then(|v| crate::value::to_i64(Some(v)));
+        add_filter(owner, building, recipe);
+    };
+    for row in store.iter_rows("player_action_state") {
+        include(row);
+    }
+    for e in store.sticky_entries() {
+        include(&e.work.row);
+    }
+    for (&owner, c) in &store.last_craft {
+        if !tracked.contains(&owner) || now - c.at_micros >= RECENT_CRAFT_MICROS {
+            continue;
+        }
+        add_filter(owner, c.building, Some(c.recipe));
+    }
+    out
+}
+
+fn progressive_query(building: u64, filter: Option<&CraftFilter>, owners: &[u64]) -> String {
+    let Some(filter) = filter else {
+        let conditions: Vec<String> = owners
+            .iter()
+            .map(|owner| format!("owner_entity_id = {owner}"))
+            .collect();
+        return progressive_query_conditions(building, &conditions);
+    };
+    if filter.unrestricted {
+        return format!(
+            "SELECT * FROM progressive_action_state WHERE building_entity_id = {building}"
+        );
+    }
+    let mut conditions = Vec::new();
+    for project in &filter.projects {
+        conditions.push(format!("entity_id = {project}"));
+    }
+    for recipe in &filter.fallback_recipes {
+        conditions.push(format!("recipe_id = {recipe}"));
+    }
+    for owner in owners {
+        conditions.push(format!("owner_entity_id = {owner}"));
+    }
+    progressive_query_conditions(building, &conditions)
+}
+
+fn progressive_query_conditions(building: u64, conditions: &[String]) -> String {
+    if conditions.is_empty() {
+        return format!(
+            "SELECT * FROM progressive_action_state WHERE building_entity_id = {building}"
+        );
+    }
+    format!(
+        "SELECT * FROM progressive_action_state WHERE building_entity_id = {building} AND ({})",
+        conditions.join(" OR ")
+    )
 }
 
 fn building_ids_for(store: &Store, tracked: &HashSet<u64>, f: &Fetch) -> Vec<u64> {
@@ -1244,7 +1353,7 @@ mod tests {
     fn base_queries_split_player_assets_and_spawns() {
         let accounts = vec![account(1), account(2)];
         let live: HashSet<u64> = [1].into_iter().collect();
-        let desired = region_desired(&accounts, Some(&live), &Store::new(), &all_fetch(), true);
+        let desired = region_desired(&accounts, Some(&live), &Store::new(), &all_fetch(), true, 0);
         let player = desired.get("player:1").expect("live player set");
         assert!(player.iter().any(|q| q.contains("FROM player_state")));
         assert!(player
@@ -1274,7 +1383,7 @@ mod tests {
         let mut f = all_fetch();
         f.spawns = false;
         f.health = false;
-        let desired = region_desired(&accounts, Some(&live), &Store::new(), &f, true);
+        let desired = region_desired(&accounts, Some(&live), &Store::new(), &f, true, 0);
         assert!(!desired.contains_key("spawns"));
         assert!(desired["player:1"]
             .iter()
@@ -1399,7 +1508,7 @@ mod tests {
             ),
         ]);
 
-        let desired = region_desired(&accounts, Some(&live), &store, &all_fetch(), false);
+        let desired = region_desired(&accounts, Some(&live), &store, &all_fetch(), false, 0);
         let timers = desired.get("placeable-timers:1").expect("owner 1 timers");
         assert_eq!(
             timers[0],
@@ -1408,18 +1517,33 @@ mod tests {
         assert!(desired.get("placeable-timers:2").unwrap()[0].contains("entity_id = 12"));
         let b20 = desired.get("building:20").expect("passive building");
         assert!(b20.iter().any(|q| q.contains("building_state")));
-        assert!(b20.iter().any(|q| q.contains("progressive_action_state")));
+        let b20_progressive = b20
+            .iter()
+            .find(|q| q.contains("progressive_action_state"))
+            .unwrap();
+        assert!(b20_progressive.contains("building_entity_id = 20"));
+        assert!(b20_progressive.contains("owner_entity_id = 1"));
+        assert!(b20_progressive.contains("owner_entity_id = 2"));
+        assert!(!b20_progressive.contains("recipe_id"));
         let b40 = desired.get("building:40").expect("craft target building");
         assert!(b40
             .iter()
             .any(|q| q.contains("building_state WHERE entity_id = 40")));
+        let b40_progressive = b40
+            .iter()
+            .find(|q| q.contains("progressive_action_state"))
+            .unwrap();
+        assert!(b40_progressive.contains("building_entity_id = 40"));
+        assert!(b40_progressive.contains("recipe_id = 5"));
+        assert!(b40_progressive.contains("owner_entity_id = 1"));
+        assert!(b40_progressive.contains("owner_entity_id = 2"));
         let target = desired.get("target:extract:30").expect("extract target");
         assert!(target.iter().any(|q| q.contains("resource_health_state")));
         assert!(target.iter().any(|q| q.contains("resource_state")));
 
         let mut f = all_fetch();
         f.current = false;
-        let desired = region_desired(&accounts, Some(&live), &store, &f, false);
+        let desired = region_desired(&accounts, Some(&live), &store, &f, false, 0);
         assert!(!desired.keys().any(|k| k.starts_with("target:")));
         assert!(!desired.contains_key("building:40"));
         let b20 = desired.get("building:20").expect("passive building");
@@ -1429,11 +1553,154 @@ mod tests {
 
         let mut f = all_fetch();
         f.placeables = false;
-        let desired = region_desired(&accounts, Some(&live), &store, &f, false);
+        let desired = region_desired(&accounts, Some(&live), &store, &f, false, 0);
         assert!(!desired.keys().any(|k| k.starts_with("placeable-timers:")));
         assert!(desired["assets:1"]
             .iter()
             .all(|q| !q.contains("placeable_state")));
+    }
+
+    #[test]
+    fn progressive_query_uses_craft_project_and_falls_back_to_recipe() {
+        let accounts = vec![account(1), account(2)];
+        let live: HashSet<u64> = [1, 2].into_iter().collect();
+        let craft = |auto_id: u64, owner: u64| {
+            row(&[
+                ("auto_id", Val::UInt(auto_id)),
+                ("entity_id", Val::UInt(owner)),
+                ("action_type", enum_val(ACTION_CRAFT)),
+                ("target", some_val(40)),
+                ("recipe_id", some_val(5)),
+            ])
+        };
+        let project = |id: u64| {
+            row(&[
+                ("entity_id", Val::UInt(id)),
+                ("owner_entity_id", Val::UInt(999)),
+                ("building_entity_id", Val::UInt(40)),
+                ("recipe_id", Val::Int(5)),
+            ])
+        };
+        let mut store = store_with(&[("player_action_state", vec![craft(1, 1), craft(2, 2)])]);
+        let desired = region_desired(&accounts, Some(&live), &store, &all_fetch(), false, 0);
+        let b40 = desired.get("building:40").unwrap();
+        let q = b40
+            .iter()
+            .find(|q| q.contains("progressive_action_state"))
+            .unwrap();
+        assert!(q.contains("recipe_id = 5"));
+        assert!(!q.contains("entity_id = 50"));
+        assert!(!q.contains("entity_id = 51"));
+
+        store.Apply(&Batch {
+            tables: vec![TableUpdate {
+                table: "progressive_action_state".into(),
+                inserts: vec![project(50), project(51)],
+                deletes: Vec::new(),
+                events: Vec::new(),
+            }],
+            at_micros: 1,
+        });
+        store.note_craft_event(&[row(&[
+            ("actor_entity_id", Val::UInt(1)),
+            ("target_entity_id", Val::UInt(50)),
+        ])]);
+        let desired = region_desired(&accounts, Some(&live), &store, &all_fetch(), false, 0);
+        let b40 = desired.get("building:40").unwrap();
+        let q = b40
+            .iter()
+            .find(|q| q.contains("progressive_action_state"))
+            .unwrap();
+        assert!(q.contains("entity_id = 50"));
+        assert!(
+            q.contains("recipe_id = 5"),
+            "unknown actor keeps recipe filter"
+        );
+        assert!(!q.contains("entity_id = 51"));
+
+        store.note_craft_event(&[row(&[
+            ("actor_entity_id", Val::UInt(2)),
+            ("target_entity_id", Val::UInt(51)),
+        ])]);
+        let desired = region_desired(&accounts, Some(&live), &store, &all_fetch(), false, 0);
+        let b40 = desired.get("building:40").unwrap();
+        let q = b40
+            .iter()
+            .find(|q| q.contains("progressive_action_state"))
+            .unwrap();
+        assert!(q.contains("entity_id = 50"));
+        assert!(q.contains("entity_id = 51"));
+        assert!(!q.contains("recipe_id"));
+    }
+
+    #[test]
+    fn progressive_query_keeps_recent_craft_after_action_ends() {
+        let accounts = vec![account(1), account(2)];
+        let live: HashSet<u64> = [1, 2].into_iter().collect();
+        let craft = |auto_id: u64, owner: u64, recipe: u64| {
+            row(&[
+                ("auto_id", Val::UInt(auto_id)),
+                ("entity_id", Val::UInt(owner)),
+                ("action_type", enum_val(ACTION_CRAFT)),
+                ("target", some_val(40)),
+                ("recipe_id", some_val(recipe)),
+            ])
+        };
+        let project = row(&[
+            ("entity_id", Val::UInt(51)),
+            ("owner_entity_id", Val::UInt(999)),
+            ("building_entity_id", Val::UInt(40)),
+            ("recipe_id", Val::Int(5)),
+        ]);
+        let mut store =
+            store_with(&[("player_action_state", vec![craft(1, 1, 5), craft(2, 2, 6)])]);
+        store.Apply(&Batch {
+            tables: vec![TableUpdate {
+                table: "progressive_action_state".into(),
+                inserts: vec![project],
+                deletes: Vec::new(),
+                events: Vec::new(),
+            }],
+            at_micros: 10,
+        });
+        store.note_craft_event(&[row(&[
+            ("actor_entity_id", Val::UInt(1)),
+            ("target_entity_id", Val::UInt(51)),
+        ])]);
+        store.Apply(&Batch {
+            tables: vec![TableUpdate {
+                table: "player_action_state".into(),
+                inserts: Vec::new(),
+                deletes: vec![craft(1, 1, 5)],
+                events: Vec::new(),
+            }],
+            at_micros: 1_000,
+        });
+        store.drop_sticky(1);
+
+        let desired = region_desired(&accounts, Some(&live), &store, &all_fetch(), false, 1_001);
+        let b40 = desired.get("building:40").unwrap();
+        let q = b40
+            .iter()
+            .find(|q| q.contains("progressive_action_state"))
+            .unwrap();
+        assert!(q.contains("entity_id = 51"));
+
+        let desired = region_desired(
+            &accounts,
+            Some(&live),
+            &store,
+            &all_fetch(),
+            false,
+            1_000 + RECENT_CRAFT_MICROS,
+        );
+        let b40 = desired.get("building:40").unwrap();
+        let q = b40
+            .iter()
+            .find(|q| q.contains("progressive_action_state"))
+            .unwrap();
+        assert!(!q.contains("entity_id = 51"));
+        assert!(!q.contains("recipe_id = 5"));
     }
 
     #[tokio::test]

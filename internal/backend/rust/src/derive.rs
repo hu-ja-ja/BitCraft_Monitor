@@ -1503,7 +1503,7 @@ fn project_workers(
         if let Some(c) = st.last_craft(*id) {
             if c.building == building
                 && c.recipe == recipe
-                && now - c.at_micros < 2 * 60 * 1_000_000
+                && now - c.at_micros < RECENT_CRAFT_MICROS
             {
                 candidates.insert(*id);
             }
