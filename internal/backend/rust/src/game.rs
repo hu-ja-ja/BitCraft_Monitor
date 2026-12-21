@@ -62,6 +62,7 @@ pub struct BuffInfo {
 #[derive(Clone, Debug, Default)]
 pub struct StaticData {
     pub fetched_at: i64,
+    pub schema_sig: String,
     pub parts: HashMap<String, i64>,
     pub recipes: HashMap<i64, Recipe>,
     pub items: HashMap<i64, String>,

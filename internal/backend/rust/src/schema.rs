@@ -120,6 +120,98 @@ impl Schema {
         }
         cur
     }
+
+    /// Stable structural signature independent of region-specific type refs.
+    pub fn signature(&self) -> String {
+        let mut sig = SchemaSig(0xcbf29ce484222325);
+        let mut tables: Vec<&TableSchema> = self.tables.values().collect();
+        tables.sort_by(|a, b| a.name.cmp(&b.name));
+        for table in tables {
+            sig.str(&table.name);
+            sig.u64(table.pk.map(|v| v as u64).unwrap_or(u64::MAX));
+            sig.u64(table.columns.len() as u64);
+            for column in &table.columns {
+                sig.str(column);
+            }
+            if let Some(ty) = self.table_type(&table.name) {
+                sig.ty(self, ty, 0);
+            }
+        }
+        format!("{:016x}", sig.0)
+    }
+}
+
+struct SchemaSig(u64);
+
+impl SchemaSig {
+    fn byte(&mut self, b: u8) {
+        self.0 ^= b as u64;
+        self.0 = self.0.wrapping_mul(0x100000001b3);
+    }
+
+    fn u64(&mut self, value: u64) {
+        for b in value.to_le_bytes() {
+            self.byte(b);
+        }
+    }
+
+    fn str(&mut self, value: &str) {
+        self.u64(value.len() as u64);
+        for b in value.as_bytes() {
+            self.byte(*b);
+        }
+    }
+
+    fn ty(&mut self, schema: &Schema, ty: &AlgType, depth: u8) {
+        if depth > 16 {
+            self.byte(0xff);
+            return;
+        }
+        match schema.resolve(ty) {
+            AlgType::Bool => self.byte(1),
+            AlgType::String => self.byte(2),
+            AlgType::U8 => self.byte(3),
+            AlgType::U16 => self.byte(4),
+            AlgType::U32 => self.byte(5),
+            AlgType::U64 => self.byte(6),
+            AlgType::U128 => self.byte(7),
+            AlgType::U256 => self.byte(8),
+            AlgType::I8 => self.byte(9),
+            AlgType::I16 => self.byte(10),
+            AlgType::I32 => self.byte(11),
+            AlgType::I64 => self.byte(12),
+            AlgType::I128 => self.byte(13),
+            AlgType::I256 => self.byte(14),
+            AlgType::F32 => self.byte(15),
+            AlgType::F64 => self.byte(16),
+            AlgType::Array(inner) => {
+                self.byte(20);
+                self.ty(schema, inner, depth + 1);
+            }
+            AlgType::Map(key, value) => {
+                self.byte(21);
+                self.ty(schema, key, depth + 1);
+                self.ty(schema, value, depth + 1);
+            }
+            AlgType::Product(elements) => {
+                self.byte(22);
+                self.u64(elements.len() as u64);
+                for (name, inner) in elements {
+                    self.str(name);
+                    self.ty(schema, inner, depth + 1);
+                }
+            }
+            AlgType::Sum(variants) => {
+                self.byte(23);
+                self.u64(variants.len() as u64);
+                for (name, inner) in variants {
+                    self.str(name);
+                    self.ty(schema, inner, depth + 1);
+                }
+            }
+            AlgType::Ref(_) => self.byte(24),
+        }
+    }
 }
 
 fn parse_alg_type(v: &Json) -> Result<AlgType, String> {
@@ -313,3 +405,35 @@ pub async fn load_schema_url(
 pub type DecodedRow = Row;
 #[allow(dead_code)]
 fn _unused(_v: Val) {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn schema_with_column(extra: &str) -> Schema {
+        let mut columns = vec![("entity_id".to_string(), AlgType::U64)];
+        if !extra.is_empty() {
+            columns.push((extra.to_string(), AlgType::String));
+        }
+        Schema {
+            types: vec![AlgType::U64, AlgType::Product(columns.clone())],
+            tables: HashMap::from([(
+                "demo".to_string(),
+                TableSchema {
+                    name: "demo".to_string(),
+                    product_type_ref: 1,
+                    columns: columns.into_iter().map(|(name, _)| name).collect(),
+                    pk: Some(0),
+                },
+            )]),
+        }
+    }
+
+    #[test]
+    fn schema_signature_changes_with_columns() {
+        let a = schema_with_column("");
+        let b = schema_with_column("extra");
+        assert_eq!(a.signature(), a.signature());
+        assert_ne!(a.signature(), b.signature());
+    }
+}

@@ -145,7 +145,13 @@ fn has_buff_families(s: &StaticData) -> bool {
         .all(|b| b.name.is_empty() || !b.raw_name.is_empty())
 }
 
-pub fn static_stale_parts(s: Option<&StaticData>, now: i64) -> Vec<&'static StaticPart> {
+const STATIC_PARTS_MAX_AGE_MICROS: i64 = 7 * 24 * 3600 * 1_000_000;
+
+pub fn static_stale_parts(
+    s: Option<&StaticData>,
+    now: i64,
+    schema_sig: Option<&str>,
+) -> Vec<&'static StaticPart> {
     let mut out = Vec::new();
     for part in STATIC_PARTS {
         let Some(s) = s else {
@@ -155,6 +161,12 @@ pub fn static_stale_parts(s: Option<&StaticData>, now: i64) -> Vec<&'static Stat
         if !part.has(s) {
             out.push(part);
             continue;
+        }
+        if let Some(sig) = schema_sig {
+            if !sig.is_empty() && s.schema_sig != sig {
+                out.push(part);
+                continue;
+            }
         }
         let at = s
             .parts
@@ -166,7 +178,7 @@ pub fn static_stale_parts(s: Option<&StaticData>, now: i64) -> Vec<&'static Stat
                 None
             })
             .unwrap_or(0);
-        if at == 0 || now - at >= 24 * 3600 * 1_000_000 {
+        if at == 0 || now - at >= STATIC_PARTS_MAX_AGE_MICROS {
             out.push(part);
         }
     }
@@ -432,61 +444,68 @@ impl StaticData {
     }
 }
 
-pub async fn fetch_snapshot(
+/// Fetch several static parts over one connection using additive query sets.
+/// Each finished part is delivered to `on_part` as soon as its
+/// `SubscribeApplied` arrives, so a later failure keeps earlier results.
+pub async fn fetch_static_parts<F>(
     port: u16,
     db: &str,
-    queries: &[String],
     schema: &Schema,
+    parts: &[&'static StaticPart],
     user_agent: &str,
     timeout: Duration,
-) -> Result<Vec<TableRows>, String> {
-    let fut = async {
-        let url = subscribe_url(port, db);
-        let mut conn = Connection::connect(&url, user_agent).await?;
-        let _ = conn.handshake().await?;
-        conn.subscribe(1, 1, queries).await?;
-        loop {
-            match conn.next_message(schema).await? {
-                ServerMessage::SubscribeApplied { rows, .. } => {
-                    conn.close().await;
-                    return Ok(rows);
-                }
-                ServerMessage::SubscriptionError { error, .. } => {
-                    conn.close().await;
-                    return Err(format!("subscription rejected: {error}"));
-                }
-                ServerMessage::TransactionUpdate { .. } => continue,
-                _ => continue,
-            }
-        }
-    };
-    tokio::time::timeout(timeout, fut)
-        .await
-        .map_err(|_| "snapshot timed out".to_string())?
-}
-
-pub async fn fetch_static_part(
-    port: u16,
-    db: &str,
-    schema: &Schema,
-    part: &StaticPart,
-    user_agent: &str,
-) -> Result<StaticData, String> {
-    let queries: Vec<String> = part.queries.iter().map(|s| s.to_string()).collect();
-    let rows = fetch_snapshot(
-        port,
-        db,
-        &queries,
-        schema,
-        user_agent,
-        Duration::from_secs(120),
-    )
-    .await?;
-    let s = parse_static(&rows);
-    if !part.has(&s) {
-        return Err(format!("static part {}: no rows", part.name));
+    mut on_part: F,
+) -> Result<(), String>
+where
+    F: FnMut(&'static StaticPart, Result<StaticData, String>),
+{
+    if parts.is_empty() {
+        return Ok(());
     }
-    Ok(s)
+    let url = subscribe_url(port, db);
+    let mut conn = Connection::connect(&url, user_agent).await?;
+    let _ = conn.handshake().await?;
+    let mut pending: HashMap<u32, &'static StaticPart> = HashMap::new();
+    for (i, part) in parts.iter().enumerate() {
+        let set_id = (i + 1) as u32;
+        let queries: Vec<String> = part.queries.iter().map(|q| (*q).to_string()).collect();
+        conn.subscribe(set_id, set_id, &queries).await?;
+        pending.insert(set_id, *part);
+    }
+    while !pending.is_empty() {
+        let msg = tokio::time::timeout(timeout, conn.next_message(schema))
+            .await
+            .map_err(|_| "static snapshot timed out".to_string())??;
+        match msg {
+            ServerMessage::SubscribeApplied {
+                query_set_id,
+                rows,
+                ..
+            } => {
+                let Some(part) = pending.remove(&query_set_id) else {
+                    continue;
+                };
+                let data = parse_static(&rows);
+                if part.has(&data) {
+                    on_part(part, Ok(data));
+                } else {
+                    on_part(part, Err(format!("static part {}: no rows", part.name)));
+                }
+            }
+            ServerMessage::SubscriptionError {
+                query_set_id,
+                error,
+                ..
+            } => {
+                if let Some(part) = pending.remove(&query_set_id) {
+                    on_part(part, Err(format!("subscription rejected: {error}")));
+                }
+            }
+            _ => continue,
+        }
+    }
+    conn.close().await;
+    Ok(())
 }
 
 // ---- cache ----
@@ -496,6 +515,11 @@ pub fn load_static_cache(path: &Path) -> Option<StaticData> {
     let v: serde_json::Value = serde_json::from_str(&text).ok()?;
     let mut s = StaticData::new();
     s.fetched_at = parse_time_field(v.get("fetched_at"));
+    s.schema_sig = v
+        .get("schema_sig")
+        .and_then(|x| x.as_str())
+        .unwrap_or("")
+        .to_string();
     if let Some(m) = v.get("parts").and_then(|v| v.as_object()) {
         for (k, t) in m {
             s.parts.insert(k.clone(), parse_time_field(Some(t)));

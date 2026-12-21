@@ -3,8 +3,8 @@
 use crate::api::Api;
 use crate::game::*;
 use crate::mygo::{Account, Config, Event, Fetch, Player, RelayState, Snapshot, StaticState};
-use crate::protocol::{Connection, ServerMessage, TableRows};
-use crate::schema::load_schema;
+use crate::protocol::{is_decode_error, Connection, ServerMessage, TableRows};
+use crate::schema::{invalidate_schema_cache, load_schema};
 use crate::static_parse::*;
 use crate::store::{now_micros, Batch, Store, TableUpdate};
 use crate::translate::{
@@ -890,7 +890,25 @@ impl Hub {
 
     async fn refresh_static_if_needed(&self) -> (bool, Duration) {
         let base = self.inner.lock().unwrap().static_base.clone();
-        let pending = static_stale_parts(base.as_deref(), now_micros());
+        let now = now_micros();
+        let urls = self.static_ws_regions();
+        let mut schema_sig = String::new();
+        if let Some((region, port)) = urls.first().copied() {
+            let db = format!("idc-{region}");
+            match load_schema(&self.http, &self.cache_dir, port as u16, &db).await {
+                Ok(schema) => schema_sig = schema.signature(),
+                Err(e) => self.log(0, format!("static schema check failed: {e}")),
+            }
+        }
+        let pending = static_stale_parts(
+            base.as_deref(),
+            now,
+            if schema_sig.is_empty() {
+                None
+            } else {
+                Some(&schema_sig)
+            },
+        );
         if pending.is_empty() {
             return (true, Duration::ZERO);
         }
@@ -912,11 +930,11 @@ impl Hub {
             let mut inner = self.inner.lock().unwrap();
             inner.static_state = StaticState::StaticLoading;
         }
-        let urls = self.static_ws_regions();
         let mut work = base.as_deref().cloned().unwrap_or_else(StaticData::new);
         let mut left: HashSet<&'static str> = pending.iter().map(|p| p.name).collect();
         let mut last_err = String::new();
-        for (region, port) in urls {
+        let cache_path = self.cache_dir.join("static.json");
+        'regions: for (region, port) in urls {
             if self.stopped() {
                 return (false, Duration::ZERO);
             }
@@ -929,21 +947,26 @@ impl Hub {
                     continue;
                 }
             };
-            for part in STATIC_PARTS {
-                if !left.contains(part.name) {
-                    continue;
-                }
-                if self.stopped() {
-                    return (false, Duration::ZERO);
-                }
-                match fetch_static_part(port as u16, &db, &schema, part, &self.user_agent).await {
+            let sig = schema.signature();
+            let parts: Vec<&'static StaticPart> = STATIC_PARTS
+                .iter()
+                .filter(|part| left.contains(part.name))
+                .collect();
+            let result = fetch_static_parts(
+                port as u16,
+                &db,
+                &schema,
+                &parts,
+                &self.user_agent,
+                Duration::from_secs(120),
+                |part, result| match result {
                     Ok(data) => {
                         let mut next = work.clone();
                         part.merge(&mut next, &data);
                         next.fetched_at = now_micros();
+                        next.schema_sig = sig.clone();
                         next.parts.insert(part.name.to_string(), next.fetched_at);
-                        let path = self.cache_dir.join("static.json");
-                        if let Err(e) = save_static_cache(&path, &next) {
+                        if let Err(e) = save_static_cache(&cache_path, &next) {
                             self.log(2, format!("static cache save failed: {e}"));
                         }
                         self.set_static_base(next.clone());
@@ -958,6 +981,15 @@ impl Hub {
                             format!("static part fetch failed: {} {db}: {e}", part.name),
                         );
                     }
+                },
+            )
+            .await;
+            if let Err(e) = result {
+                last_err = e.clone();
+                self.log(2, format!("static fetch failed: {db}: {e}"));
+                if is_decode_error(&e) {
+                    invalidate_schema_cache(&self.cache_dir, &db);
+                    break 'regions;
                 }
             }
             if left.is_empty() {
@@ -1277,6 +1309,7 @@ fn static_attempt_age(path: &Path) -> Option<Duration> {
 pub fn save_static_cache(path: &Path, s: &StaticData) -> Result<(), String> {
     let mut root = serde_json::Map::new();
     root.insert("fetched_at".into(), serde_json::json!(s.fetched_at));
+    root.insert("schema_sig".into(), serde_json::json!(s.schema_sig));
     let mut parts = serde_json::Map::new();
     for (k, v) in &s.parts {
         parts.insert(k.clone(), serde_json::json!(v));
