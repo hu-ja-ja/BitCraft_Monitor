@@ -1959,3 +1959,286 @@ mod tests {
         assert!(st.sticky_work_for(5).is_none());
     }
 }
+
+#[cfg(test)]
+mod event_tests {
+    use super::*;
+    use crate::store::{Batch, TableUpdate};
+    use std::collections::HashMap;
+
+    fn obj(pairs: &[(&str, Val)]) -> Val {
+        let mut m = HashMap::new();
+        for (k, v) in pairs {
+            m.insert((*k).to_string(), v.clone());
+        }
+        Val::Object(m)
+    }
+    fn u(n: u64) -> Val {
+        Val::UInt(n)
+    }
+    fn i(n: i64) -> Val {
+        Val::Int(n)
+    }
+    fn f(n: f64) -> Val {
+        Val::Float(n)
+    }
+    fn b(v: bool) -> Val {
+        Val::Bool(v)
+    }
+    fn s(v: &str) -> Val {
+        Val::Str(v.to_string())
+    }
+    fn some(v: Val) -> Val {
+        Val::Array(vec![i(0), v])
+    }
+    fn enum_v(tag: i64) -> Val {
+        Val::Array(vec![i(tag), obj(&[])])
+    }
+    fn ts(micros: i64) -> Val {
+        obj(&[("__timestamp_micros_since_unix_epoch__", i(micros))])
+    }
+    fn tracked(ids: &[u64]) -> HashSet<u64> {
+        ids.iter().copied().collect()
+    }
+    fn snapshot(tables: Vec<(&str, Vec<Val>)>, at: i64) -> Batch {
+        Batch {
+            tables: tables
+                .into_iter()
+                .map(|(t, rows)| TableUpdate {
+                    table: t.into(),
+                    inserts: rows,
+                    deletes: vec![],
+                    events: vec![],
+                })
+                .collect(),
+            at_micros: at,
+        }
+    }
+    fn update(table: &str, inserts: Vec<Val>, deletes: Vec<Val>, at: i64) -> Batch {
+        Batch {
+            tables: vec![TableUpdate {
+                table: table.into(),
+                inserts,
+                deletes,
+                events: vec![],
+            }],
+            at_micros: at,
+        }
+    }
+
+    fn action_row(id: u64, action: i64, target: u64) -> Val {
+        obj(&[
+            ("auto_id", u(id)),
+            ("entity_id", u(1)),
+            ("action_type", enum_v(action)),
+            ("layer", enum_v(0)),
+            ("target", some(u(target))),
+            ("client_cancel", b(false)),
+            ("last_action_result", enum_v(0)),
+        ])
+    }
+
+    #[test]
+    fn build_done_once_and_terraform_done() {
+        let mut static_data = StaticData::new();
+        static_data.constructions.insert(
+            9,
+            Construction {
+                name: "Wall".into(),
+                actions: 2,
+                building_id: 0,
+            },
+        );
+        let mut st = Store::new();
+        st.Replace(&snapshot(
+            vec![
+                (
+                    "player_action_state",
+                    vec![
+                        action_row(1, ACTION_BUILD, 50),
+                        action_row(2, ACTION_TERRAFORM, 60),
+                    ],
+                ),
+                (
+                    "project_site_state",
+                    vec![obj(&[
+                        ("entity_id", u(50)),
+                        ("construction_recipe_id", i(9)),
+                        ("progress", i(1)),
+                    ])],
+                ),
+                (
+                    "terraform_progress_state",
+                    vec![obj(&[
+                        ("entity_id", u(60)),
+                        ("final_height_target", i(5)),
+                        ("next_height_target", i(5)),
+                        ("progress", i(1)),
+                    ])],
+                ),
+            ],
+            1_000_000,
+        ));
+        let mut batch = update(
+            "project_site_state",
+            vec![obj(&[
+                ("entity_id", u(50)),
+                ("construction_recipe_id", i(9)),
+                ("progress", i(2)),
+            ])],
+            vec![obj(&[("entity_id", u(50))])],
+            2_000_000,
+        );
+        batch.tables.push(TableUpdate {
+            table: "terraform_progress_state".into(),
+            inserts: vec![obj(&[
+                ("entity_id", u(60)),
+                ("final_height_target", i(5)),
+                ("next_height_target", i(0)),
+                ("progress", i(0)),
+            ])],
+            deletes: vec![obj(&[("entity_id", u(60))])],
+            events: vec![],
+        });
+        let changes = st.Apply(&batch);
+        let events = detect_events(
+            &changes,
+            &mut st,
+            Some(&static_data),
+            &tracked(&[1]),
+            2_000_000,
+        );
+        let build: Vec<&Event> = events
+            .iter()
+            .filter(|e| e.kind == EventKind::EventBuildDone)
+            .collect();
+        assert_eq!(build.len(), 1);
+        assert_eq!(build[0].building_name, "Wall");
+        assert_eq!(build[0].recipe_id, 9);
+        let terra: Vec<&Event> = events
+            .iter()
+            .filter(|e| e.kind == EventKind::EventTerraformDone)
+            .collect();
+        assert_eq!(terra.len(), 1);
+        assert_eq!(terra[0].building, 60);
+        // Removing the completed site afterwards must not notify again.
+        let del = update(
+            "project_site_state",
+            vec![],
+            vec![obj(&[("entity_id", u(50))])],
+            3_000_000,
+        );
+        let changes = st.Apply(&del);
+        let events = detect_events(
+            &changes,
+            &mut st,
+            Some(&static_data),
+            &tracked(&[1]),
+            3_000_000,
+        );
+        assert!(!events.iter().any(|e| e.kind == EventKind::EventBuildDone));
+    }
+
+    #[test]
+    fn placeable_grown_and_spawn_events() {
+        let mut static_data = StaticData::new();
+        static_data.spawn_placeables.insert(600);
+        static_data.placeable_tags.insert(600, "Geode".into());
+        let mut st = Store::new();
+        st.Replace(&snapshot(
+            vec![
+                (
+                    "placeable_state",
+                    vec![obj(&[
+                        ("entity_id", u(80)),
+                        ("owner_entity_id", u(1)),
+                        ("placeable_id", i(600)),
+                    ])],
+                ),
+                (
+                    "placeable_growth_timer",
+                    vec![obj(&[
+                        ("scheduled_id", u(81)),
+                        ("entity_id", u(80)),
+                        ("scheduled_at", Val::Array(vec![i(1), ts(1_000_000)])),
+                    ])],
+                ),
+            ],
+            500_000,
+        ));
+        let del = update(
+            "placeable_state",
+            vec![],
+            vec![obj(&[
+                ("entity_id", u(80)),
+                ("owner_entity_id", u(1)),
+                ("placeable_id", i(600)),
+            ])],
+            2_000_000,
+        );
+        let changes = st.Apply(&del);
+        let events = detect_events(
+            &changes,
+            &mut st,
+            Some(&static_data),
+            &tracked(&[1]),
+            2_000_000,
+        );
+        let grown = events
+            .iter()
+            .find(|e| e.kind == EventKind::EventPlaceableGrown)
+            .expect("grown");
+        assert_eq!(grown.account_id, 1);
+        assert_eq!(grown.placeable_id, 600);
+        assert_eq!(grown.count, 1);
+
+        let changes = vec![
+            Change {
+                table: "player_action_state".into(),
+                key: 1,
+                before: None,
+                after: Some(action_row(1, ACTION_EXTRACT, 999)),
+            },
+            Change {
+                table: "resource_state".into(),
+                key: 777,
+                before: None,
+                after: Some(obj(&[("entity_id", u(777)), ("resource_id", i(938536485))])),
+            },
+            Change {
+                table: "placeable_state".into(),
+                key: 888,
+                before: None,
+                after: Some(obj(&[
+                    ("entity_id", u(888)),
+                    ("owner_entity_id", u(1)),
+                    ("placeable_id", i(600)),
+                ])),
+            },
+            Change {
+                table: "building_state".into(),
+                key: 889,
+                before: None,
+                after: Some(obj(&[
+                    ("entity_id", u(889)),
+                    ("building_description_id", i(1829010548)),
+                ])),
+            },
+        ];
+        let spawns = detect_spawns(&changes, Some(&static_data), &tracked(&[1]));
+        assert_eq!(spawns.len(), 3);
+        let gypsite = spawns
+            .iter()
+            .find(|e| e.spawn.id == 974225980)
+            .expect("gypsite");
+        assert_eq!(gypsite.spawn.group, "gypsite_pit");
+        assert_eq!(gypsite.account_id, 1);
+        let geode = spawns.iter().find(|e| e.spawn.id == 600).expect("geode");
+        assert_eq!(geode.spawn.group, "Geode");
+        let mud = spawns
+            .iter()
+            .find(|e| e.spawn.id == 1829010548)
+            .expect("mud hole");
+        assert_eq!(mud.spawn.group, "mud_hole");
+    }
+}
