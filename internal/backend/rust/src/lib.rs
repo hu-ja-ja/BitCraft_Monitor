@@ -1,6 +1,10 @@
 //! Rust implementation of the monitor backend native module.
 
+mod bsatn;
 mod mygo;
+mod protocol;
+mod schema;
+mod value;
 
 use mygo::*;
 use std::sync::{Arc, Mutex};
