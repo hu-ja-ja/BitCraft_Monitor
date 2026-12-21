@@ -7,6 +7,10 @@ publish = false
 [lib]
 crate-type = ["cdylib"]
 
+[profile.release]
+lto = "thin"
+strip = "symbols"
+
 [dependencies]
 csv = "1"
 futures-util = "0.3"
