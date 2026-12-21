@@ -4,7 +4,6 @@ go 1.27.5
 
 require (
 	git.sr.ht/~jackmordaunt/go-toast/v2 v2.0.3
-	github.com/coder/websocket v1.8.17
 	github.com/egoist/mygo v1.0.0-beta.14
 	golang.org/x/sys v0.51.0
 )

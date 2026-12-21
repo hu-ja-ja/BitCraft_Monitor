@@ -1,5 +1,7 @@
 [tools]
 go = "1.27.5"
+mr-boxington = "1.31.0"
+rust = { version = "1.100.1", targets = ["x86_64-pc-windows-msvc"], components = ["clippy", "rustfmt"], mr_boxington = true }
 
 [tasks.dev]
 description = "Run the app with live reload"
@@ -18,16 +20,30 @@ description = "Bump the version, commit, tag and push to start the release workf
 run = "pwsh -NoProfile -File scripts/release.ps1"
 
 [tasks.test]
-description = "Run tests"
-run = "go test ./..."
+description = "Run Go and Rust tests"
+run = [
+  "go tool mygo native build -target host ./internal/backend",
+  "cargo test --manifest-path internal/backend/rust/Cargo.toml --target x86_64-pc-windows-msvc --lib",
+  "go test ./...",
+]
 
 [tasks."test:release"]
 description = "Test the release script checks"
 run = "pwsh -NoProfile -File scripts/release.test.ps1"
 
 [tasks.fmt]
-description = "Format Go code"
-run = "go fmt ./..."
+description = "Format Go and Rust code"
+run = [
+  "go fmt ./...",
+  "cargo fmt --manifest-path internal/backend/rust/Cargo.toml",
+]
+
+[tasks.lint]
+description = "Vet and lint Go and Rust code"
+run = [
+  "go vet ./...",
+  "cargo clippy --manifest-path internal/backend/rust/Cargo.toml --target x86_64-pc-windows-msvc -- -D warnings",
+]
 
 [tasks.generate]
 description = "Generate mygo bindings and locales"

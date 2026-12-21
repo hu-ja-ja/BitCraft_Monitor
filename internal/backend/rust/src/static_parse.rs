@@ -145,8 +145,6 @@ fn has_buff_families(s: &StaticData) -> bool {
         .all(|b| b.name.is_empty() || !b.raw_name.is_empty())
 }
 
-pub fn clamp_static(s: StaticData) {}
-
 pub fn static_stale_parts(s: Option<&StaticData>, now: i64) -> Vec<&'static StaticPart> {
     let mut out = Vec::new();
     for part in STATIC_PARTS {
@@ -768,7 +766,7 @@ fn parse_rfc3339_micros(s: &str) -> Option<i64> {
     let doy = (153 * mp + 2) / 5 + day - 1;
     let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
     let days = era * 146097 + doe - 719468;
-    let mut micros = ((days * 86400 + hour * 3600 + min * 60 + sec) * 1_000_000) as i64;
+    let mut micros = (days * 86400 + hour * 3600 + min * 60 + sec) * 1_000_000;
     if let Some(rest) = s.get(19..) {
         let rest = rest.strip_prefix('.').unwrap_or(rest);
         let frac_digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
@@ -828,6 +826,7 @@ fn parse_id_bools(v: Option<&serde_json::Value>) -> Vec<(i64, bool)> {
 
 // ---- catalog ----
 
+#[allow(clippy::field_reassign_with_default)]
 pub fn build_catalog(s: &StaticData) -> mygo::Catalog {
     let mut c = mygo::Catalog::default();
     c.recipes = s
@@ -975,4 +974,198 @@ fn id_names(map: &HashMap<i64, String>) -> Vec<IDName> {
 #[allow(dead_code)]
 fn _unused(_: fn(Option<&crate::value::Val>) -> Option<i64>, _: &Row, _: &HashSet<i64>) {
     let _ = (enum_index, option_value, to_bool, to_f64, to_i64);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::value::Val;
+
+    fn obj(pairs: &[(&str, Val)]) -> Val {
+        let mut m = HashMap::new();
+        for (k, v) in pairs {
+            m.insert((*k).to_string(), v.clone());
+        }
+        Val::Object(m)
+    }
+    fn s(v: &str) -> Val {
+        Val::Str(v.to_string())
+    }
+    fn i(n: i64) -> Val {
+        Val::Int(n)
+    }
+    fn f(n: f64) -> Val {
+        Val::Float(n)
+    }
+    fn b(v: bool) -> Val {
+        Val::Bool(v)
+    }
+    fn enum_v(tag: i64) -> Val {
+        Val::Array(vec![i(tag), obj(&[])])
+    }
+    fn some(v: Val) -> Val {
+        Val::Array(vec![i(0), v])
+    }
+    fn rows(table: &str, rows: Vec<Val>) -> TableRows {
+        TableRows {
+            table: table.into(),
+            rows,
+        }
+    }
+
+    #[test]
+    fn parses_nested_product_rows_and_builds_catalog() {
+        let tables = vec![
+            rows(
+                "item_desc",
+                vec![obj(&[("id", i(5)), ("name", s("Plank"))])],
+            ),
+            rows(
+                "cargo_desc",
+                vec![obj(&[("id", i(6)), ("name", s("Crate"))])],
+            ),
+            rows(
+                "crafting_recipe_desc",
+                vec![obj(&[
+                    ("id", i(100)),
+                    ("name", s("Make {0}")),
+                    ("time_requirement", f(2.5)),
+                    ("actions_required", i(4)),
+                    (
+                        "crafted_item_stacks",
+                        Val::Array(vec![obj(&[
+                            ("item_id", i(5)),
+                            ("quantity", i(2)),
+                            ("item_type", enum_v(0)),
+                            ("durability", some(i(1))),
+                        ])]),
+                    ),
+                    (
+                        "consumed_item_stacks",
+                        Val::Array(vec![obj(&[
+                            ("item_id", i(6)),
+                            ("quantity", i(1)),
+                            ("item_type", enum_v(1)),
+                            ("durability", Val::Array(vec![i(1), obj(&[])])),
+                        ])]),
+                    ),
+                ])],
+            ),
+            rows(
+                "buff_type_desc",
+                vec![obj(&[("id", i(9)), ("name", s("Teas"))])],
+            ),
+            rows(
+                "buff_desc",
+                vec![obj(&[
+                    ("id", i(42)),
+                    ("description", s("Hot Tea")),
+                    ("beneficial", b(true)),
+                    ("icon_asset_name", s("\\u0016")),
+                    ("buff_type_id", i(9)),
+                    (
+                        "stats",
+                        Val::Array(vec![obj(&[
+                            ("id", enum_v(15)),
+                            ("value", f(0.1)),
+                            ("is_pct", b(true)),
+                        ])]),
+                    ),
+                ])],
+            ),
+            rows(
+                "character_stat_desc",
+                vec![obj(&[("stat_type", i(15)), ("name", s("Movement Speed"))])],
+            ),
+            rows(
+                "food_desc",
+                vec![obj(&[
+                    ("item_id", i(5)),
+                    (
+                        "buffs",
+                        Val::Array(vec![obj(&[("buff_id", i(42)), ("duration", some(i(60)))])]),
+                    ),
+                ])],
+            ),
+            rows(
+                "building_desc",
+                vec![obj(&[("id", i(1)), ("name", s("Forge"))])],
+            ),
+            rows(
+                "placeable_desc",
+                vec![obj(&[
+                    ("id", i(600)),
+                    ("name", s("Rough Gem Geode")),
+                    ("tag", s("Geode")),
+                    ("tier", i(1)),
+                ])],
+            ),
+            rows(
+                "placeable_growth_desc",
+                vec![obj(&[
+                    ("placeable_id", i(600)),
+                    (
+                        "outcomes_v_2",
+                        some(Val::Array(vec![obj(&[
+                            ("probability", f(1.0)),
+                            ("placeable_id", i(601)),
+                            ("radius_min", i(0)),
+                            ("radius_max", i(0)),
+                        ])])),
+                    ),
+                ])],
+            ),
+            rows(
+                "extraction_recipe_desc",
+                vec![obj(&[
+                    ("id", i(7)),
+                    (
+                        "spawned_placeables",
+                        some(Val::Array(vec![obj(&[
+                            ("placeable_id", i(600)),
+                            ("chance", f(0.5)),
+                            ("radius_min", i(0)),
+                            ("radius_max", i(0)),
+                        ])])),
+                    ),
+                ])],
+            ),
+        ];
+        let s = parse_static(&tables);
+        let recipe = s.recipe(100).unwrap();
+        assert_eq!(recipe.outputs.len(), 1);
+        assert_eq!(recipe.outputs[0].item_id, 5);
+        assert_eq!(recipe.outputs[0].quantity, 2);
+        assert_eq!(recipe.outputs[0].item_type, 0);
+        assert_eq!(recipe.inputs.len(), 1);
+        assert_eq!(recipe.inputs[0].item_type, 1);
+        assert_eq!(s.recipe_name(100), "Make Plank");
+        let buff = s.buff(42).unwrap();
+        assert_eq!(buff.buff_type, "Teas");
+        assert_eq!(buff.icon, 0x16);
+        assert_eq!(buff.stats.len(), 1);
+        assert_eq!(buff.stats[0].r#type, 15);
+        assert!(buff.stats[0].percent);
+        assert_eq!(s.buff_origins.get(&42).unwrap().len(), 1);
+        assert_eq!(s.buff_origins[&42][0].kind, "food");
+        assert!(s.spawn_placeables.contains(&600));
+        assert!(s.placeable_growth.get(&600) == Some(&true));
+        assert_eq!(s.personal_spawn_ref(600).unwrap().2, "Geode");
+        let cat = build_catalog(&s);
+        assert!(cat
+            .recipes
+            .iter()
+            .any(|r| r.id == 100 && r.name == "Make Plank"));
+        let cb = cat.buffs.iter().find(|b| b.id == 42).unwrap();
+        assert_eq!(cb.origins.len(), 1);
+        assert_eq!(cb.stats.len(), 1);
+        assert_eq!(
+            cat.stat_names.iter().find(|n| n.id == 15).unwrap().name,
+            "Movement Speed"
+        );
+        assert_eq!(
+            cat.placeables.iter().find(|p| p.id == 600).unwrap().name,
+            "Rough Gem Geode"
+        );
+    }
 }

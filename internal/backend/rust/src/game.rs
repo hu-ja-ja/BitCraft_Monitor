@@ -1,6 +1,5 @@
 //! Static game data model, localization, catalog generation and fetch/parse.
 
-use crate::model::*;
 use crate::value::{enum_index, option_value, to_bool, to_f64, to_i64, to_u64, Row, Val};
 use std::collections::{HashMap, HashSet};
 
@@ -380,7 +379,7 @@ pub fn gypsite_pits() -> &'static HashMap<i64, i64> {
 // The active-inactive mapping above must match spawns.go exactly.
 pub fn gypsite_tiers() -> &'static HashMap<i64, i64> {
     use std::sync::OnceLock;
-    static MAP: OnceLock<HashMap<(i64), i64>> = OnceLock::new();
+    static MAP: OnceLock<HashMap<i64, i64>> = OnceLock::new();
     MAP.get_or_init(|| {
         HashMap::from([
             (974225980, 1),
@@ -866,17 +865,27 @@ pub fn parse_stacks(v: Option<&Val>) -> Vec<Stack> {
     };
     let mut out = Vec::new();
     for raw in arr {
-        let Some(fields) = raw.as_array() else {
+        let (item_id, qty, typ) = if let Some(obj) = raw.as_object() {
+            (
+                to_i64(obj.get("item_id")),
+                to_i64(obj.get("quantity")).unwrap_or(0),
+                enum_index(obj.get("item_type")).unwrap_or(0),
+            )
+        } else if let Some(fields) = raw.as_array() {
+            if fields.len() < 3 {
+                continue;
+            }
+            (
+                to_i64(fields.first()),
+                to_i64(fields.get(1)).unwrap_or(0),
+                enum_index(fields.get(2)).unwrap_or(0),
+            )
+        } else {
             continue;
         };
-        if fields.len() < 3 {
-            continue;
-        }
-        let Some(item_id) = to_i64(fields.first()) else {
+        let Some(item_id) = item_id else {
             continue;
         };
-        let qty = to_i64(fields.get(1)).unwrap_or(0);
-        let typ = enum_index(fields.get(2)).unwrap_or(0);
         out.push(Stack {
             item_type: typ,
             item_id,
@@ -892,19 +901,33 @@ pub fn parse_buff_stats(v: Option<&Val>) -> Vec<BuffStat> {
     };
     let mut out = Vec::new();
     for raw in list {
-        let Some(fields) = raw.as_array() else {
+        let (typ, value, pct) = if let Some(obj) = raw.as_object() {
+            (
+                enum_index(obj.get("id"))
+                    .or_else(|| to_i64(obj.get("id")))
+                    .unwrap_or(0),
+                to_f64(obj.get("value")),
+                to_bool(obj.get("is_pct"))
+                    .or_else(|| to_bool(obj.get("percent")))
+                    .unwrap_or(false),
+            )
+        } else if let Some(fields) = raw.as_array() {
+            if fields.len() < 3 {
+                continue;
+            }
+            (
+                enum_index(fields.first())
+                    .or_else(|| to_i64(fields.first()))
+                    .unwrap_or(0),
+                to_f64(fields.get(1)),
+                to_bool(fields.get(2)).unwrap_or(false),
+            )
+        } else {
             continue;
         };
-        if fields.len() < 3 {
-            continue;
-        }
-        let typ = enum_index(fields.first())
-            .or_else(|| to_i64(fields.first()))
-            .unwrap_or(0);
-        let Some(value) = to_f64(fields.get(1)) else {
+        let Some(value) = value else {
             continue;
         };
-        let pct = to_bool(fields.get(2)).unwrap_or(false);
         out.push(BuffStat {
             r#type: typ,
             value,
@@ -926,7 +949,11 @@ pub fn parse_buff_ids(v: Option<&Val>) -> Vec<i64> {
     }
     let mut out = Vec::new();
     for raw in arr {
-        if let Some(pair) = raw.as_array() {
+        if let Some(obj) = raw.as_object() {
+            if let Some(id) = to_i64(obj.get("buff_id")) {
+                out.push(id);
+            }
+        } else if let Some(pair) = raw.as_array() {
             if let Some(id) = to_i64(pair.first()) {
                 out.push(id);
             }
@@ -944,20 +971,22 @@ pub fn parse_spawned_placeables(v: Option<&Val>) -> Vec<i64> {
     };
     let mut out = Vec::new();
     for raw in list {
-        let Some(fields) = raw.as_array() else {
+        let (id, chance) = if let Some(obj) = raw.as_object() {
+            (to_i64(obj.get("placeable_id")), to_f64(obj.get("chance")))
+        } else if let Some(fields) = raw.as_array() {
+            if fields.is_empty() {
+                continue;
+            }
+            (to_i64(fields.first()), to_f64(fields.get(1)))
+        } else {
             continue;
         };
-        if fields.is_empty() {
-            continue;
-        }
-        if fields.len() > 1 {
-            if let Some(chance) = to_f64(fields.get(1)) {
-                if chance <= 0.0 {
-                    continue;
-                }
+        if let Some(chance) = chance {
+            if chance <= 0.0 {
+                continue;
             }
         }
-        if let Some(id) = to_i64(fields.first()) {
+        if let Some(id) = id {
             if id != 0 {
                 out.push(id);
             }
@@ -974,13 +1003,17 @@ pub fn growth_replaces(v: Option<&Val>) -> bool {
         return false;
     };
     for raw in outcomes {
-        let Some(fields) = raw.as_array() else {
+        let id = if let Some(obj) = raw.as_object() {
+            to_i64(obj.get("placeable_id"))
+        } else if let Some(fields) = raw.as_array() {
+            if fields.len() < 2 {
+                continue;
+            }
+            to_i64(fields.get(1))
+        } else {
             continue;
         };
-        if fields.len() < 2 {
-            continue;
-        }
-        if let Some(id) = to_i64(fields.get(1)) {
+        if let Some(id) = id {
             if id != 0 {
                 return true;
             }
@@ -988,7 +1021,6 @@ pub fn growth_replaces(v: Option<&Val>) -> bool {
     }
     false
 }
-
 #[allow(dead_code)]
 fn _unused(_: &Row, _: fn(Option<&Val>) -> Option<u64>) {
     let _ = to_u64;

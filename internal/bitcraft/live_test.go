@@ -5,6 +5,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"reflect"
 	"testing"
 	"time"
 )
@@ -32,8 +33,12 @@ func TestLiveBackend(t *testing.T) {
 	defer cancel()
 	hub.Start(parent, nil)
 	defer hub.Stop()
+	username := os.Getenv("BITCRAFT_LIVE_USER")
+	if username == "" {
+		username = "Maplesugar"
+	}
 	searchCtx, searchCancel := context.WithTimeout(parent, 25*time.Second)
-	players, err := hub.Search(searchCtx, "Maplesugar")
+	players, err := hub.Search(searchCtx, username)
 	searchCancel()
 	if err != nil || len(players) == 0 {
 		t.Fatalf("search: %v %v", players, err)
@@ -41,7 +46,7 @@ func TestLiveBackend(t *testing.T) {
 	if !hub.AddAccount(players[0]) {
 		t.Fatalf("account already tracked")
 	}
-	deadline := time.Now().Add(90 * time.Second)
+	deadline := time.Now().Add(300 * time.Second)
 	var last Snapshot
 	for time.Now().Before(deadline) {
 		last = hub.Snapshot()
@@ -75,6 +80,29 @@ func TestLiveBackend(t *testing.T) {
 	if n := len(st.SpawnItems()); n == 0 {
 		t.Fatalf("spawn items empty; spawn placeables=%d", len(st.SpawnPlaceables))
 	}
+	burn := 15 * time.Second
+	if d := os.Getenv("BITCRAFT_LIVE_OBSERVE"); d != "" {
+		if parsed, err := time.ParseDuration(d); err == nil {
+			burn = parsed
+		}
+	}
+	observeEnd := time.Now().Add(burn)
+	updates := 0
+	var prev AccountView
+	for time.Now().Before(observeEnd) {
+		time.Sleep(500 * time.Millisecond)
+		snap := hub.Snapshot()
+		if len(snap.Accounts) == 0 {
+			continue
+		}
+		cur := snap.Accounts[0]
+		if !reflect.DeepEqual(cur, prev) {
+			updates++
+			prev = cur
+		}
+	}
+	t.Logf("observed %s updates=%d events=%d online=%v current=%+v passive=%d placeables=%d buffs=%d",
+		burn, updates, events, prev.Online, prev.Current, len(prev.Passive), len(prev.Placeables), len(prev.Buffs))
 	t.Logf("account=%s region=%d relay=%d ping=%d static=%d recipes=%d items=%d buffs=%d buffItems=%d spawnItems=%d events=%d buffsOn=%d passive=%d placeables=%d",
 		acc.Username, acc.Region, last.Relay, last.RelayPingMs, last.Static,
 		len(st.Recipes), len(st.Items), len(st.Buffs), len(st.BuffItems()), len(st.SpawnItems()), events,

@@ -352,6 +352,7 @@ fn decode_query_rows(r: &mut Reader, schema: &Schema) -> Result<Vec<TableRows>, 
     Ok(out)
 }
 
+#[allow(clippy::needless_late_init)]
 fn decode_row_list(r: &mut Reader, schema: &Schema, table: &str) -> Result<Vec<Row>, String> {
     if schema.table_type(table).is_none() {
         return Err(format!("unknown table {table}"));

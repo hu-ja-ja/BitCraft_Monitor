@@ -3,8 +3,8 @@
 use crate::api::Api;
 use crate::game::*;
 use crate::mygo::{Account, Config, Event, Fetch, Player, RelayState, Snapshot, StaticState};
-use crate::protocol::{subscribe_url, Connection, ServerMessage, TableRows};
-use crate::schema::{load_schema, Schema};
+use crate::protocol::{Connection, ServerMessage, TableRows};
+use crate::schema::load_schema;
 use crate::static_parse::*;
 use crate::store::{now_micros, Batch, Store, TableUpdate};
 use crate::translate::{
@@ -268,7 +268,7 @@ impl Hub {
         let mut any_live = false;
         let mut any_down = false;
         let mut any_region = false;
-        for (_, reg) in &regions {
+        for reg in regions.values() {
             let (connected, ping) = {
                 let ri = reg.inner.lock().unwrap();
                 (ri.live, ri.ping_ms)
@@ -1069,8 +1069,7 @@ impl Hub {
         let loc = locale.clone();
         self.handle.spawn(async move {
             let g = load_game_text(&hub.http, &hub.cache_dir, &loc, &hub.user_agent).await;
-            let mut changed = false;
-            {
+            let changed = {
                 let mut inner = hub.inner.lock().unwrap();
                 if inner.text_seq != seq || inner.translation.locale != loc {
                     return;
@@ -1079,17 +1078,16 @@ impl Hub {
                     None => {
                         inner.translation.base = None;
                         inner.translation.text = None;
-                        changed = true;
                     }
                     Some(g) => {
                         let locale = inner.translation.locale.clone();
                         let text = merge_text(&g, &locale, &inner.translation.corrections);
                         inner.translation.base = Some(g);
                         inner.translation.text = Some(text);
-                        changed = true;
                     }
                 }
-            }
+                true
+            };
             if changed {
                 hub.rebuild_static_view();
             }

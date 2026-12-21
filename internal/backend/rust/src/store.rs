@@ -37,7 +37,7 @@ pub struct CraftRef {
 }
 
 #[derive(Clone, Debug, Default)]
-struct MobilePos {
+pub struct MobilePos {
     x: f64,
     z: f64,
     dimension: i64,
@@ -248,6 +248,7 @@ impl Store {
         }
     }
 
+    #[allow(clippy::collapsible_match)]
     fn note_idle_activity_locked(&mut self, changes: &[Change], at: i64) {
         for ch in changes {
             match ch.table.as_str() {

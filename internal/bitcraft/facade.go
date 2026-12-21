@@ -324,26 +324,7 @@ func (h *Hub) Search(ctx context.Context, query string) ([]Player, error) {
 // Snapshot builds the overlay frame.
 func (h *Hub) Snapshot() Snapshot {
 	raw := h.native.Snapshot()
-	var st *Static
-	if raw.CatalogVersion != 0 {
-		h.mu.Lock()
-		ver := h.catalogVer
-		st = h.static
-		h.mu.Unlock()
-		if raw.CatalogVersion != ver {
-			cat := h.native.Catalog()
-			st = buildStatic(&cat)
-			h.mu.Lock()
-			h.static = st
-			h.catalogVer = raw.CatalogVersion
-			h.mu.Unlock()
-		}
-	} else {
-		h.mu.Lock()
-		st = h.static
-		h.mu.Unlock()
-	}
-	_ = st
+	h.refreshCatalog(raw.CatalogVersion)
 	accounts := make([]AccountView, len(raw.Accounts))
 	for i, a := range raw.Accounts {
 		accounts[i] = fromBackendView(a)
@@ -357,8 +338,28 @@ func (h *Hub) Snapshot() Snapshot {
 	}
 }
 
+func (h *Hub) refreshCatalog(version int64) {
+	if version == 0 {
+		return
+	}
+	h.mu.Lock()
+	same := version == h.catalogVer
+	h.mu.Unlock()
+	if same {
+		return
+	}
+	cat := h.native.Catalog()
+	st := buildStatic(&cat)
+	h.mu.Lock()
+	h.static = st
+	h.catalogVer = version
+	h.mu.Unlock()
+}
+
 // Static returns the current localized game-data view.
 func (h *Hub) Static() *Static {
+	raw := h.native.Snapshot()
+	h.refreshCatalog(raw.CatalogVersion)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	return h.static

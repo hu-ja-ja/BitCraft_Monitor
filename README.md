@@ -138,8 +138,9 @@ Health and stamina values overlap, but BitCraft Monitor shows them continuously.
 
 ## Development
 
-Requires Windows and [mise](https://mise.jdx.dev/) for the pinned Go toolchain
-(1.27.5).
+Requires Windows and [mise](https://mise.jdx.dev/) for the pinned Go
+(1.27.5) and Rust toolchains. The relay backend is a Rust native module built
+by MyGo and loaded from Go.
 
 ```sh
 mise install
@@ -186,7 +187,7 @@ BitCraft Monitor is licensed under the Mozilla Public License 2.0 (see
 Third-party components:
 
 - [MyGo](https://github.com/egoist/mygo) - MIT License
-- [coder/websocket](https://github.com/coder/websocket) - ISC License
+- Rust crates used by the backend (see the in-app licenses view) - MIT / Apache-2.0 / BSD / Unicode-3.0 and other permissive licenses
 - [Lucide](https://lucide.dev/) - ISC License
 - [golang.org/x/sys](https://pkg.go.dev/golang.org/x/sys) - BSD 3-Clause License
 - Go standard library - BSD 3-Clause License

@@ -123,8 +123,9 @@ BitCraft MonitorはPlayer Dashboardを再実装したものではなく、画面
 
 ## 開発
 
-Windowsと、固定版Goツールチェーン（1.27.5）を管理する
-[mise](https://mise.jdx.dev/)が必要です。
+Windowsと、固定版Go（1.27.5）およびRustツールチェーンを管理する
+[mise](https://mise.jdx.dev/)が必要です。リレーのバックエンドはRustのネイティブモジュールで、
+MyGoがビルドしてGoから読み込みます。
 
 ```sh
 mise install
@@ -169,7 +170,7 @@ BitCraft MonitorはMozilla Public License 2.0（`LICENSE`参照）でライセ�
 サードパーティコンポーネント:
 
 - [MyGo](https://github.com/egoist/mygo) - MIT License
-- [coder/websocket](https://github.com/coder/websocket) - ISC License
+- バックエンドが使うRustクレート（アプリ内のライセンス画面を参照） - MIT / Apache-2.0 / BSD / Unicode-3.0 などの許容ライセンス
 - [Lucide](https://lucide.dev/) - ISC License
 - [golang.org/x/sys](https://pkg.go.dev/golang.org/x/sys) - BSD 3-Clause License
 - Go標準ライブラリ - BSD 3-Clause License

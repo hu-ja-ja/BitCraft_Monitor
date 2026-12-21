@@ -78,15 +78,11 @@ pub fn craft_row_target(row: Option<&Row>) -> Option<(u64, u64, i64)> {
 }
 
 pub fn project_matches(row: &Row, building: u64, recipe: i64) -> bool {
-    if building != 0 {
-        if to_u64(row.get("building_entity_id")) != Some(building) {
-            return false;
-        }
+    if building != 0 && to_u64(row.get("building_entity_id")) != Some(building) {
+        return false;
     }
-    if recipe >= 0 {
-        if to_i64(row.get("recipe_id")) != Some(recipe) {
-            return false;
-        }
+    if recipe >= 0 && to_i64(row.get("recipe_id")) != Some(recipe) {
+        return false;
     }
     true
 }
@@ -117,7 +113,7 @@ pub fn enum_tag(v: Option<&Val>) -> i64 {
 
 /// scheduleAtMicros reads a SpacetimeDB ScheduleAt enum. Variant 1 is a
 /// fixed time; variant 0 is a repeating interval.
-pub fn schedule_at_micros<'a>(v: Option<&'a Val>) -> Option<i64> {
+pub fn schedule_at_micros(v: Option<&Val>) -> Option<i64> {
     let arr = v?.as_array()?;
     let tag = to_i64(arr.first())?;
     if tag != 1 {

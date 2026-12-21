@@ -23,6 +23,7 @@ jobs:
       - uses: jdx/mise-action@v5.6.2
         with:
           cache: false
+      - uses: jdx/mr-boxington-action@v1.10.2
       - name: Check the version
         shell: bash
         run: test "$GITHUB_REF_NAME" = "v$(jq -r .version mygo.json)"

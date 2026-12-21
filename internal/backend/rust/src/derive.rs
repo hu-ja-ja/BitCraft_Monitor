@@ -6,10 +6,8 @@ use crate::mygo::{
     AccountView, ActiveBuff, ActiveBuffStat, CurrentAction, Event, EventKind, PassiveCraft,
     Placeable, SpawnRef, SpawnType, Travel,
 };
-use crate::store::{now_micros, Change, Store};
-use crate::value::{
-    enum_index, option_value, timestamp_micros, to_bool, to_f64, to_i64, to_u64, Row, Val,
-};
+use crate::store::{Change, Store};
+use crate::value::{option_value, timestamp_micros, to_f64, to_i64, to_u64, Row, Val};
 use std::collections::{HashMap, HashSet};
 
 pub const TRAVEL_GRACE_MS: i64 = 3000;
@@ -34,11 +32,7 @@ pub fn build_account_view(
     if let Some(s) = st {
         stores.push(s);
     }
-    for e in extras {
-        if let Some(s) = e {
-            stores.push(s);
-        }
-    }
+    stores.extend(extras.iter().copied().flatten());
     if stores.is_empty() {
         return v;
     }
@@ -633,26 +627,40 @@ fn active_buffs(
     };
     let mut buffs = Vec::new();
     for raw in list {
-        let Some(fields) = raw.as_array() else {
+        let (buff_id, start, duration, values_val) = if let Some(obj) = raw.as_object() {
+            (
+                to_i64(obj.get("buff_id")),
+                buff_timestamp(obj.get("buff_start_timestamp")),
+                to_i64(obj.get("buff_duration")),
+                obj.get("values"),
+            )
+        } else if let Some(fields) = raw.as_array() {
+            if fields.len() < 3 {
+                continue;
+            }
+            (
+                to_i64(fields.first()),
+                buff_timestamp(fields.get(1)),
+                to_i64(fields.get(2)),
+                fields.get(3),
+            )
+        } else {
             continue;
         };
-        if fields.len() < 3 {
-            continue;
-        }
-        let Some(buff_id) = to_i64(fields.first()) else {
+        let Some(buff_id) = buff_id else {
             continue;
         };
         if buff_id == 11 {
             // Carrying Cargo has no meaningful badge content.
             continue;
         }
-        let Some(start) = buff_timestamp(fields.get(1)) else {
+        let Some(start) = start else {
             continue;
         };
         if start <= 0 {
             continue;
         }
-        let Some(duration) = to_i64(fields.get(2)) else {
+        let Some(duration) = duration else {
             continue;
         };
         let Some(desc) = static_data.and_then(|s| s.buff(buff_id)) else {
@@ -665,7 +673,7 @@ fn active_buffs(
             continue;
         }
         let mut values: Vec<f64> = Vec::new();
-        if let Some(arr) = fields.get(3).and_then(|v| v.as_array()) {
+        if let Some(arr) = values_val.and_then(|v| v.as_array()) {
             for raw in arr {
                 if let Some(v) = to_f64(Some(raw)) {
                     values.push(v);
@@ -767,9 +775,6 @@ fn is_deployable_driver(st: &Store, id: u64) -> bool {
     };
     row_i64(mounted, "deployable_slot") == Some(0)
 }
-
-// Re-export helpers used by events and tests.
-pub use crate::value::to_i64 as _to_i64;
 
 // ---- event detection ----
 
@@ -951,20 +956,17 @@ impl<'a> EventCtx<'a> {
         let building = row_u64(after, "building_entity_id").unwrap_or(0);
         let recipe = row_i64(after, "recipe_id").unwrap_or(0);
         let key = (owner, recipe);
-        if !passive.contains_key(&key) {
+        passive.entry(key).or_insert_with(|| {
             let building_name = building_name_of_row(self.st, self.static_data, after);
             let building_desc = building_description_id(self.st, after);
-            passive.insert(
-                key,
-                PassiveCandidate {
-                    account: owner,
-                    building,
-                    building_name,
-                    building_desc,
-                    recipe,
-                },
-            );
-        }
+            PassiveCandidate {
+                account: owner,
+                building,
+                building_name,
+                building_desc,
+                recipe,
+            }
+        });
     }
 
     fn placeable(
@@ -993,12 +995,10 @@ impl<'a> EventCtx<'a> {
                 }
             }
         }
-        for row in self.st.rows("placeable_growth_timer") {
-            if row_u64(&row, "entity_id") == Some(entity_id) {
-                return Some(row);
-            }
-        }
-        None
+        self.st
+            .rows("placeable_growth_timer")
+            .into_iter()
+            .find(|row| row_u64(row, "entity_id") == Some(entity_id))
     }
 
     fn placeable_timer(
@@ -1402,12 +1402,13 @@ fn resource_id_from_changes(changes: &[Change], target: u64) -> i64 {
         if ch.table != "resource_state" {
             continue;
         }
-        for row in [ch.before.as_ref(), ch.after.as_ref()] {
-            if let Some(row) = row {
-                if let Some(id) = row_i64(row, "resource_id") {
-                    let _ = target;
-                    return id;
-                }
+        for row in [ch.before.as_ref(), ch.after.as_ref()]
+            .into_iter()
+            .flatten()
+        {
+            if let Some(id) = row_i64(row, "resource_id") {
+                let _ = target;
+                return id;
             }
         }
     }
@@ -1647,4 +1648,314 @@ fn tracked_extract_actor(changes: &[Change], tracked: &HashSet<u64>) -> u64 {
         }
     }
     0
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::store::{Batch, TableUpdate};
+    use std::collections::HashMap;
+
+    fn obj(pairs: &[(&str, Val)]) -> Val {
+        let mut m = HashMap::new();
+        for (k, v) in pairs {
+            m.insert((*k).to_string(), v.clone());
+        }
+        Val::Object(m)
+    }
+    fn u(n: u64) -> Val {
+        Val::UInt(n)
+    }
+    fn i(n: i64) -> Val {
+        Val::Int(n)
+    }
+    fn f(n: f64) -> Val {
+        Val::Float(n)
+    }
+    fn s(v: &str) -> Val {
+        Val::Str(v.to_string())
+    }
+    fn some(v: Val) -> Val {
+        Val::Array(vec![i(0), v])
+    }
+    fn none() -> Val {
+        Val::Array(vec![i(1), obj(&[])])
+    }
+    fn enum_v(tag: i64) -> Val {
+        Val::Array(vec![i(tag), obj(&[])])
+    }
+    fn ts(micros: i64) -> Val {
+        obj(&[("__timestamp_micros_since_unix_epoch__", i(micros))])
+    }
+
+    fn tracked(ids: &[u64]) -> HashSet<u64> {
+        ids.iter().copied().collect()
+    }
+
+    fn stats_row(id: u64, max_health: f64, max_stamina: f64, max_sat: f64) -> Val {
+        let mut vals = vec![f(0.0); 52];
+        vals[0] = f(max_health);
+        vals[1] = f(max_stamina);
+        vals[51] = f(max_sat);
+        obj(&[("entity_id", u(id)), ("values", Val::Array(vals))])
+    }
+
+    fn snapshot_batch(tables: Vec<(&str, Vec<Val>)>) -> Batch {
+        Batch {
+            tables: tables
+                .into_iter()
+                .map(|(t, rows)| TableUpdate {
+                    table: t.into(),
+                    inserts: rows,
+                    deletes: Vec::new(),
+                    events: Vec::new(),
+                })
+                .collect(),
+            at_micros: 1_000_000,
+        }
+    }
+
+    #[test]
+    fn stamina_full_event_and_refill_cycle() {
+        let mut st = Store::new();
+        st.Replace(&snapshot_batch(vec![
+            (
+                "player_state",
+                vec![obj(&[("entity_id", u(1)), ("signed_in", Val::Bool(true))])],
+            ),
+            (
+                "character_stats_state",
+                vec![stats_row(1, 100.0, 100.0, 100.0)],
+            ),
+            (
+                "stamina_state",
+                vec![obj(&[("entity_id", u(1)), ("stamina", f(50.0))])],
+            ),
+        ]));
+        let b = Batch {
+            tables: vec![TableUpdate {
+                table: "stamina_state".into(),
+                inserts: vec![obj(&[("entity_id", u(1)), ("stamina", f(100.0))])],
+                deletes: vec![obj(&[("entity_id", u(1))])],
+                events: vec![],
+            }],
+            at_micros: 2_000_000,
+        };
+        let changes = st.Apply(&b);
+        let events = detect_events(&changes, &mut st, None, &tracked(&[1]), 2_000_000);
+        assert_eq!(events.len(), 1);
+        assert_eq!(events[0].kind, EventKind::EventStaminaFull);
+        assert_eq!(events[0].used, 50.0);
+        assert_eq!(events[0].max, 100.0);
+    }
+
+    #[test]
+    fn health_satiation_and_passive_events() {
+        let mut static_data = StaticData::new();
+        static_data.recipes.insert(
+            10,
+            Recipe {
+                id: 10,
+                name: "Make {0}".into(),
+                time: 5.0,
+                actions: 2,
+                outputs: vec![Stack {
+                    item_type: 0,
+                    item_id: 5,
+                    quantity: 1,
+                }],
+                inputs: vec![],
+            },
+        );
+        static_data.items.insert(5, "Plank".into());
+        static_data.buildings.insert(7, "Loom".into());
+        let mut st = Store::new();
+        st.Replace(&snapshot_batch(vec![
+            (
+                "player_state",
+                vec![obj(&[("entity_id", u(1)), ("signed_in", Val::Bool(true))])],
+            ),
+            (
+                "character_stats_state",
+                vec![stats_row(1, 100.0, 100.0, 50.0)],
+            ),
+            (
+                "health_state",
+                vec![obj(&[("entity_id", u(1)), ("health", f(100.0))])],
+            ),
+            (
+                "satiation_state",
+                vec![obj(&[("entity_id", u(1)), ("satiation", f(40.0))])],
+            ),
+            (
+                "passive_craft_state",
+                vec![obj(&[
+                    ("entity_id", u(99)),
+                    ("owner_entity_id", u(1)),
+                    ("building_entity_id", u(7)),
+                    ("recipe_id", i(10)),
+                    ("status", enum_v(1)),
+                ])],
+            ),
+            (
+                "building_state",
+                vec![obj(&[
+                    ("entity_id", u(7)),
+                    ("building_description_id", i(7)),
+                ])],
+            ),
+        ]));
+        let b = Batch {
+            tables: vec![
+                TableUpdate {
+                    table: "health_state".into(),
+                    inserts: vec![obj(&[("entity_id", u(1)), ("health", f(80.0))])],
+                    deletes: vec![obj(&[("entity_id", u(1))])],
+                    events: vec![],
+                },
+                TableUpdate {
+                    table: "satiation_state".into(),
+                    inserts: vec![obj(&[("entity_id", u(1)), ("satiation", f(25.0))])],
+                    deletes: vec![obj(&[("entity_id", u(1))])],
+                    events: vec![],
+                },
+                TableUpdate {
+                    table: "passive_craft_state".into(),
+                    inserts: vec![obj(&[
+                        ("entity_id", u(99)),
+                        ("owner_entity_id", u(1)),
+                        ("building_entity_id", u(7)),
+                        ("recipe_id", i(10)),
+                        ("status", enum_v(2)),
+                    ])],
+                    deletes: vec![obj(&[("entity_id", u(99))])],
+                    events: vec![],
+                },
+            ],
+            at_micros: 2_000_000,
+        };
+        let changes = st.Apply(&b);
+        let events = detect_events(
+            &changes,
+            &mut st,
+            Some(&static_data),
+            &tracked(&[1]),
+            2_000_000,
+        );
+        let kinds: Vec<EventKind> = events.iter().map(|e| e.kind).collect();
+        assert!(kinds.contains(&EventKind::EventHealthChanged));
+        assert!(kinds.contains(&EventKind::EventSatiationChanged));
+        let passive = events
+            .iter()
+            .find(|e| e.kind == EventKind::EventPassiveDone)
+            .expect("passive event");
+        assert_eq!(passive.recipe_id, 10);
+        assert_eq!(passive.building_name, "Loom");
+        assert_eq!(passive.count, 1);
+    }
+
+    #[test]
+    fn active_buffs_read_named_product_fields() {
+        let mut static_data = StaticData::new();
+        static_data.stat_names.insert(15, "Movement Speed".into());
+        static_data.buffs.insert(
+            42,
+            BuffInfo {
+                name: "Tea".into(),
+                raw_name: "Tea".into(),
+                buff_type: "Teas".into(),
+                category: "food".into(),
+                beneficial: true,
+                icon: 0x16,
+                stats: vec![BuffStat {
+                    r#type: 15,
+                    value: 0.1,
+                    percent: true,
+                }],
+            },
+        );
+        let now = 200_000_000i64;
+        let mut st = Store::new();
+        st.Replace(&snapshot_batch(vec![(
+            "active_buff_state",
+            vec![obj(&[
+                ("entity_id", u(1)),
+                (
+                    "active_buffs",
+                    Val::Array(vec![obj(&[
+                        ("buff_id", i(42)),
+                        ("buff_start_timestamp", obj(&[("value", i(100))])),
+                        ("buff_duration", i(3600)),
+                        ("values", Val::Array(vec![f(0.25)])),
+                    ])]),
+                ),
+            ])],
+        )]));
+        let buffs = active_buffs(&st, Some(&static_data), 1, now);
+        assert_eq!(buffs.len(), 1);
+        assert_eq!(buffs[0].id, 42);
+        assert_eq!(buffs[0].stats.len(), 1);
+        assert_eq!(buffs[0].stats[0].value, 0.25);
+        assert!(buffs[0].remaining_ms > 0);
+        assert_eq!(buffs[0].category, "food");
+        assert!(buffs[0].family.starts_with("buff:food:"));
+    }
+
+    #[test]
+    fn sticky_work_survives_cancel_but_clears_on_move() {
+        let mut st = Store::new();
+        let action = obj(&[
+            ("auto_id", u(1)),
+            ("entity_id", u(5)),
+            ("action_type", enum_v(ACTION_CRAFT)),
+            ("layer", enum_v(0)),
+            ("target", some(u(77))),
+            ("recipe_id", some(i(12))),
+            ("client_cancel", Val::Bool(false)),
+            ("last_action_result", enum_v(0)),
+        ]);
+        st.Replace(&snapshot_batch(vec![
+            ("player_action_state", vec![action.clone()]),
+            (
+                "mobile_entity_state",
+                vec![obj(&[
+                    ("entity_id", u(5)),
+                    ("location_x", f(100.0)),
+                    ("location_z", f(100.0)),
+                    ("dimension", i(0)),
+                ])],
+            ),
+        ]));
+        assert!(st.sticky_work_for(5).is_some());
+        let mut paused = action.clone();
+        if let Val::Object(m) = &mut paused {
+            m.insert("client_cancel".into(), Val::Bool(true));
+            m.insert("last_action_result".into(), enum_v(3));
+        }
+        st.Apply(&Batch {
+            tables: vec![TableUpdate {
+                table: "player_action_state".into(),
+                inserts: vec![paused],
+                deletes: vec![],
+                events: vec![],
+            }],
+            at_micros: 2_000_000,
+        });
+        assert!(st.sticky_work_for(5).is_some());
+        st.Apply(&Batch {
+            tables: vec![TableUpdate {
+                table: "mobile_entity_state".into(),
+                inserts: vec![obj(&[
+                    ("entity_id", u(5)),
+                    ("location_x", f(900.0)),
+                    ("location_z", f(100.0)),
+                    ("dimension", i(0)),
+                ])],
+                deletes: vec![obj(&[("entity_id", u(5))])],
+                events: vec![],
+            }],
+            at_micros: 3_000_000,
+        });
+        assert!(st.sticky_work_for(5).is_none());
+    }
 }

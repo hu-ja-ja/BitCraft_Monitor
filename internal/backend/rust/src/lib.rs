@@ -1,5 +1,12 @@
 //! Rust implementation of the monitor backend native module.
 
+#![allow(
+    dead_code,
+    non_snake_case,
+    clippy::too_many_arguments,
+    clippy::type_complexity
+)]
+
 mod api;
 mod bsatn;
 mod derive;

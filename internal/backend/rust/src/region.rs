@@ -908,6 +908,8 @@ pub async fn run_region(hub: Arc<Hub>, reg: Arc<RegionShared>) {
             if inner.live {
                 inner.live = false;
             }
+            inner.stamina_stale = true;
+            inner.ping_ms = 0;
         }
         if live_for >= Duration::from_secs(30) {
             base = Duration::from_secs(5);
@@ -981,7 +983,6 @@ async fn run_region_connection(hub: &Arc<Hub>, reg: &Arc<RegionShared>) -> Resul
                 {
                     let mut inner = reg.inner.lock().unwrap();
                     inner.synced = false;
-                    inner.stamina_stale = true;
                 }
                 hub.subscribes.fetch_add(1, Ordering::Relaxed);
                 if let Err(e) = conn.unsubscribe(next_req, old_set).await {
