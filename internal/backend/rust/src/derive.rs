@@ -118,20 +118,20 @@ fn idle_since(st: &Store, v: &AccountView, now: i64) -> i64 {
 }
 
 fn has_active_action(st: &Store, id: u64, now: i64) -> bool {
-    for row in st.rows_where("player_action_state", "entity_id", id) {
+    for row in st.iter_rows_where("player_action_state", "entity_id", id) {
         let atype = enum_tag(row.get("action_type"));
         if atype == ACTION_NONE {
             continue;
         }
         if atype == ACTION_PLAYER_MOVE || atype == ACTION_DEPLOYABLE_MOVE {
-            if let Some(end) = move_end_micros(&row) {
+            if let Some(end) = move_end_micros(row) {
                 if now <= end + TRAVEL_GRACE_MS * 1000 {
                     return true;
                 }
             }
             continue;
         }
-        if is_work_action(atype) && work_row_paused(&row) {
+        if is_work_action(atype) && work_row_paused(row) {
             continue;
         }
         return true;
@@ -141,12 +141,12 @@ fn has_active_action(st: &Store, id: u64, now: i64) -> bool {
 
 fn last_move_end(st: &Store, id: u64) -> Option<i64> {
     let mut latest: Option<i64> = None;
-    for row in st.rows_where("player_action_state", "entity_id", id) {
+    for row in st.iter_rows_where("player_action_state", "entity_id", id) {
         let atype = enum_tag(row.get("action_type"));
         if atype != ACTION_PLAYER_MOVE && atype != ACTION_DEPLOYABLE_MOVE {
             continue;
         }
-        if let Some(end) = move_end_micros(&row) {
+        if let Some(end) = move_end_micros(row) {
             latest = Some(latest.map(|v| v.max(end)).unwrap_or(end));
         }
     }
@@ -161,8 +161,8 @@ fn passive_crafts(
 ) -> Vec<PassiveCraft> {
     let mut crafts: Vec<PassiveCraft> = Vec::new();
     for store in stores {
-        for row in store.rows_where("passive_craft_state", "owner_entity_id", owner) {
-            let recipe_id = row_i64(&row, "recipe_id").unwrap_or(0);
+        for row in store.iter_rows_where("passive_craft_state", "owner_entity_id", owner) {
+            let recipe_id = row_i64(row, "recipe_id").unwrap_or(0);
             let status = enum_tag(row.get("status"));
             let name = static_data
                 .map(|s| s.recipe_name(recipe_id))
@@ -170,7 +170,7 @@ fn passive_crafts(
             let mut craft = PassiveCraft {
                 recipe_id,
                 name,
-                building: building_name(store, static_data, &row),
+                building: building_name(store, static_data, row),
                 status,
                 eta_micros: 0,
                 remaining_ms: 0,
@@ -227,14 +227,14 @@ fn placeables(
 ) -> Vec<Placeable> {
     let mut items: Vec<Placeable> = Vec::new();
     for store in stores {
-        let mut timers: HashMap<u64, Row> = HashMap::new();
-        for row in store.rows("placeable_growth_timer") {
-            if let Some(id) = row_u64(&row, "entity_id") {
+        let mut timers: HashMap<u64, &Row> = HashMap::new();
+        for row in store.iter_rows("placeable_growth_timer") {
+            if let Some(id) = row_u64(row, "entity_id") {
                 timers.insert(id, row);
             }
         }
-        for row in store.rows_where("placeable_state", "owner_entity_id", owner) {
-            let Some(entity_id) = row_u64(&row, "entity_id") else {
+        for row in store.iter_rows_where("placeable_state", "owner_entity_id", owner) {
+            let Some(entity_id) = row_u64(row, "entity_id") else {
                 continue;
             };
             let Some(timer) = timers.get(&entity_id) else {
@@ -243,7 +243,7 @@ fn placeables(
             let Some(micros) = schedule_at_micros(timer.get("scheduled_at")) else {
                 continue;
             };
-            let placeable_id = row_i64(&row, "placeable_id").unwrap_or(0);
+            let placeable_id = row_i64(row, "placeable_id").unwrap_or(0);
             let name = static_data
                 .map(|s| s.placeable_name(placeable_id))
                 .unwrap_or_default();
@@ -296,8 +296,7 @@ fn building_name(st: &Store, static_data: Option<&StaticData>, row: &Row) -> Str
 // ---- actions ----
 
 pub fn attacking(st: &Store, id: u64) -> bool {
-    st.rows_where("player_action_state", "entity_id", id)
-        .iter()
+    st.iter_rows_where("player_action_state", "entity_id", id)
         .any(|r| enum_tag(r.get("action_type")) == ACTION_ATTACK)
 }
 
@@ -321,13 +320,14 @@ fn current_action(st: &Store, static_data: Option<&StaticData>, id: u64) -> Opti
     if attacking(st, id) {
         return None;
     }
-    let rows = st.rows_where("player_action_state", "entity_id", id);
-    let refs: Vec<&Row> = rows.iter().collect();
-    if let Some(row) = select_action_row(&refs) {
+    let rows: Vec<&Row> = st
+        .iter_rows_where("player_action_state", "entity_id", id)
+        .collect();
+    if let Some(row) = select_action_row(&rows) {
         let atype = enum_tag(row.get("action_type"));
         if is_work_action(atype) {
-            if !work_row_paused(&row) {
-                return resolve_action(st, static_data, id, &row, 0);
+            if !work_row_paused(row) {
+                return resolve_action(st, static_data, id, row, 0);
             }
         } else if atype != ACTION_NONE {
             return None;
@@ -351,12 +351,13 @@ pub fn clear_finished_sticky(st: &mut Store, static_data: Option<&StaticData>, o
     if !st.has_sticky(owner) || attacking(st, owner) {
         return;
     }
-    let rows = st.rows_where("player_action_state", "entity_id", owner);
-    let refs: Vec<&Row> = rows.iter().collect();
-    if let Some(row) = select_action_row(&refs) {
+    let rows: Vec<&Row> = st
+        .iter_rows_where("player_action_state", "entity_id", owner)
+        .collect();
+    if let Some(row) = select_action_row(&rows) {
         let atype = enum_tag(row.get("action_type"));
         if is_work_action(atype) {
-            if !work_row_paused(&row) {
+            if !work_row_paused(row) {
                 return;
             }
         } else if atype != ACTION_NONE {
@@ -626,8 +627,8 @@ fn find_project(
         }
         false
     };
-    for row in st.rows("progressive_action_state") {
-        if consider(&row) {
+    for row in st.iter_rows("progressive_action_state") {
+        if consider(row) {
             return Some((best.unwrap(), best_id));
         }
     }
@@ -768,9 +769,8 @@ fn buff_timestamp(v: Option<&Val>) -> Option<i64> {
 // ---- travel ----
 
 fn travel_state(st: &Store, id: u64, now: i64) -> Option<Travel> {
-    let rows = st.rows_where("player_action_state", "entity_id", id);
     let mut chosen: Option<&Row> = None;
-    for r in &rows {
+    for r in st.iter_rows_where("player_action_state", "entity_id", id) {
         let atype = enum_tag(r.get("action_type"));
         if atype != ACTION_PLAYER_MOVE && atype != ACTION_DEPLOYABLE_MOVE {
             continue;
@@ -1024,9 +1024,9 @@ impl<'a> EventCtx<'a> {
             }
         }
         self.st
-            .rows("placeable_growth_timer")
-            .into_iter()
+            .iter_rows("placeable_growth_timer")
             .find(|row| row_u64(row, "entity_id") == Some(entity_id))
+            .cloned()
     }
 
     fn placeable_timer(
@@ -1295,8 +1295,8 @@ fn action_target_accounts(
             }
         }
     };
-    for row in st.rows("player_action_state") {
-        include(Some(&row));
+    for row in st.iter_rows("player_action_state") {
+        include(Some(row));
     }
     for ch in changes {
         if ch.table == "player_action_state" {
@@ -1364,8 +1364,8 @@ fn extract_action_owner(row: Option<&Row>, target: u64, tracked: &HashSet<u64>) 
 }
 
 fn extract_owner(st: &Store, target: u64, tracked: &HashSet<u64>) -> u64 {
-    for row in st.rows("player_action_state") {
-        if let Some(owner) = extract_action_owner(Some(&row), target, tracked) {
+    for row in st.iter_rows("player_action_state") {
+        if let Some(owner) = extract_action_owner(Some(row), target, tracked) {
             return owner;
         }
     }
@@ -1490,8 +1490,8 @@ fn project_workers(
             }
         }
     };
-    for row in st.rows("player_action_state") {
-        include(Some(&row));
+    for row in st.iter_rows("player_action_state") {
+        include(Some(row));
     }
     for ch in changes {
         if ch.table == "player_action_state" {
@@ -1523,8 +1523,8 @@ fn project_workers(
 }
 
 fn has_open_passive(st: &Store, account: u64, recipe: i64) -> bool {
-    for row in st.rows_where("passive_craft_state", "owner_entity_id", account) {
-        if row_i64(&row, "recipe_id") != Some(recipe) {
+    for row in st.iter_rows_where("passive_craft_state", "owner_entity_id", account) {
+        if row_i64(row, "recipe_id") != Some(recipe) {
             continue;
         }
         let status = enum_tag(row.get("status"));
@@ -1537,8 +1537,8 @@ fn has_open_passive(st: &Store, account: u64, recipe: i64) -> bool {
 
 fn completed_passives(st: &Store, account: u64, recipe: i64) -> i64 {
     let mut n = 0;
-    for row in st.rows_where("passive_craft_state", "owner_entity_id", account) {
-        if row_i64(&row, "recipe_id") != Some(recipe) {
+    for row in st.iter_rows_where("passive_craft_state", "owner_entity_id", account) {
+        if row_i64(row, "recipe_id") != Some(recipe) {
             continue;
         }
         if enum_tag(row.get("status")) == PASSIVE_COMPLETE {
@@ -1687,7 +1687,7 @@ mod tests {
     fn obj(pairs: &[(&str, Val)]) -> Val {
         let mut m = HashMap::new();
         for (k, v) in pairs {
-            m.insert((*k).to_string(), v.clone());
+            m.insert(std::sync::Arc::from(*k), v.clone());
         }
         Val::Object(m)
     }
@@ -1705,6 +1705,10 @@ mod tests {
     }
     fn enum_v(tag: i64) -> Val {
         Val::Array(vec![i(tag), obj(&[])])
+    }
+
+    fn row(pairs: &[(&str, Val)]) -> Row {
+        Row::new(obj(pairs))
     }
 
     fn tracked(ids: &[u64]) -> HashSet<u64> {
@@ -1725,7 +1729,7 @@ mod tests {
                 .into_iter()
                 .map(|(t, rows)| TableUpdate {
                     table: t.into(),
-                    inserts: rows,
+                    inserts: rows.into_iter().map(std::sync::Arc::new).collect(),
                     deletes: Vec::new(),
                     events: Vec::new(),
                 })
@@ -1754,8 +1758,8 @@ mod tests {
         let b = Batch {
             tables: vec![TableUpdate {
                 table: "stamina_state".into(),
-                inserts: vec![obj(&[("entity_id", u(1)), ("stamina", f(100.0))])],
-                deletes: vec![obj(&[("entity_id", u(1))])],
+                inserts: vec![row(&[("entity_id", u(1)), ("stamina", f(100.0))])],
+                deletes: vec![row(&[("entity_id", u(1))])],
                 events: vec![],
             }],
             at_micros: 2_000_000,
@@ -1828,26 +1832,26 @@ mod tests {
             tables: vec![
                 TableUpdate {
                     table: "health_state".into(),
-                    inserts: vec![obj(&[("entity_id", u(1)), ("health", f(80.0))])],
-                    deletes: vec![obj(&[("entity_id", u(1))])],
+                    inserts: vec![row(&[("entity_id", u(1)), ("health", f(80.0))])],
+                    deletes: vec![row(&[("entity_id", u(1))])],
                     events: vec![],
                 },
                 TableUpdate {
                     table: "satiation_state".into(),
-                    inserts: vec![obj(&[("entity_id", u(1)), ("satiation", f(25.0))])],
-                    deletes: vec![obj(&[("entity_id", u(1))])],
+                    inserts: vec![row(&[("entity_id", u(1)), ("satiation", f(25.0))])],
+                    deletes: vec![row(&[("entity_id", u(1))])],
                     events: vec![],
                 },
                 TableUpdate {
                     table: "passive_craft_state".into(),
-                    inserts: vec![obj(&[
+                    inserts: vec![row(&[
                         ("entity_id", u(99)),
                         ("owner_entity_id", u(1)),
                         ("building_entity_id", u(7)),
                         ("recipe_id", i(10)),
                         ("status", enum_v(2)),
                     ])],
-                    deletes: vec![obj(&[("entity_id", u(99))])],
+                    deletes: vec![row(&[("entity_id", u(99))])],
                     events: vec![],
                 },
             ],
@@ -1954,7 +1958,7 @@ mod tests {
         st.Apply(&Batch {
             tables: vec![TableUpdate {
                 table: "player_action_state".into(),
-                inserts: vec![paused],
+                inserts: vec![Row::new(paused)],
                 deletes: vec![],
                 events: vec![],
             }],
@@ -1964,13 +1968,13 @@ mod tests {
         st.Apply(&Batch {
             tables: vec![TableUpdate {
                 table: "mobile_entity_state".into(),
-                inserts: vec![obj(&[
+                inserts: vec![row(&[
                     ("entity_id", u(5)),
                     ("location_x", f(900.0)),
                     ("location_z", f(100.0)),
                     ("dimension", i(0)),
                 ])],
-                deletes: vec![obj(&[("entity_id", u(5))])],
+                deletes: vec![row(&[("entity_id", u(5))])],
                 events: vec![],
             }],
             at_micros: 3_000_000,
@@ -2016,8 +2020,8 @@ mod tests {
         st.Apply(&Batch {
             tables: vec![TableUpdate {
                 table: "player_action_state".into(),
-                inserts: vec![build(true)],
-                deletes: vec![build(false)],
+                inserts: vec![Row::new(build(true))],
+                deletes: vec![Row::new(build(false))],
                 events: vec![],
             }],
             at_micros: 2_000_000,
@@ -2044,7 +2048,7 @@ mod event_tests {
     fn obj(pairs: &[(&str, Val)]) -> Val {
         let mut m = HashMap::new();
         for (k, v) in pairs {
-            m.insert((*k).to_string(), v.clone());
+            m.insert(std::sync::Arc::from(*k), v.clone());
         }
         Val::Object(m)
     }
@@ -2059,6 +2063,9 @@ mod event_tests {
     }
     fn some(v: Val) -> Val {
         Val::Array(vec![i(0), v])
+    }
+    fn row(pairs: &[(&str, Val)]) -> Row {
+        Row::new(obj(pairs))
     }
     fn enum_v(tag: i64) -> Val {
         Val::Array(vec![i(tag), obj(&[])])
@@ -2075,7 +2082,7 @@ mod event_tests {
                 .into_iter()
                 .map(|(t, rows)| TableUpdate {
                     table: t.into(),
-                    inserts: rows,
+                    inserts: rows.into_iter().map(std::sync::Arc::new).collect(),
                     deletes: vec![],
                     events: vec![],
                 })
@@ -2087,8 +2094,8 @@ mod event_tests {
         Batch {
             tables: vec![TableUpdate {
                 table: table.into(),
-                inserts,
-                deletes,
+                inserts: inserts.into_iter().map(std::sync::Arc::new).collect(),
+                deletes: deletes.into_iter().map(std::sync::Arc::new).collect(),
                 events: vec![],
             }],
             at_micros: at,
@@ -2160,13 +2167,13 @@ mod event_tests {
         );
         batch.tables.push(TableUpdate {
             table: "terraform_progress_state".into(),
-            inserts: vec![obj(&[
+            inserts: vec![row(&[
                 ("entity_id", u(60)),
                 ("final_height_target", i(5)),
                 ("next_height_target", i(0)),
                 ("progress", i(0)),
             ])],
-            deletes: vec![obj(&[("entity_id", u(60))])],
+            deletes: vec![row(&[("entity_id", u(60))])],
             events: vec![],
         });
         let changes = st.Apply(&batch);
@@ -2266,32 +2273,35 @@ mod event_tests {
                 table: "player_action_state".into(),
                 key: 1,
                 before: None,
-                after: Some(action_row(1, ACTION_EXTRACT, 999)),
+                after: Some(Row::new(action_row(1, ACTION_EXTRACT, 999))),
             },
             Change {
                 table: "resource_state".into(),
                 key: 777,
                 before: None,
-                after: Some(obj(&[("entity_id", u(777)), ("resource_id", i(938536485))])),
+                after: Some(Row::new(obj(&[
+                    ("entity_id", u(777)),
+                    ("resource_id", i(938536485)),
+                ]))),
             },
             Change {
                 table: "placeable_state".into(),
                 key: 888,
                 before: None,
-                after: Some(obj(&[
+                after: Some(Row::new(obj(&[
                     ("entity_id", u(888)),
                     ("owner_entity_id", u(1)),
                     ("placeable_id", i(600)),
-                ])),
+                ]))),
             },
             Change {
                 table: "building_state".into(),
                 key: 889,
                 before: None,
-                after: Some(obj(&[
+                after: Some(Row::new(obj(&[
                     ("entity_id", u(889)),
                     ("building_description_id", i(1829010548)),
-                ])),
+                ]))),
             },
         ];
         let spawns = detect_spawns(&changes, Some(&static_data), &tracked(&[1]));

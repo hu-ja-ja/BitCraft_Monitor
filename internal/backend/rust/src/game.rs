@@ -1,16 +1,19 @@
 //! Static game data model, localization, catalog generation and fetch/parse.
 
 use crate::value::{enum_index, option_value, to_bool, to_f64, to_i64, Val};
+use serde::{Deserialize, Serialize};
 use std::collections::{HashMap, HashSet};
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Stack {
     pub item_type: i64,
     pub item_id: i64,
     pub quantity: i64,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Recipe {
     pub id: i64,
     pub name: String,
@@ -20,27 +23,31 @@ pub struct Recipe {
     pub inputs: Vec<Stack>,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct ResourceInfo {
     pub name: String,
     pub max_health: f64,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct Construction {
     pub name: String,
     pub actions: i64,
     pub building_id: i64,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct BuffStat {
     pub r#type: i64,
     pub value: f64,
     pub percent: bool,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct BuffOrigin {
     pub kind: String,
     pub id: i64,
@@ -48,18 +55,32 @@ pub struct BuffOrigin {
     pub chance: f64,
 }
 
-#[derive(Clone, Debug, Default, PartialEq)]
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub struct BuffInfo {
     pub name: String,
     pub raw_name: String,
     pub buff_type: String,
     pub category: String,
     pub beneficial: bool,
+    #[serde(deserialize_with = "de_icon")]
     pub icon: i32,
     pub stats: Vec<BuffStat>,
 }
 
-#[derive(Clone, Debug, Default)]
+fn de_icon<'de, D>(deserializer: D) -> Result<i32, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = serde_json::Value::deserialize(deserializer)?;
+    Ok(match value {
+        serde_json::Value::Number(n) => n.as_i64().unwrap_or(0) as i32,
+        serde_json::Value::String(s) => s.chars().next().map(|c| c as i32).unwrap_or(0),
+        _ => 0,
+    })
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
 pub struct StaticData {
     pub fetched_at: i64,
     pub schema_sig: String,

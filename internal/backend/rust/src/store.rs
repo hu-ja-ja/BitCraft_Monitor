@@ -500,17 +500,17 @@ impl Store {
         let Some(row) = select_action_row(&own) else {
             return;
         };
-        let Some(atype) = action_type(&row) else {
+        let Some(atype) = action_type(row) else {
             return;
         };
-        if is_work_action(atype) && !work_row_paused(&row) {
+        if is_work_action(atype) && !work_row_paused(row) {
             let mut work = StickyWork {
                 row: row.clone(),
                 pos: MobilePos::default(),
                 project: 0,
             };
             if atype == ACTION_CRAFT {
-                if let Some((_, building, recipe)) = craft_row_target(Some(&row)) {
+                if let Some((_, building, recipe)) = craft_row_target(Some(row)) {
                     work.project =
                         self.resolve_craft_project_locked(id, building, recipe, preferred);
                     if work.project != 0 {
@@ -616,27 +616,21 @@ impl Store {
         self.tables.get(table).and_then(|m| m.get(&id))
     }
 
-    pub fn rows(&self, table: &str) -> Vec<Row> {
-        self.tables
-            .get(table)
-            .map(|m| m.values().cloned().collect())
-            .unwrap_or_default()
-    }
-
     pub fn iter_rows(&self, table: &str) -> impl Iterator<Item = &Row> {
         self.tables.get(table).into_iter().flat_map(|m| m.values())
     }
 
-    pub fn rows_where(&self, table: &str, field: &str, id: u64) -> Vec<Row> {
+    pub fn iter_rows_where<'a>(
+        &'a self,
+        table: &'a str,
+        field: &'a str,
+        id: u64,
+    ) -> impl Iterator<Item = &'a Row> + 'a {
         self.tables
             .get(table)
-            .map(|m| {
-                m.values()
-                    .filter(|r| row_u64(r, field) == Some(id))
-                    .cloned()
-                    .collect()
-            })
-            .unwrap_or_default()
+            .into_iter()
+            .flat_map(|m| m.values())
+            .filter(move |r| row_u64(r, field) == Some(id))
     }
 
     pub fn sticky_work_for(&self, account: u64) -> Option<StickyWork> {
@@ -690,7 +684,7 @@ impl Store {
             })
             .unwrap_or_default();
         if let Some(row) = select_action_row(&own) {
-            if is_work_row(&row) && !work_row_paused(&row) {
+            if is_work_row(row) && !work_row_paused(row) {
                 return;
             }
         }

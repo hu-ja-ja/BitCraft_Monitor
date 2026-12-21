@@ -2,8 +2,9 @@
 //! store and the derived-state code.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 
-pub type Row = Val;
+pub type Row = Arc<Val>;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Val {
@@ -13,7 +14,7 @@ pub enum Val {
     Float(f64),
     Str(String),
     Array(Vec<Val>),
-    Object(HashMap<String, Val>),
+    Object(HashMap<Arc<str>, Val>),
 }
 
 impl Val {
@@ -31,7 +32,7 @@ impl Val {
         }
     }
 
-    pub fn as_object(&self) -> Option<&HashMap<String, Val>> {
+    pub fn as_object(&self) -> Option<&HashMap<Arc<str>, Val>> {
         match self {
             Val::Object(m) => Some(m),
             _ => None,

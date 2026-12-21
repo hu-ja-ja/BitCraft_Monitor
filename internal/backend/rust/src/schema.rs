@@ -3,6 +3,7 @@
 use serde_json::Value as Json;
 use std::collections::HashMap;
 use std::path::Path;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 #[derive(Clone, Debug)]
@@ -23,8 +24,8 @@ pub enum AlgType {
     I256,
     F32,
     F64,
-    Product(Vec<(String, AlgType)>),
-    Sum(Vec<(String, AlgType)>),
+    Product(Vec<(Arc<str>, AlgType)>),
+    Sum(Vec<(Arc<str>, AlgType)>),
     Array(Box<AlgType>),
     Map(Box<AlgType>, Box<AlgType>),
     Ref(usize),
@@ -34,7 +35,7 @@ pub enum AlgType {
 pub struct TableSchema {
     pub name: String,
     pub product_type_ref: usize,
-    pub columns: Vec<String>,
+    pub columns: Vec<Arc<str>>,
     pub pk: Option<usize>,
 }
 
@@ -255,12 +256,12 @@ fn parse_alg_type(v: &Json) -> Result<AlgType, String> {
                 .ok_or_else(|| format!("Product without elements: {val}"))?;
             let mut out = Vec::with_capacity(elements.len());
             for (i, e) in elements.iter().enumerate() {
-                let name = e
+                let name: Arc<str> = e
                     .get("name")
                     .and_then(|n| n.get("some"))
                     .and_then(|s| s.as_str())
-                    .map(|s| s.to_string())
-                    .unwrap_or_else(|| i.to_string());
+                    .map(Arc::from)
+                    .unwrap_or_else(|| Arc::from(i.to_string()));
                 let at = e
                     .get("algebraic_type")
                     .ok_or_else(|| format!("product element without type: {e}"))?;
@@ -275,12 +276,12 @@ fn parse_alg_type(v: &Json) -> Result<AlgType, String> {
                 .ok_or_else(|| format!("Sum without variants: {val}"))?;
             let mut out = Vec::with_capacity(variants.len());
             for (i, e) in variants.iter().enumerate() {
-                let name = e
+                let name: Arc<str> = e
                     .get("name")
                     .and_then(|n| n.get("some"))
                     .and_then(|s| s.as_str())
-                    .map(|s| s.to_string())
-                    .unwrap_or_else(|| i.to_string());
+                    .map(Arc::from)
+                    .unwrap_or_else(|| Arc::from(i.to_string()));
                 let at = e
                     .get("algebraic_type")
                     .ok_or_else(|| format!("variant without type: {e}"))?;
@@ -295,55 +296,139 @@ fn parse_alg_type(v: &Json) -> Result<AlgType, String> {
 
 const SCHEMA_MAX_AGE: Duration = Duration::from_secs(6 * 3600);
 
+#[derive(Clone, PartialEq, Eq)]
+struct FileStamp {
+    modified: Option<SystemTime>,
+    len: u64,
+}
+
+#[derive(Default)]
+pub struct SchemaCache {
+    entries: Mutex<HashMap<String, (FileStamp, Arc<Schema>)>>,
+    parse_lock: Mutex<()>,
+}
+
+impl SchemaCache {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    fn parse(&self, text: &str) -> Result<Schema, String> {
+        let _guard = self.parse_lock.lock().unwrap();
+        Schema::parse(text)
+    }
+
+    fn cached(&self, db: &str, stamp: &FileStamp) -> Option<Arc<Schema>> {
+        self.entries
+            .lock()
+            .unwrap()
+            .get(db)
+            .filter(|(at, _)| at == stamp)
+            .map(|(_, schema)| schema.clone())
+    }
+
+    fn store(&self, db: &str, stamp: FileStamp, schema: Arc<Schema>) {
+        self.entries
+            .lock()
+            .unwrap()
+            .insert(db.to_string(), (stamp, schema));
+    }
+
+    pub fn invalidate(&self, db: &str) {
+        self.entries.lock().unwrap().remove(db);
+    }
+
+    pub async fn load(
+        &self,
+        client: &reqwest::Client,
+        cache_dir: &Path,
+        port: u16,
+        db: &str,
+    ) -> Result<Arc<Schema>, String> {
+        std::fs::create_dir_all(cache_dir).ok();
+        let path = cache_dir.join(format!("schema_{db}.json"));
+        let (stamp, fresh) = match std::fs::metadata(&path) {
+            Ok(m) => {
+                let modified = m.modified().ok();
+                let fresh = modified
+                    .and_then(|t| SystemTime::now().duration_since(t).ok())
+                    .map(|age| age < SCHEMA_MAX_AGE)
+                    .unwrap_or(false);
+                (
+                    Some(FileStamp {
+                        modified,
+                        len: m.len(),
+                    }),
+                    fresh,
+                )
+            }
+            Err(_) => (None, false),
+        };
+        let cached = stamp.as_ref().and_then(|st| {
+            let schema = self.cached(db, st).or_else(|| {
+                let text = std::fs::read_to_string(&path).ok()?;
+                let parsed = Arc::new(self.parse(&text).ok()?);
+                self.store(db, st.clone(), parsed.clone());
+                Some(parsed)
+            });
+            schema.map(|schema| (schema, fresh))
+        });
+        if let Some((schema, true)) = cached {
+            return Ok(schema);
+        }
+        let url =
+            format!("https://relay.bitcraftsync.app:{port}/v1/database/{db}/schema?version=9");
+        let fetched = async {
+            let resp = client
+                .get(&url)
+                .timeout(Duration::from_secs(120))
+                .send()
+                .await
+                .map_err(|e| format!("schema fetch: {e}"))?;
+            if !resp.status().is_success() {
+                return Err(format!("schema fetch: {}", resp.status()));
+            }
+            resp.text().await.map_err(|e| format!("schema read: {e}"))
+        }
+        .await;
+        match fetched {
+            Ok(text) => match self.parse(&text) {
+                Ok(schema) => {
+                    let _ = std::fs::write(&path, &text);
+                    let schema = Arc::new(schema);
+                    if let Ok(m) = std::fs::metadata(&path) {
+                        self.store(
+                            db,
+                            FileStamp {
+                                modified: m.modified().ok(),
+                                len: m.len(),
+                            },
+                            schema.clone(),
+                        );
+                    }
+                    Ok(schema)
+                }
+                Err(err) => match cached {
+                    Some((schema, _)) => Ok(schema),
+                    None => Err(err),
+                },
+            },
+            Err(err) => match cached {
+                Some((schema, _)) => Ok(schema),
+                None => Err(err),
+            },
+        }
+    }
+}
+
+#[cfg(test)]
 pub async fn load_schema(
     client: &reqwest::Client,
     cache_dir: &Path,
     port: u16,
     db: &str,
-) -> Result<Schema, String> {
-    std::fs::create_dir_all(cache_dir).ok();
-    let path = cache_dir.join(format!("schema_{db}.json"));
-    let cached = std::fs::read_to_string(&path).ok().and_then(|text| {
-        let fresh = std::fs::metadata(&path)
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| SystemTime::now().duration_since(t).ok())
-            .map(|age| age < SCHEMA_MAX_AGE)
-            .unwrap_or(false);
-        Schema::parse(&text).ok().map(|s| (s, fresh))
-    });
-    if let Some((schema, true)) = cached {
-        return Ok(schema);
-    }
-    let url = format!("https://relay.bitcraftsync.app:{port}/v1/database/{db}/schema?version=9");
-    let fetched = async {
-        let resp = client
-            .get(&url)
-            .timeout(Duration::from_secs(120))
-            .send()
-            .await
-            .map_err(|e| format!("schema fetch: {e}"))?;
-        if !resp.status().is_success() {
-            return Err(format!("schema fetch: {}", resp.status()));
-        }
-        let text = resp.text().await.map_err(|e| format!("schema read: {e}"))?;
-        let schema = Schema::parse(&text)?;
-        Ok::<(Schema, String), String>((schema, text))
-    }
-    .await;
-    match fetched {
-        Ok((schema, text)) => {
-            let _ = std::fs::write(&path, text);
-            Ok(schema)
-        }
-        Err(err) => {
-            if let Some((schema, _)) = cached {
-                Ok(schema)
-            } else {
-                Err(err)
-            }
-        }
-    }
+) -> Result<Arc<Schema>, String> {
+    SchemaCache::new().load(client, cache_dir, port, db).await
 }
 
 pub fn invalidate_schema_cache(cache_dir: &Path, db: &str) {
@@ -355,9 +440,9 @@ mod tests {
     use super::*;
 
     fn schema_with_column(extra: &str) -> Schema {
-        let mut columns = vec![("entity_id".to_string(), AlgType::U64)];
+        let mut columns: Vec<(Arc<str>, AlgType)> = vec![(Arc::from("entity_id"), AlgType::U64)];
         if !extra.is_empty() {
-            columns.push((extra.to_string(), AlgType::String));
+            columns.push((Arc::from(extra), AlgType::String));
         }
         Schema {
             types: vec![AlgType::U64, AlgType::Product(columns.clone())],
@@ -366,7 +451,7 @@ mod tests {
                 TableSchema {
                     name: "demo".to_string(),
                     product_type_ref: 1,
-                    columns: columns.into_iter().map(|(name, _)| name).collect(),
+                    columns: columns.iter().map(|(name, _)| name.clone()).collect(),
                     pk: Some(0),
                 },
             )]),
@@ -379,5 +464,34 @@ mod tests {
         let b = schema_with_column("extra");
         assert_eq!(a.signature(), a.signature());
         assert_ne!(a.signature(), b.signature());
+    }
+
+    #[tokio::test]
+    async fn schema_cache_shares_parsed_schema_and_invalidates() {
+        let dir =
+            std::env::temp_dir().join(format!("bitcraft-schema-cache-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let json = r#"{
+            "typespace":{"types":[
+                {"U64":{}},
+                {"Product":{"elements":[
+                    {"name":{"some":"entity_id"},"algebraic_type":{"U64":{}}}
+                ]}}
+            ]},
+            "tables":[
+                {"name":"demo","product_type_ref":1,"primary_key":[0]}
+            ]
+        }"#;
+        std::fs::write(dir.join("schema_demo.json"), json).unwrap();
+        let cache = SchemaCache::new();
+        let http = reqwest::Client::new();
+        let a = cache.load(&http, &dir, 3000, "demo").await.unwrap();
+        let b = cache.load(&http, &dir, 3000, "demo").await.unwrap();
+        assert!(std::sync::Arc::ptr_eq(&a, &b));
+        assert!(a.tables.contains_key("demo"));
+        cache.invalidate("demo");
+        let c = cache.load(&http, &dir, 3000, "demo").await.unwrap();
+        assert!(!std::sync::Arc::ptr_eq(&a, &c));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -3,6 +3,7 @@
 use crate::schema::{AlgType, Schema};
 use crate::value::{Row, Val};
 use std::collections::HashMap;
+use std::sync::Arc;
 
 pub struct Reader<'a> {
     data: &'a [u8],
@@ -103,7 +104,7 @@ pub fn decode_row(schema: &Schema, table: &str, data: &[u8]) -> Result<Row, Stri
         .table_type(table)
         .ok_or_else(|| format!("unknown table {table}"))?;
     let mut r = Reader::new(data);
-    decode_alg(schema, ty, &mut r)
+    decode_alg(schema, ty, &mut r).map(Arc::new)
 }
 
 pub fn decode_alg(schema: &Schema, ty: &AlgType, r: &mut Reader) -> Result<Val, String> {
@@ -199,5 +200,47 @@ fn decode_alg_depth(
             }
             Ok(Val::Array(out))
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::schema::TableSchema;
+    use std::collections::HashMap;
+
+    #[test]
+    fn decoded_rows_share_schema_column_names() {
+        let entity_name: Arc<str> = Arc::from("entity_id");
+        let value_name: Arc<str> = Arc::from("value");
+        let schema = Schema {
+            types: vec![AlgType::Product(vec![
+                (entity_name.clone(), AlgType::U64),
+                (value_name.clone(), AlgType::U64),
+            ])],
+            tables: HashMap::from([(
+                "demo".to_string(),
+                TableSchema {
+                    name: "demo".to_string(),
+                    product_type_ref: 0,
+                    columns: vec![entity_name.clone(), value_name.clone()],
+                    pk: Some(0),
+                },
+            )]),
+        };
+        let mut bytes = Vec::new();
+        bytes.extend_from_slice(&7u64.to_le_bytes());
+        bytes.extend_from_slice(&9u64.to_le_bytes());
+        let a = decode_row(&schema, "demo", &bytes).unwrap();
+        let b = decode_row(&schema, "demo", &bytes).unwrap();
+        let map_a = a.as_object().unwrap();
+        let map_b = b.as_object().unwrap();
+        let (key_a, _) = map_a.get_key_value("entity_id").unwrap();
+        let (key_b, _) = map_b.get_key_value("entity_id").unwrap();
+        assert!(Arc::ptr_eq(key_a, &entity_name));
+        assert!(Arc::ptr_eq(key_b, &entity_name));
+        assert!(Arc::ptr_eq(key_a, key_b));
+        let (vkey, _) = map_a.get_key_value("value").unwrap();
+        assert!(Arc::ptr_eq(vkey, &value_name));
     }
 }

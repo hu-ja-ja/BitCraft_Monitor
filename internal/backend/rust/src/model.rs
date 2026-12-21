@@ -38,7 +38,7 @@ pub fn is_work_row(row: &Row) -> bool {
 
 /// selectActionRow picks the base layer's action row, or the upper body's
 /// when the base row is absent.
-pub fn select_action_row(rows: &[&Row]) -> Option<Row> {
+pub fn select_action_row<'a>(rows: &[&'a Row]) -> Option<&'a Row> {
     let mut base: Option<&Row> = None;
     let mut upper: Option<&Row> = None;
     for row in rows {
@@ -49,7 +49,7 @@ pub fn select_action_row(rows: &[&Row]) -> Option<Row> {
             upper = Some(row);
         }
     }
-    base.or(upper).cloned()
+    base.or(upper)
 }
 
 pub fn work_row_paused(row: &Row) -> bool {

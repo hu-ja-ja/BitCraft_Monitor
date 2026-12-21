@@ -703,9 +703,9 @@ mod tests {
     fn obj(pairs: &[(&str, Val)]) -> Row {
         let mut map = Map::new();
         for (key, value) in pairs {
-            map.insert((*key).to_string(), value.clone());
+            map.insert(std::sync::Arc::from(*key), value.clone());
         }
-        Val::Object(map)
+        Row::new(Val::Object(map))
     }
 
     fn row(table: &str, id: u64, v: u64) -> Row {

@@ -9,7 +9,8 @@ use crate::mygo::{
 use crate::protocol::{subscribe_url, Connection, ServerMessage, TableRows};
 use crate::schema::Schema;
 use crate::store::now_micros;
-use std::collections::HashMap;
+use serde::{Deserialize, Serialize};
+use std::collections::{HashMap, HashSet};
 use std::path::Path;
 use std::time::Duration;
 
@@ -95,36 +96,36 @@ impl StaticPart {
         }
     }
 
-    pub fn merge(&self, dst: &mut StaticData, src: &StaticData) {
+    pub fn merge(&self, dst: &mut StaticData, src: StaticData) {
         match self.name {
             "items" => {
-                dst.items = src.items.clone();
-                dst.cargo = src.cargo.clone();
+                dst.items = src.items;
+                dst.cargo = src.cargo;
             }
             "places" => {
-                dst.buildings = src.buildings.clone();
-                dst.placeables = src.placeables.clone();
-                dst.placeable_tags = src.placeable_tags.clone();
-                dst.placeable_tiers = src.placeable_tiers.clone();
-                dst.placeable_growth = src.placeable_growth.clone();
+                dst.buildings = src.buildings;
+                dst.placeables = src.placeables;
+                dst.placeable_tags = src.placeable_tags;
+                dst.placeable_tiers = src.placeable_tiers;
+                dst.placeable_growth = src.placeable_growth;
             }
             "world" => {
-                dst.resources = src.resources.clone();
-                dst.buffs = src.buffs.clone();
-                dst.stat_names = src.stat_names.clone();
+                dst.resources = src.resources;
+                dst.buffs = src.buffs;
+                dst.stat_names = src.stat_names;
             }
             "construction" => {
-                dst.constructions = src.constructions.clone();
-                dst.terraforms = src.terraforms.clone();
+                dst.constructions = src.constructions;
+                dst.terraforms = src.terraforms;
             }
             "recipes" => {
-                dst.recipes = src.recipes.clone();
+                dst.recipes = src.recipes;
             }
             "spawns" => {
-                dst.spawn_placeables = src.spawn_placeables.clone();
+                dst.spawn_placeables = src.spawn_placeables;
             }
             "buff_origins" => {
-                dst.buff_origins = src.buff_origins.clone();
+                dst.buff_origins = src.buff_origins;
             }
             _ => {}
         }
@@ -518,250 +519,160 @@ where
 
 // ---- cache ----
 
+#[derive(Serialize, Deserialize, Default)]
+#[serde(default)]
+struct StaticCacheFile {
+    #[serde(deserialize_with = "de_time_field")]
+    fetched_at: i64,
+    schema_sig: String,
+    #[serde(deserialize_with = "de_time_map")]
+    parts: HashMap<String, i64>,
+    part_sigs: HashMap<String, String>,
+    items: HashMap<i64, String>,
+    cargo: HashMap<i64, String>,
+    buildings: HashMap<i64, String>,
+    placeables: HashMap<i64, String>,
+    placeable_tags: HashMap<i64, String>,
+    placeable_tiers: HashMap<i64, i64>,
+    placeable_growth: HashMap<i64, bool>,
+    spawn_placeables: HashMap<i64, bool>,
+    resources: HashMap<i64, ResourceInfo>,
+    buffs: HashMap<i64, BuffInfo>,
+    buff_origins: HashMap<i64, Vec<BuffOrigin>>,
+    stat_names: HashMap<i64, String>,
+    constructions: HashMap<i64, Construction>,
+    terraforms: HashMap<i64, i64>,
+    recipes: HashMap<i64, Recipe>,
+}
+
+fn de_time_field<'de, D>(deserializer: D) -> Result<i64, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let v = serde_json::Value::deserialize(deserializer)?;
+    Ok(parse_time_field(Some(&v)))
+}
+
+fn de_time_map<'de, D>(deserializer: D) -> Result<HashMap<String, i64>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let m: HashMap<String, serde_json::Value> = HashMap::deserialize(deserializer)?;
+    Ok(m.into_iter()
+        .map(|(k, v)| (k, parse_time_field(Some(&v))))
+        .collect())
+}
+
+struct SpawnPlaceablesOut<'a>(&'a HashSet<i64>);
+
+impl Serialize for SpawnPlaceablesOut<'_> {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        use serde::ser::SerializeMap;
+        let mut map = serializer.serialize_map(Some(self.0.len()))?;
+        for id in self.0 {
+            map.serialize_entry(id, &true)?;
+        }
+        map.end()
+    }
+}
+
+#[derive(Serialize)]
+struct StaticCacheOut<'a> {
+    fetched_at: i64,
+    schema_sig: &'a str,
+    parts: &'a HashMap<String, i64>,
+    part_sigs: &'a HashMap<String, String>,
+    items: &'a HashMap<i64, String>,
+    cargo: &'a HashMap<i64, String>,
+    buildings: &'a HashMap<i64, String>,
+    placeables: &'a HashMap<i64, String>,
+    placeable_tags: &'a HashMap<i64, String>,
+    placeable_tiers: &'a HashMap<i64, i64>,
+    placeable_growth: &'a HashMap<i64, bool>,
+    spawn_placeables: SpawnPlaceablesOut<'a>,
+    resources: &'a HashMap<i64, ResourceInfo>,
+    buffs: &'a HashMap<i64, BuffInfo>,
+    buff_origins: &'a HashMap<i64, Vec<BuffOrigin>>,
+    stat_names: &'a HashMap<i64, String>,
+    constructions: &'a HashMap<i64, Construction>,
+    terraforms: &'a HashMap<i64, i64>,
+    recipes: &'a HashMap<i64, Recipe>,
+}
+
+pub fn save_static_cache(path: &Path, s: &StaticData) -> Result<(), String> {
+    let out = StaticCacheOut {
+        fetched_at: s.fetched_at,
+        schema_sig: &s.schema_sig,
+        parts: &s.parts,
+        part_sigs: &s.part_sigs,
+        items: &s.items,
+        cargo: &s.cargo,
+        buildings: &s.buildings,
+        placeables: &s.placeables,
+        placeable_tags: &s.placeable_tags,
+        placeable_tiers: &s.placeable_tiers,
+        placeable_growth: &s.placeable_growth,
+        spawn_placeables: SpawnPlaceablesOut(&s.spawn_placeables),
+        resources: &s.resources,
+        buffs: &s.buffs,
+        buff_origins: &s.buff_origins,
+        stat_names: &s.stat_names,
+        constructions: &s.constructions,
+        terraforms: &s.terraforms,
+        recipes: &s.recipes,
+    };
+    std::fs::create_dir_all(path.parent().unwrap_or(Path::new("."))).ok();
+    let tmp = path.with_extension("json.tmp");
+    let file = std::fs::File::create(&tmp).map_err(|e| format!("static write: {e}"))?;
+    let mut writer = std::io::BufWriter::new(file);
+    serde_json::to_writer(&mut writer, &out).map_err(|e| format!("static json: {e}"))?;
+    std::io::Write::flush(&mut writer).map_err(|e| format!("static write: {e}"))?;
+    drop(writer);
+    std::fs::rename(&tmp, path).map_err(|e| format!("static rename: {e}"))
+}
+
 pub fn load_static_cache(path: &Path) -> Option<StaticData> {
-    let text = std::fs::read_to_string(path).ok()?;
-    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let file = std::fs::File::open(path).ok()?;
+    let parsed: StaticCacheFile = serde_json::from_reader(std::io::BufReader::new(file)).ok()?;
     let mut s = StaticData::new();
-    s.fetched_at = parse_time_field(v.get("fetched_at"));
-    s.schema_sig = v
-        .get("schema_sig")
-        .and_then(|x| x.as_str())
-        .unwrap_or("")
-        .to_string();
-    if let Some(m) = v.get("parts").and_then(|v| v.as_object()) {
-        for (k, t) in m {
-            s.parts.insert(k.clone(), parse_time_field(Some(t)));
+    s.fetched_at = parsed.fetched_at;
+    s.schema_sig = parsed.schema_sig;
+    s.parts = parsed.parts;
+    s.part_sigs = parsed.part_sigs;
+    s.items = parsed.items;
+    s.cargo = parsed.cargo;
+    s.buildings = parsed.buildings;
+    s.placeables = parsed.placeables;
+    s.placeable_tags = parsed.placeable_tags;
+    s.placeable_tiers = parsed.placeable_tiers;
+    s.placeable_growth = parsed.placeable_growth;
+    for (id, present) in parsed.spawn_placeables {
+        if present {
+            s.spawn_placeables.insert(id);
         }
     }
-    if let Some(m) = v.get("part_sigs").and_then(|v| v.as_object()) {
-        for (k, sig) in m {
-            if let Some(sig) = sig.as_str() {
-                s.part_sigs.insert(k.clone(), sig.to_string());
-            }
-        }
+    s.resources = parsed.resources;
+    s.buffs = parsed.buffs;
+    s.buff_origins = parsed.buff_origins;
+    s.stat_names = parsed.stat_names;
+    s.constructions = parsed.constructions;
+    s.terraforms = parsed.terraforms;
+    for (id, mut recipe) in parsed.recipes {
+        recipe.id = id;
+        s.recipes.insert(id, recipe);
     }
     if s.parts.is_empty() && s.fetched_at > 0 {
-        let now = now_micros();
-        for part in STATIC_PART_NAMES {
-            if static_part_present(&s, part) {
-                s.parts.insert((*part).into(), s.fetched_at);
-            }
-        }
-        let _ = now;
-    }
-    for (id, name) in parse_id_names(v.get("items")) {
-        s.items.insert(id, name);
-    }
-    for (id, name) in parse_id_names(v.get("cargo")) {
-        s.cargo.insert(id, name);
-    }
-    for (id, name) in parse_id_names(v.get("buildings")) {
-        s.buildings.insert(id, name);
-    }
-    for (id, name) in parse_id_names(v.get("placeables")) {
-        s.placeables.insert(id, name);
-    }
-    for (id, name) in parse_id_names(v.get("placeable_tags")) {
-        s.placeable_tags.insert(id, name);
-    }
-    for (id, val) in parse_id_ints(v.get("placeable_tiers")) {
-        s.placeable_tiers.insert(id, val);
-    }
-    for (id, val) in parse_id_bools(v.get("placeable_growth")) {
-        s.placeable_growth.insert(id, val);
-    }
-    if let Some(set) = v.get("spawn_placeables").and_then(|v| v.as_object()) {
-        for (k, val) in set {
-            if val.as_bool() == Some(true) {
-                if let Ok(id) = k.parse::<i64>() {
-                    s.spawn_placeables.insert(id);
-                }
-            }
-        }
-    }
-    if let Some(m) = v.get("resources").and_then(|v| v.as_object()) {
-        for (k, val) in m {
-            if let Ok(id) = k.parse::<i64>() {
-                s.resources.insert(
-                    id,
-                    ResourceInfo {
-                        name: val
-                            .get("name")
-                            .and_then(|x| x.as_str())
-                            .unwrap_or("")
-                            .to_string(),
-                        max_health: val
-                            .get("max_health")
-                            .and_then(|x| x.as_f64())
-                            .unwrap_or(0.0),
-                    },
-                );
-            }
-        }
-    }
-    if let Some(m) = v.get("buffs").and_then(|v| v.as_object()) {
-        for (k, val) in m {
-            if let Ok(id) = k.parse::<i64>() {
-                let stats = val
-                    .get("stats")
-                    .and_then(|x| x.as_array())
-                    .map(|arr| {
-                        arr.iter()
-                            .map(|st| BuffStat {
-                                r#type: st.get("type").and_then(|x| x.as_i64()).unwrap_or(0),
-                                value: st.get("value").and_then(|x| x.as_f64()).unwrap_or(0.0),
-                                percent: st
-                                    .get("percent")
-                                    .and_then(|x| x.as_bool())
-                                    .unwrap_or(false),
-                            })
-                            .collect()
-                    })
-                    .unwrap_or_default();
-                s.buffs.insert(
-                    id,
-                    BuffInfo {
-                        name: val
-                            .get("name")
-                            .and_then(|x| x.as_str())
-                            .unwrap_or("")
-                            .to_string(),
-                        raw_name: val
-                            .get("raw_name")
-                            .and_then(|x| x.as_str())
-                            .unwrap_or("")
-                            .to_string(),
-                        buff_type: val
-                            .get("buff_type")
-                            .and_then(|x| x.as_str())
-                            .unwrap_or("")
-                            .to_string(),
-                        category: val
-                            .get("category")
-                            .and_then(|x| x.as_str())
-                            .unwrap_or("")
-                            .to_string(),
-                        beneficial: val
-                            .get("beneficial")
-                            .and_then(|x| x.as_bool())
-                            .unwrap_or(false),
-                        icon: val
-                            .get("icon")
-                            .and_then(|x| {
-                                x.as_i64().or_else(|| {
-                                    x.as_str().and_then(|s| s.chars().next().map(|c| c as i64))
-                                })
-                            })
-                            .unwrap_or(0) as i32,
-                        stats,
-                    },
-                );
-            }
-        }
-    }
-    if let Some(m) = v.get("buff_origins").and_then(|v| v.as_object()) {
-        for (k, val) in m {
-            if let Ok(id) = k.parse::<i64>() {
-                if let Some(arr) = val.as_array() {
-                    let list: Vec<BuffOrigin> = arr
-                        .iter()
-                        .map(|o| BuffOrigin {
-                            kind: o
-                                .get("kind")
-                                .and_then(|x| x.as_str())
-                                .unwrap_or("")
-                                .to_string(),
-                            id: o.get("id").and_then(|x| x.as_i64()).unwrap_or(0),
-                            name: o
-                                .get("name")
-                                .and_then(|x| x.as_str())
-                                .unwrap_or("")
-                                .to_string(),
-                            chance: o.get("chance").and_then(|x| x.as_f64()).unwrap_or(0.0),
-                        })
-                        .collect();
-                    s.buff_origins.insert(id, list);
-                }
-            }
-        }
-    }
-    for (id, name) in parse_id_names(v.get("stat_names")) {
-        s.stat_names.insert(id, name);
-    }
-    if let Some(m) = v.get("constructions").and_then(|v| v.as_object()) {
-        for (k, val) in m {
-            if let Ok(id) = k.parse::<i64>() {
-                s.constructions.insert(
-                    id,
-                    Construction {
-                        name: val
-                            .get("name")
-                            .and_then(|x| x.as_str())
-                            .unwrap_or("")
-                            .to_string(),
-                        actions: val.get("actions").and_then(|x| x.as_i64()).unwrap_or(0),
-                        building_id: val.get("building_id").and_then(|x| x.as_i64()).unwrap_or(0),
-                    },
-                );
-            }
-        }
-    }
-    for (id, val) in parse_id_ints(v.get("terraforms")) {
-        s.terraforms.insert(id, val);
-    }
-    if let Some(m) = v.get("recipes").and_then(|v| v.as_object()) {
-        for (k, val) in m {
-            if let Ok(id) = k.parse::<i64>() {
-                let stack = |key: &str| -> Vec<Stack> {
-                    val.get(key)
-                        .and_then(|x| x.as_array())
-                        .map(|arr| {
-                            arr.iter()
-                                .map(|s| Stack {
-                                    item_type: s
-                                        .get("item_type")
-                                        .and_then(|x| x.as_i64())
-                                        .unwrap_or(0),
-                                    item_id: s.get("item_id").and_then(|x| x.as_i64()).unwrap_or(0),
-                                    quantity: s
-                                        .get("quantity")
-                                        .and_then(|x| x.as_i64())
-                                        .unwrap_or(0),
-                                })
-                                .collect()
-                        })
-                        .unwrap_or_default()
-                };
-                s.recipes.insert(
-                    id,
-                    Recipe {
-                        id,
-                        name: val
-                            .get("name")
-                            .and_then(|x| x.as_str())
-                            .unwrap_or("")
-                            .to_string(),
-                        time: val.get("time").and_then(|x| x.as_f64()).unwrap_or(0.0),
-                        actions: val.get("actions").and_then(|x| x.as_i64()).unwrap_or(0),
-                        outputs: stack("outputs"),
-                        inputs: stack("inputs"),
-                    },
-                );
+        for part in STATIC_PARTS {
+            if static_part_present(&s, part.name) {
+                s.parts.insert(part.name.into(), s.fetched_at);
             }
         }
     }
     Some(s)
 }
-
-const STATIC_PART_NAMES: &[&str] = &[
-    "items",
-    "places",
-    "world",
-    "construction",
-    "recipes",
-    "spawns",
-    "buff_origins",
-];
 
 fn static_part_present(s: &StaticData, name: &str) -> bool {
     STATIC_PARTS
@@ -819,48 +730,6 @@ fn parse_rfc3339_micros(s: &str) -> Option<i64> {
         }
     }
     Some(micros)
-}
-
-fn parse_id_names(v: Option<&serde_json::Value>) -> Vec<(i64, String)> {
-    let mut out = Vec::new();
-    if let Some(m) = v.and_then(|v| v.as_object()) {
-        for (k, val) in m {
-            if let Ok(id) = k.parse::<i64>() {
-                if let Some(name) = val.as_str() {
-                    out.push((id, name.to_string()));
-                }
-            }
-        }
-    }
-    out
-}
-
-fn parse_id_ints(v: Option<&serde_json::Value>) -> Vec<(i64, i64)> {
-    let mut out = Vec::new();
-    if let Some(m) = v.and_then(|v| v.as_object()) {
-        for (k, val) in m {
-            if let Ok(id) = k.parse::<i64>() {
-                if let Some(n) = val.as_i64() {
-                    out.push((id, n));
-                }
-            }
-        }
-    }
-    out
-}
-
-fn parse_id_bools(v: Option<&serde_json::Value>) -> Vec<(i64, bool)> {
-    let mut out = Vec::new();
-    if let Some(m) = v.and_then(|v| v.as_object()) {
-        for (k, val) in m {
-            if let Ok(id) = k.parse::<i64>() {
-                if let Some(b) = val.as_bool() {
-                    out.push((id, b));
-                }
-            }
-        }
-    }
-    out
 }
 
 // ---- catalog ----
@@ -1100,7 +969,7 @@ mod tests {
     fn obj(pairs: &[(&str, Val)]) -> Val {
         let mut m = HashMap::new();
         for (k, v) in pairs {
-            m.insert((*k).to_string(), v.clone());
+            m.insert(std::sync::Arc::from(*k), v.clone());
         }
         Val::Object(m)
     }
@@ -1125,7 +994,7 @@ mod tests {
     fn rows(table: &str, rows: Vec<Val>) -> TableRows {
         TableRows {
             table: table.into(),
-            rows,
+            rows: rows.into_iter().map(std::sync::Arc::new).collect(),
         }
     }
 
@@ -1283,5 +1152,87 @@ mod tests {
             cat.placeables.iter().find(|p| p.id == 600).unwrap().name,
             "Rough Gem Geode"
         );
+    }
+
+    #[test]
+    fn static_cache_roundtrip_keeps_all_fields() {
+        let dir =
+            std::env::temp_dir().join(format!("bitcraft-static-cache-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("roundtrip.json");
+        let mut s = complete_static();
+        s.fetched_at = 1_700_000_000_000_000;
+        s.schema_sig = "sig".into();
+        s.parts.insert("items".into(), s.fetched_at);
+        s.part_sigs.insert("items".into(), "sig".into());
+        if let Some(r) = s.recipes.get_mut(&1) {
+            r.time = 2.5;
+            r.actions = 4;
+            r.outputs.push(Stack {
+                item_type: 1,
+                item_id: 1,
+                quantity: 2,
+            });
+            r.inputs.push(Stack {
+                item_type: 0,
+                item_id: 2,
+                quantity: 3,
+            });
+        }
+        if let Some(b) = s.buffs.get_mut(&1) {
+            b.beneficial = true;
+            b.icon = 0x16;
+            b.stats.push(BuffStat {
+                r#type: 7,
+                value: 0.25,
+                percent: true,
+            });
+        }
+        save_static_cache(&path, &s).unwrap();
+        let loaded = load_static_cache(&path).unwrap();
+        assert_eq!(loaded, s);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn static_cache_reads_legacy_timestamp_and_spawn_shape() {
+        let dir = std::env::temp_dir().join(format!(
+            "bitcraft-static-legacy-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("legacy.json");
+        let text = r#"{
+            "fetched_at":"2026-12-21T04:00:00.000000Z",
+            "schema_sig":"old",
+            "parts":{"items":"2026-12-21T04:00:00.000000Z"},
+            "items":{"5":"Plank"},
+            "spawn_placeables":{"600":true,"601":false},
+            "buffs":{"1":{"name":"B","icon":"a"}},
+            "recipes":{"100":{"name":"Make {0}","time":2.5,"actions":4,"outputs":[{"item_type":1,"item_id":5,"quantity":2}],"inputs":[]}}
+        }"#;
+        std::fs::write(&path, text).unwrap();
+        let loaded = load_static_cache(&path).unwrap();
+        let expected = parse_rfc3339_micros("2026-12-21T04:00:00.000000Z").unwrap();
+        assert_eq!(loaded.fetched_at, expected);
+        assert_eq!(loaded.parts.get("items"), Some(&expected));
+        assert_eq!(loaded.schema_sig, "old");
+        assert_eq!(loaded.items.get(&5).map(String::as_str), Some("Plank"));
+        assert!(loaded.spawn_placeables.contains(&600));
+        assert!(!loaded.spawn_placeables.contains(&601));
+        assert_eq!(loaded.buffs.get(&1).unwrap().icon, 'a' as i32);
+        let recipe = loaded.recipes.get(&100).unwrap();
+        assert_eq!(recipe.id, 100);
+        assert_eq!(recipe.name, "Make {0}");
+        assert_eq!(recipe.outputs.len(), 1);
+        assert_eq!(recipe.outputs[0].quantity, 2);
+        assert!(loaded.inputs_empty_for_test());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    impl StaticData {
+        fn inputs_empty_for_test(&self) -> bool {
+            self.recipes.values().all(|r| r.inputs.is_empty())
+        }
     }
 }

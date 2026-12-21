@@ -7,7 +7,6 @@ use crate::model::*;
 use crate::mygo::{Account, EventKind, Fetch};
 use crate::protocol::{is_decode_error, subscribe_url, Connection, ServerMessage, GLOBAL_PORT};
 use crate::query::{ClientEvent, QueryClient};
-use crate::schema::{invalidate_schema_cache, load_schema, Schema};
 use crate::store::{Batch, Store, TableUpdate};
 use crate::value::to_u64;
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -24,7 +23,6 @@ pub struct RegionInner {
     pub synced: bool,
     pub stamina_stale: bool,
     pub ping_ms: i64,
-    pub schema: Option<Arc<Schema>>,
 }
 
 pub struct RegionShared {
@@ -59,7 +57,6 @@ impl RegionShared {
                 synced: false,
                 stamina_stale: false,
                 ping_ms: 0,
-                schema: None,
             }),
             reconcile_notify: Notify::new(),
             stop_tx,
@@ -511,18 +508,18 @@ impl RegionShared {
 
 fn active_asset_owners(st: &Store) -> HashSet<u64> {
     let mut out = HashSet::new();
-    for row in st.rows("passive_craft_state") {
+    for row in st.iter_rows("passive_craft_state") {
         if let Some(owner) = to_u64(row.get("owner_entity_id")) {
             out.insert(owner);
         }
     }
     let mut timers = HashSet::new();
-    for row in st.rows("placeable_growth_timer") {
+    for row in st.iter_rows("placeable_growth_timer") {
         if let Some(id) = to_u64(row.get("entity_id")) {
             timers.insert(id);
         }
     }
-    for row in st.rows("placeable_state") {
+    for row in st.iter_rows("placeable_state") {
         if let Some(id) = to_u64(row.get("entity_id")) {
             if timers.contains(&id) {
                 if let Some(owner) = to_u64(row.get("owner_entity_id")) {
@@ -702,14 +699,10 @@ fn is_required_region_key(key: &str) -> bool {
 async fn run_region_connection(hub: &Arc<Hub>, reg: &Arc<RegionShared>) -> Result<(), String> {
     let port = reg.port();
     let db = format!("idc-{}", reg.region);
-    let schema = Arc::new(
-        load_schema(&hub.http, &hub.cache_dir, port as u16, &db)
-            .await
-            .map_err(|e| format!("schema: {e}"))?,
-    );
-    {
-        reg.inner.lock().unwrap().schema = Some(schema.clone());
-    }
+    let schema = hub
+        .schema_for(port as u16, &db)
+        .await
+        .map_err(|e| format!("schema: {e}"))?;
     let url = subscribe_url(port as u16, &db);
     hub.dials.fetch_add(1, Ordering::Relaxed);
     let mut conn = Connection::connect(&url, &hub.user_agent).await?;
@@ -778,7 +771,7 @@ async fn run_region_connection(hub: &Arc<Hub>, reg: &Arc<RegionShared>) -> Resul
                     Ok(msg) => msg,
                     Err(e) => {
                         if is_decode_error(&e) {
-                            invalidate_schema_cache(&hub.cache_dir, &db);
+                            hub.invalidate_schema(&db);
                         }
                         client.close().await;
                         return Err(e);
@@ -835,7 +828,7 @@ async fn run_region_connection(hub: &Arc<Hub>, reg: &Arc<RegionShared>) -> Resul
                         ClientEvent::Rejected { key, tables, error } => {
                             replan = true;
                             if is_required_region_key(&key) {
-                                invalidate_schema_cache(&hub.cache_dir, &db);
+                                hub.invalidate_schema(&db);
                                 client.close().await;
                                 return Err(format!(
                                     "region {} subscription rejected key={key}: {error}",
@@ -987,11 +980,10 @@ pub async fn run_global(hub: Arc<Hub>) {
 
 async fn run_global_connection(hub: &Arc<Hub>) -> Result<(), String> {
     let port = GLOBAL_PORT;
-    let schema = Arc::new(
-        load_schema(&hub.http, &hub.cache_dir, port, "idc-global")
-            .await
-            .map_err(|e| format!("schema: {e}"))?,
-    );
+    let schema = hub
+        .schema_for(port, "idc-global")
+        .await
+        .map_err(|e| format!("schema: {e}"))?;
     let url = subscribe_url(port, "idc-global");
     hub.dials.fetch_add(1, Ordering::Relaxed);
     let mut conn = Connection::connect(&url, &hub.user_agent).await?;
@@ -1063,7 +1055,7 @@ async fn run_global_connection(hub: &Arc<Hub>) -> Result<(), String> {
                     Ok(msg) => msg,
                     Err(e) => {
                         if is_decode_error(&e) {
-                            invalidate_schema_cache(&hub.cache_dir, "idc-global");
+                            hub.invalidate_schema("idc-global");
                         }
                         client.close().await;
                         return Err(e);
@@ -1205,9 +1197,9 @@ mod tests {
     fn row(pairs: &[(&str, Val)]) -> Row {
         let mut map = Map::new();
         for (key, value) in pairs {
-            map.insert((*key).to_string(), value.clone());
+            map.insert(std::sync::Arc::from(*key), value.clone());
         }
-        Val::Object(map)
+        Row::new(Val::Object(map))
     }
 
     fn all_fetch() -> Fetch {
@@ -1469,7 +1461,7 @@ mod tests {
             (
                 "identity",
                 Val::Object(Map::from([(
-                    "__identity__".to_string(),
+                    std::sync::Arc::from("__identity__"),
                     Val::Str(ident.clone()),
                 )])),
             ),
