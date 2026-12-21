@@ -15,6 +15,10 @@ impl<'a> Reader<'a> {
         Reader { data, pos: 0 }
     }
 
+    pub fn pos(&self) -> usize {
+        self.pos
+    }
+
     pub fn take(&mut self, n: usize) -> Result<&'a [u8], String> {
         let end = self
             .pos

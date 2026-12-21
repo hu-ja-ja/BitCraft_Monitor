@@ -708,6 +708,7 @@ async fn run_region_connection(hub: &Arc<Hub>, reg: &Arc<RegionShared>) -> Resul
     let mut conn = Connection::connect(&url, &hub.user_agent).await?;
     let _ = conn.handshake().await?;
     let mut client = QueryClient::new(conn, schema.clone());
+    client.set_traffic(hub.traffic.clone(), format!("region:{}", reg.region));
 
     let initial = reg.desired_queries(true);
     let subscribed = client.reconcile(&initial).await?;
@@ -989,6 +990,7 @@ async fn run_global_connection(hub: &Arc<Hub>) -> Result<(), String> {
     let mut conn = Connection::connect(&url, &hub.user_agent).await?;
     let _ = conn.handshake().await?;
     let mut client = QueryClient::new(conn, schema);
+    client.set_traffic(hub.traffic.clone(), "global".to_string());
 
     let mut live = false;
     let mut clock_requested = false;

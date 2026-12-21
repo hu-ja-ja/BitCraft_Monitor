@@ -1,9 +1,12 @@
 //! v2 additive subscription state: logical query sets, per-set owned rows and
 //! the merged row view used by Store and the global tracker.
 
-use crate::protocol::{Connection, QuerySetUpdate, ServerMessage, TableRows};
+use crate::protocol::{
+    Connection, QuerySetUpdate, ServerMessage, TableRows, TableUpdate as ProtoTableUpdate,
+};
 use crate::schema::Schema;
 use crate::store::TableUpdate;
+use crate::traffic::{OpRecord, SetRecord, TableRecord, Traffic};
 use crate::value::{identity_string, to_u64, Row};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
@@ -453,6 +456,10 @@ impl QueryState {
             .all(|(set_id, entry)| !entry.active || self.by_key.get(&entry.key) == Some(set_id))
     }
 
+    pub fn key_for_set(&self, set_id: u32) -> Option<&str> {
+        self.sets.get(&set_id).map(|entry| entry.key.as_str())
+    }
+
     pub fn full_tables(&self) -> Vec<TableUpdate> {
         let mut keys: BTreeSet<(String, String)> = BTreeSet::new();
         for entry in self.sets.values().filter(|entry| entry.active) {
@@ -610,19 +617,77 @@ pub struct QueryClient {
     conn: Connection,
     schema: Arc<Schema>,
     state: QueryState,
+    stats: Option<Arc<Traffic>>,
+    label: String,
+    tx_reported: u64,
+    last_frame_bytes: u64,
 }
 
 impl QueryClient {
     pub fn new(conn: Connection, schema: Arc<Schema>) -> Self {
+        let tx_reported = conn.bytes_written;
         QueryClient {
             conn,
             schema,
             state: QueryState::new(),
+            stats: None,
+            label: String::new(),
+            tx_reported,
+            last_frame_bytes: 0,
         }
+    }
+
+    pub fn set_traffic(&mut self, traffic: Arc<Traffic>, label: String) {
+        self.stats = Some(traffic);
+        self.label = label;
     }
 
     pub fn state(&self) -> &QueryState {
         &self.state
+    }
+
+    fn record_ops(&self, ops: &[SendOp]) {
+        let Some(stats) = &self.stats else {
+            return;
+        };
+        let recs: Vec<OpRecord> = ops
+            .iter()
+            .map(|op| match op {
+                SendOp::Subscribe {
+                    set_id, queries, ..
+                } => OpRecord {
+                    subscribe: true,
+                    key: self
+                        .state
+                        .key_for_set(*set_id)
+                        .unwrap_or("unknown")
+                        .to_string(),
+                    query_bytes: queries.iter().map(|q| q.len() as u64).sum(),
+                },
+                SendOp::Unsubscribe { set_id, .. } => OpRecord {
+                    subscribe: false,
+                    key: self
+                        .state
+                        .key_for_set(*set_id)
+                        .unwrap_or("unknown")
+                        .to_string(),
+                    query_bytes: 0,
+                },
+            })
+            .collect();
+        stats.record_ops(&self.label, &recs);
+    }
+
+    fn sync_tx(&mut self) {
+        let total = self.conn.bytes_written;
+        let delta = total.saturating_sub(self.tx_reported);
+        self.tx_reported = total;
+        let Some(stats) = &self.stats else {
+            return;
+        };
+        if delta > 0 {
+            stats.record_tx(&self.label, delta);
+        }
     }
 
     pub async fn reconcile(
@@ -630,6 +695,7 @@ impl QueryClient {
         desired: &BTreeMap<String, Vec<String>>,
     ) -> Result<usize, String> {
         let ops = self.state.reconcile(desired);
+        self.record_ops(&ops);
         let mut subscribed = 0;
         for op in ops {
             match op {
@@ -646,21 +712,30 @@ impl QueryClient {
                 }
             }
         }
+        self.sync_tx();
         Ok(subscribed)
     }
 
     pub async fn read_message(&mut self) -> Result<ServerMessage, String> {
-        self.conn.next_message(&self.schema).await
+        let res = self.conn.next_message(&self.schema).await;
+        self.last_frame_bytes = self.conn.last_frame_bytes() as u64;
+        self.sync_tx();
+        res
     }
 
     pub fn handle_message(
         &mut self,
         msg: ServerMessage,
     ) -> Result<(Vec<SendOp>, Option<ClientEvent>), String> {
+        if let Some(stats) = &self.stats {
+            let (kind, sets) = classify_rx(&msg, &self.state);
+            stats.record_rx(&self.label, kind, self.last_frame_bytes, &sets);
+        }
         self.state.on_message(msg)
     }
 
     pub async fn send_ops(&mut self, ops: Vec<SendOp>) -> Result<(), String> {
+        self.record_ops(&ops);
         for op in ops {
             match op {
                 SendOp::Subscribe {
@@ -673,11 +748,14 @@ impl QueryClient {
                 }
             }
         }
+        self.sync_tx();
         Ok(())
     }
 
     pub async fn ping(&mut self) -> Result<(), String> {
-        self.conn.ping().await
+        let res = self.conn.ping().await;
+        self.sync_tx();
+        res
     }
 
     pub fn ping_ms(&self) -> i64 {
@@ -690,6 +768,94 @@ impl QueryClient {
 
     pub fn bytes_read(&self) -> u64 {
         self.conn.bytes_read
+    }
+}
+
+fn classify_rx(msg: &ServerMessage, state: &QueryState) -> (&'static str, Vec<SetRecord>) {
+    let key_for = |set_id: u32| {
+        state
+            .key_for_set(set_id)
+            .map(str::to_string)
+            .unwrap_or_else(|| format!("unknown:{set_id}"))
+    };
+    match msg {
+        ServerMessage::InitialConnection { .. } => ("initial", Vec::new()),
+        ServerMessage::SubscribeApplied {
+            query_set_id, rows, ..
+        } => {
+            let tables: Vec<TableRecord> = rows
+                .iter()
+                .map(|t| TableRecord {
+                    table: t.table.clone(),
+                    bytes: t.wire_bytes as u64,
+                    snapshot_rows: t.rows.len() as u64,
+                    ..Default::default()
+                })
+                .collect();
+            let bytes = tables.iter().map(|t| t.bytes).sum();
+            (
+                "applied",
+                vec![SetRecord {
+                    key: key_for(*query_set_id),
+                    bytes,
+                    tables,
+                }],
+            )
+        }
+        ServerMessage::UnsubscribeApplied {
+            query_set_id, rows, ..
+        } => {
+            let tables: Vec<TableRecord> = rows
+                .iter()
+                .flatten()
+                .map(|t| TableRecord {
+                    table: t.table.clone(),
+                    bytes: t.wire_bytes as u64,
+                    snapshot_rows: t.rows.len() as u64,
+                    ..Default::default()
+                })
+                .collect();
+            let bytes = tables.iter().map(|t| t.bytes).sum();
+            (
+                "unsubscribe_applied",
+                vec![SetRecord {
+                    key: key_for(*query_set_id),
+                    bytes,
+                    tables,
+                }],
+            )
+        }
+        ServerMessage::SubscriptionError { query_set_id, .. } => (
+            "error",
+            vec![SetRecord {
+                key: key_for(*query_set_id),
+                ..Default::default()
+            }],
+        ),
+        ServerMessage::TransactionUpdate { query_sets } => {
+            let sets = query_sets
+                .iter()
+                .map(|qs| SetRecord {
+                    key: key_for(qs.query_set_id),
+                    bytes: qs.wire_bytes as u64,
+                    tables: qs.tables.iter().map(table_record).collect(),
+                })
+                .collect();
+            ("transaction", sets)
+        }
+        ServerMessage::Other(255) => ("pong", Vec::new()),
+        ServerMessage::Other(_) => ("other", Vec::new()),
+    }
+}
+
+fn table_record(t: &ProtoTableUpdate) -> TableRecord {
+    TableRecord {
+        table: t.table.clone(),
+        bytes: t.wire_bytes as u64,
+        snapshot_rows: 0,
+        inserts: t.inserts.len() as u64,
+        deletes: t.deletes.len() as u64,
+        events: t.events.len() as u64,
     }
 }
 
@@ -732,6 +898,7 @@ mod tests {
                 .map(|(table, rows)| TableRows {
                     table: table.to_string(),
                     rows,
+                    wire_bytes: 0,
                 })
                 .collect(),
         }
@@ -758,8 +925,10 @@ mod tests {
                             inserts,
                             deletes,
                             events: Vec::new(),
+                            wire_bytes: 0,
                         })
                         .collect(),
+                    wire_bytes: 0,
                 })
                 .collect(),
         }
@@ -774,7 +943,9 @@ mod tests {
                     inserts: Vec::new(),
                     deletes: Vec::new(),
                     events,
+                    wire_bytes: 0,
                 }],
+                wire_bytes: 0,
             }],
         }
     }

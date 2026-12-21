@@ -7,6 +7,7 @@ use crate::protocol::is_decode_error;
 use crate::schema::SchemaCache;
 use crate::static_parse::*;
 use crate::store::{now_micros, Store, TableUpdate};
+use crate::traffic::Traffic;
 use crate::translate::{
     corrected_overrides, load_game_text, valid_game_locale, GameText, TranslationCorrection,
 };
@@ -79,6 +80,7 @@ pub struct Hub {
     pub dials: AtomicI64,
     pub subscribes: AtomicI64,
     pub bytes_read: AtomicI64,
+    pub traffic: Arc<Traffic>,
     pub global_reload: tokio::sync::Notify,
     pub static_rebuild_lock: Mutex<()>,
 }
@@ -167,6 +169,7 @@ impl Hub {
             dials: AtomicI64::new(0),
             subscribes: AtomicI64::new(0),
             bytes_read: AtomicI64::new(0),
+            traffic: Arc::new(Traffic::default()),
             global_reload: tokio::sync::Notify::new(),
             static_rebuild_lock: Mutex::new(()),
         })

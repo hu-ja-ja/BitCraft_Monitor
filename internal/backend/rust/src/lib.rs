@@ -16,6 +16,7 @@ mod region;
 mod schema;
 mod static_parse;
 mod store;
+mod traffic;
 mod translate;
 mod value;
 
@@ -253,5 +254,204 @@ mod tests {
         });
         hub.stop();
         std::thread::sleep(Duration::from_millis(200));
+    }
+
+    fn env_secs(name: &str, default: u64) -> u64 {
+        std::env::var(name)
+            .ok()
+            .and_then(|s| s.parse().ok())
+            .unwrap_or(default)
+    }
+
+    fn traffic_names() -> Vec<String> {
+        let raw = std::env::var("BITCRAFT_LIVE_USERS")
+            .or_else(|_| std::env::var("BITCRAFT_LIVE_USER"))
+            .unwrap_or_else(|_| "Maplesugar".to_string());
+        let names: Vec<String> = raw
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect();
+        if names.is_empty() {
+            vec!["Maplesugar".to_string()]
+        } else {
+            names
+        }
+    }
+
+    fn scenario_fetch(name: &str) -> Fetch {
+        let mut f = Fetch {
+            health: true,
+            satiation: true,
+            current: true,
+            passive: true,
+            placeables: true,
+            spawns: false,
+        };
+        match name {
+            "default" | "default2" => {}
+            "spawns" => f.spawns = true,
+            "no_health" => f.health = false,
+            "no_satiation" => f.satiation = false,
+            "no_current" => f.current = false,
+            "no_passive" => f.passive = false,
+            "no_placeables" => f.placeables = false,
+            "minimal" => {
+                f.health = false;
+                f.satiation = false;
+                f.current = false;
+                f.passive = false;
+                f.placeables = false;
+            }
+            other => panic!("unknown traffic scenario {other}"),
+        }
+        f
+    }
+
+    // Opt-in relay traffic measurement. Set BITCRAFT_LIVE_USERS and optionally
+    // BITCRAFT_LIVE_CACHE, BITCRAFT_TRAFFIC_SCENARIOS, BITCRAFT_TRAFFIC_SETTLE
+    // and BITCRAFT_TRAFFIC_WINDOW, then run the ignored live_traffic test.
+    #[test]
+    #[ignore]
+    fn live_traffic() {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let names = traffic_names();
+        let cache = std::env::var("BITCRAFT_LIVE_CACHE").unwrap_or_else(|_| {
+            format!("{}/../../../.mygo/test-cache", env!("CARGO_MANIFEST_DIR"))
+        });
+        let verbose = std::env::var("BITCRAFT_LIVE_LOG").is_ok();
+        let api = Api::new("BitCraft_Monitor/traffic-test");
+        let mut accounts = Vec::new();
+        for name in &names {
+            let found = rt
+                .block_on(api.search(name))
+                .unwrap_or_else(|e| panic!("search {name}: {e}"));
+            let player = found
+                .iter()
+                .find(|p| p.username.eq_ignore_ascii_case(name))
+                .or_else(|| found.first())
+                .unwrap_or_else(|| panic!("no player found for {name}"));
+            eprintln!(
+                "found {} id={} region={} online_search={}",
+                player.username, player.entity_id, player.region, player.signed_in
+            );
+            accounts.push(Account {
+                entity_id: player.entity_id,
+                username: player.username.clone(),
+                region: player.region,
+                asset_regions: Vec::new(),
+                window_key: String::new(),
+            });
+        }
+        let on_events: EventCallback = Arc::new(|_| Ok(()));
+        let on_accounts: AccountsCallback = Arc::new(|_| Ok(()));
+        let on_log: LogCallback = Arc::new(move |level, msg| {
+            if verbose {
+                eprintln!("log[{level}] {msg}");
+            }
+            Ok(())
+        });
+        let cfg = Config {
+            cache_dir: cache,
+            user_agent: "BitCraft_Monitor/traffic-test".into(),
+        };
+        let hub = Hub::new(
+            cfg,
+            accounts.clone(),
+            on_events,
+            on_accounts,
+            on_log,
+            rt.handle().clone(),
+        );
+        hub.start();
+        let settle = env_secs("BITCRAFT_TRAFFIC_SETTLE", 18);
+        let window = env_secs("BITCRAFT_TRAFFIC_WINDOW", 30);
+        let scenarios: Vec<String> = std::env::var("BITCRAFT_TRAFFIC_SCENARIOS")
+            .unwrap_or_else(|_| {
+                "default,spawns,no_health,no_satiation,no_current,no_passive,no_placeables,default2"
+                    .to_string()
+            })
+            .split(',')
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
+            .map(str::to_string)
+            .collect();
+        rt.block_on(async {
+            let start = std::time::Instant::now();
+            loop {
+                let snap = hub.snapshot();
+                let ready = snap.accounts.len() == names.len()
+                    && snap.r#static == StaticState::StaticReady
+                    && snap
+                        .accounts
+                        .iter()
+                        .all(|a| a.connected && a.has_data);
+                if ready {
+                    break;
+                }
+                if start.elapsed() > Duration::from_secs(180) {
+                    eprintln!(
+                        "not ready after 180s: relay={:?} static={:?} accounts={}",
+                        snap.relay,
+                        snap.r#static,
+                        snap.accounts.len()
+                    );
+                    for a in &snap.accounts {
+                        eprintln!(
+                            "  pending {} region={} connected={} has_data={} online={}",
+                            a.username, a.region, a.connected, a.has_data, a.online
+                        );
+                    }
+                    panic!("live traffic test did not become ready");
+                }
+                tokio::time::sleep(Duration::from_secs(1)).await;
+            }
+            let snap = hub.snapshot();
+            let stored = hub.inner.lock().unwrap().accounts.clone();
+            eprintln!(
+                "ready after {:.1}s accounts={} relay={:?}",
+                start.elapsed().as_secs_f64(),
+                snap.accounts.len(),
+                snap.relay
+            );
+            for a in &snap.accounts {
+                let extra = stored
+                    .iter()
+                    .find(|s| s.entity_id == a.entity_id)
+                    .map(|s| s.asset_regions.clone())
+                    .unwrap_or_default();
+                eprintln!(
+                    "account {} id={} region={} asset_regions={:?} online={} current={} passive={} placeables={} buffs={}",
+                    a.username,
+                    a.entity_id,
+                    a.region,
+                    extra,
+                    a.online,
+                    a.current.as_ref().map(|c| c.action_type).unwrap_or(0),
+                    a.passive.len(),
+                    a.placeables.len(),
+                    a.buffs.len()
+                );
+            }
+            eprintln!("=== traffic setup (initial sync, before reset) ===");
+            eprintln!("{}", hub.traffic.report());
+            for name in &scenarios {
+                hub.set_fetch(scenario_fetch(name));
+                tokio::time::sleep(Duration::from_secs(settle)).await;
+                hub.traffic.reset();
+                tokio::time::sleep(Duration::from_secs(window)).await;
+                let (rx, tx) = hub.traffic.totals();
+                eprintln!(
+                    "=== traffic scenario {name} window={window}s rx={rx} tx={tx} ==="
+                );
+                eprintln!("{}", hub.traffic.report());
+            }
+        });
+        hub.stop();
+        std::thread::sleep(Duration::from_millis(300));
     }
 }

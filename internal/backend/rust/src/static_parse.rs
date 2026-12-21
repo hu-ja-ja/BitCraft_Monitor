@@ -995,6 +995,7 @@ mod tests {
         TableRows {
             table: table.into(),
             rows: rows.into_iter().map(std::sync::Arc::new).collect(),
+            wire_bytes: 0,
         }
     }
 

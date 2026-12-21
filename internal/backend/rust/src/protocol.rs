@@ -30,10 +30,11 @@ pub fn subscribe_url(port: u16, db: &str) -> String {
     format!("wss://{RELAY_HOST}:{port}/v1/database/{db}/subscribe?compression=None")
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct TableRows {
     pub table: String,
     pub rows: Vec<Row>,
+    pub wire_bytes: usize,
 }
 
 #[derive(Debug, Clone, Default)]
@@ -42,12 +43,14 @@ pub struct TableUpdate {
     pub inserts: Vec<Row>,
     pub deletes: Vec<Row>,
     pub events: Vec<Row>,
+    pub wire_bytes: usize,
 }
 
 #[derive(Debug, Clone, Default)]
 pub struct QuerySetUpdate {
     pub query_set_id: u32,
     pub tables: Vec<TableUpdate>,
+    pub wire_bytes: usize,
 }
 
 #[derive(Debug, Clone)]
@@ -81,6 +84,8 @@ pub enum ServerMessage {
 pub struct Connection {
     stream: WebSocketStream<MaybeTlsStream<TcpStream>>,
     pub bytes_read: u64,
+    pub bytes_written: u64,
+    last_frame_bytes: usize,
     ping_sent: Option<Instant>,
     last_ping_ms: i64,
 }
@@ -140,16 +145,25 @@ impl Connection {
         Ok(Connection {
             stream,
             bytes_read: 0,
+            bytes_written: 0,
+            last_frame_bytes: 0,
             ping_sent: None,
             last_ping_ms: 0,
         })
     }
 
+    pub fn last_frame_bytes(&self) -> usize {
+        self.last_frame_bytes
+    }
+
     pub async fn send_binary(&mut self, data: Vec<u8>) -> Result<(), String> {
+        let len = data.len() as u64;
         self.stream
             .send(Message::Binary(data.into()))
             .await
-            .map_err(|e| format!("websocket send: {e}"))
+            .map_err(|e| format!("websocket send: {e}"))?;
+        self.bytes_written += len;
+        Ok(())
     }
 
     /// Reads frames until the server greeting arrives and returns its token.
@@ -177,10 +191,12 @@ impl Connection {
                     return Err(format!("unexpected greeting message: {msg:?}"));
                 }
                 Some(Ok(Message::Ping(payload))) => {
+                    let len = payload.len() as u64;
                     self.stream
                         .send(Message::Pong(payload))
                         .await
                         .map_err(|e| format!("websocket pong: {e}"))?;
+                    self.bytes_written += len;
                 }
                 Some(Ok(Message::Pong(_))) | Some(Ok(Message::Text(_))) => continue,
                 Some(Ok(Message::Close(_))) => {
@@ -209,10 +225,12 @@ impl Connection {
     }
 
     pub async fn next_message(&mut self, schema: &Schema) -> Result<ServerMessage, String> {
+        self.last_frame_bytes = 0;
         loop {
             match self.stream.next().await {
                 Some(Ok(Message::Binary(data))) => {
                     self.bytes_read += data.len() as u64;
+                    self.last_frame_bytes = data.len();
                     let mut r = Reader::new(&data);
                     let compression = r
                         .u8()
@@ -225,10 +243,12 @@ impl Connection {
                     return decode_message_payload(&mut r, Some(schema)).map_err(decode_err);
                 }
                 Some(Ok(Message::Ping(payload))) => {
+                    let len = payload.len() as u64;
                     self.stream
                         .send(Message::Pong(payload))
                         .await
                         .map_err(|e| format!("websocket pong: {e}"))?;
+                    self.bytes_written += len;
                 }
                 Some(Ok(Message::Pong(_))) => {
                     self.record_pong();
@@ -329,10 +349,12 @@ fn decode_message_payload(
             let n = r.u32()? as usize;
             let mut query_sets = Vec::with_capacity(n);
             for _ in 0..n {
+                let qs_start = r.pos();
                 let query_set_id = r.u32()?;
                 let tn = r.u32()? as usize;
                 let mut tables = Vec::with_capacity(tn);
                 for _ in 0..tn {
+                    let table_start = r.pos();
                     let table = r.string()?;
                     let rn = r.u32()? as usize;
                     let mut tu = TableUpdate {
@@ -352,11 +374,13 @@ fn decode_message_payload(
                             other => return Err(format!("unknown TableUpdateRows tag {other}")),
                         }
                     }
+                    tu.wire_bytes = r.pos() - table_start;
                     tables.push(tu);
                 }
                 query_sets.push(QuerySetUpdate {
                     query_set_id,
                     tables,
+                    wire_bytes: r.pos() - qs_start,
                 });
             }
             Ok(ServerMessage::TransactionUpdate { query_sets })
@@ -369,9 +393,15 @@ fn decode_query_rows(r: &mut Reader, schema: &Schema) -> Result<Vec<TableRows>, 
     let n = r.u32()? as usize;
     let mut out = Vec::with_capacity(n);
     for _ in 0..n {
+        let start = r.pos();
         let table = r.string()?;
         let rows = decode_row_list(r, schema, &table)?;
-        out.push(TableRows { table, rows });
+        let wire_bytes = r.pos() - start;
+        out.push(TableRows {
+            table,
+            rows,
+            wire_bytes,
+        });
     }
     Ok(out)
 }
