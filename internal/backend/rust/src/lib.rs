@@ -35,12 +35,18 @@ pub fn make_backend() -> Result<Arc<dyn Backend>, Error> {
     Ok(Arc::new(NativeBackend {
         rt,
         hub: Mutex::new(None),
+        pending_fetch: Mutex::new(None),
+        pending_locale: Mutex::new(None),
+        pending_ping: Mutex::new(None),
     }))
 }
 
 struct NativeBackend {
     rt: tokio::runtime::Runtime,
     hub: Mutex<Option<Arc<Hub>>>,
+    pending_fetch: Mutex<Option<Fetch>>,
+    pending_locale: Mutex<Option<String>>,
+    pending_ping: Mutex<Option<i64>>,
 }
 
 impl NativeBackend {
@@ -69,6 +75,15 @@ impl Backend for NativeBackend {
             on_log,
             self.rt.handle().clone(),
         );
+        if let Some(f) = self.pending_fetch.lock().unwrap().clone() {
+            hub.set_fetch(f);
+        }
+        if let Some(loc) = self.pending_locale.lock().unwrap().clone() {
+            hub.set_game_locale(loc);
+        }
+        if let Some(ms) = *self.pending_ping.lock().unwrap() {
+            hub.set_ping_interval_millis(ms);
+        }
         *self.hub.lock().unwrap() = Some(hub.clone());
         hub.start();
         closer(move || {
@@ -129,18 +144,21 @@ impl Backend for NativeBackend {
     }
 
     fn set_fetch(&self, f: Fetch) {
+        *self.pending_fetch.lock().unwrap() = Some(f.clone());
         if let Some(hub) = self.hub() {
             hub.set_fetch(f);
         }
     }
 
     fn set_game_locale(&self, locale: String) {
+        *self.pending_locale.lock().unwrap() = Some(locale.clone());
         if let Some(hub) = self.hub() {
             hub.set_game_locale(locale);
         }
     }
 
     fn set_ping_interval_millis(&self, ms: i64) {
+        *self.pending_ping.lock().unwrap() = Some(ms);
         if let Some(hub) = self.hub() {
             hub.set_ping_interval_millis(ms);
         }

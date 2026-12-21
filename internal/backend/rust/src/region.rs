@@ -1038,6 +1038,7 @@ async fn run_region_connection(hub: &Arc<Hub>, reg: &Arc<RegionShared>) -> Resul
                 reg.handle_snapshot(hub, applied);
             }
             msg = conn.next_message(&schema) => {
+                reg.set_ping_ms(conn.ping_ms());
                 match msg {
                     Ok(ServerMessage::TransactionUpdate { query_sets }) => {
                         let tables = updates_to_tables(query_sets);
@@ -1051,7 +1052,11 @@ async fn run_region_connection(hub: &Arc<Hub>, reg: &Arc<RegionShared>) -> Resul
                     Ok(ServerMessage::UnsubscribeApplied { .. }) => {}
                     Ok(ServerMessage::InitialConnection { .. }) => {}
                     Ok(ServerMessage::Other(t)) => {
-                        hub.log(0, format!("unknown server message tag {t}"));
+                        if t == 255 {
+                            // Pong: ping_ms was already refreshed above.
+                        } else {
+                            hub.log(0, format!("unknown server message tag {t}"));
+                        }
                     }
                     Err(e) => {
                         conn.close().await;

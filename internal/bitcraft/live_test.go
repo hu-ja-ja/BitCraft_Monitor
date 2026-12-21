@@ -2,6 +2,7 @@ package bitcraft
 
 import (
 	"context"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -29,6 +30,11 @@ func TestLiveBackend(t *testing.T) {
 	}
 	var events int
 	hub.SetNotify(func(evs []Event) { events += len(evs) })
+	hub.SetPersist(func(accounts []Account) {
+		if len(accounts) > 0 {
+			t.Logf("persist region=%d", accounts[0].Region)
+		}
+	})
 	parent, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	hub.Start(parent, nil)
@@ -42,6 +48,13 @@ func TestLiveBackend(t *testing.T) {
 	searchCancel()
 	if err != nil || len(players) == 0 {
 		t.Fatalf("search: %v %v", players, err)
+	}
+	if forced := os.Getenv("BITCRAFT_LIVE_FORCE_REGION"); forced != "" {
+		var r int
+		if _, err := fmt.Sscanf(forced, "%d", &r); err == nil && r > 0 {
+			t.Logf("forcing initial region %d (profile says %d)", r, players[0].Region)
+			players[0].Region = r
+		}
 	}
 	if !hub.AddAccount(players[0]) {
 		t.Fatalf("account already tracked")
@@ -80,6 +93,29 @@ func TestLiveBackend(t *testing.T) {
 	if n := len(st.SpawnItems()); n == 0 {
 		t.Fatalf("spawn items empty; spawn placeables=%d", len(st.SpawnPlaceables))
 	}
+	if loc := os.Getenv("BITCRAFT_LIVE_LOCALE"); loc != "" {
+		before := st.RecipeName(309001)
+		hub.SetGameLocale(loc)
+		locDeadline := time.Now().Add(60 * time.Second)
+		after := before
+		for time.Now().Before(locDeadline) {
+			time.Sleep(500 * time.Millisecond)
+			ns := hub.Static()
+			if ns == nil {
+				continue
+			}
+			after = ns.RecipeName(309001)
+			if ns.RecipeName(309001) != before || loc == "en" {
+				if loc == "en" || after != before {
+					break
+				}
+			}
+		}
+		if loc != "en" && after == before {
+			t.Fatalf("locale %s did not localize recipe (still %q)", loc, after)
+		}
+		t.Logf("locale %s: recipe %q -> %q", loc, before, after)
+	}
 	burn := 15 * time.Second
 	if d := os.Getenv("BITCRAFT_LIVE_OBSERVE"); d != "" {
 		if parsed, err := time.ParseDuration(d); err == nil {
@@ -89,6 +125,7 @@ func TestLiveBackend(t *testing.T) {
 	observeEnd := time.Now().Add(burn)
 	updates := 0
 	var prev AccountView
+	var lastAction *CurrentAction
 	for time.Now().Before(observeEnd) {
 		time.Sleep(500 * time.Millisecond)
 		snap := hub.Snapshot()
@@ -96,13 +133,16 @@ func TestLiveBackend(t *testing.T) {
 			continue
 		}
 		cur := snap.Accounts[0]
+		if cur.Current != nil {
+			lastAction = cur.Current
+		}
 		if !reflect.DeepEqual(cur, prev) {
 			updates++
 			prev = cur
 		}
 	}
 	t.Logf("observed %s updates=%d events=%d online=%v current=%+v passive=%d placeables=%d buffs=%d",
-		burn, updates, events, prev.Online, prev.Current, len(prev.Passive), len(prev.Placeables), len(prev.Buffs))
+		burn, updates, events, prev.Online, lastAction, len(prev.Passive), len(prev.Placeables), len(prev.Buffs))
 	t.Logf("account=%s region=%d relay=%d ping=%d static=%d recipes=%d items=%d buffs=%d buffItems=%d spawnItems=%d events=%d buffsOn=%d passive=%d placeables=%d",
 		acc.Username, acc.Region, last.Relay, last.RelayPingMs, last.Static,
 		len(st.Recipes), len(st.Items), len(st.Buffs), len(st.BuffItems()), len(st.SpawnItems()), events,

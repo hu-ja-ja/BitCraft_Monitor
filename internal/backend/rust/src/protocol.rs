@@ -208,7 +208,7 @@ impl Connection {
                 }
                 Some(Ok(Message::Pong(_))) => {
                     self.record_pong();
-                    continue;
+                    return Ok(ServerMessage::Other(255));
                 }
                 Some(Ok(Message::Text(_))) => continue,
                 Some(Ok(Message::Close(frame))) => {

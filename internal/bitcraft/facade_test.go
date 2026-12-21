@@ -1,0 +1,71 @@
+package bitcraft
+
+import (
+	"testing"
+	"time"
+
+	"github.com/hu-ja-ja/BitCraft_Monitor/internal/backend"
+)
+
+func TestBuildStaticFromCatalog(t *testing.T) {
+	cat := backend.Catalog{
+		Recipes: []backend.Recipe{{
+			ID:      309001,
+			Name:    "Weave {0}",
+			Actions: 10,
+			Outputs: []backend.Stack{{ItemID: 5, Quantity: 1}},
+		}},
+		Items:            []backend.IDName{{ID: 5, Name: "Rough Cloth"}},
+		BuffGroupNames:   []backend.StringName{{Key: "buff:food:tea", Name: "お茶"}},
+		SpawnGroupLabels: []backend.StringName{{Key: "Geode", Name: "宝石の洞窟"}},
+	}
+	st := buildStatic(&cat)
+	if got := st.RecipeName(309001); got != "Weave Rough Cloth" {
+		t.Fatalf("recipe name = %q", got)
+	}
+	if st.BuffGroupNames["buff:food:tea"] != "お茶" {
+		t.Fatalf("buff group names = %v", st.BuffGroupNames)
+	}
+	if st.SpawnGroupLabels["Geode"] != "宝石の洞窟" {
+		t.Fatalf("spawn group labels = %v", st.SpawnGroupLabels)
+	}
+	if st.SpawnGroupName("Geode") != "宝石の洞窟" {
+		t.Fatalf("spawn group name = %q", st.SpawnGroupName("Geode"))
+	}
+}
+
+func TestFromBackendViewTimesAndBuffs(t *testing.T) {
+	raw := backend.AccountView{
+		EntityID:        7,
+		Username:        "Alice",
+		Region:          18,
+		Connected:       true,
+		HasData:         true,
+		Online:          true,
+		Current:         &backend.CurrentAction{ActionType: 20, RecipeID: 3, Name: "Weave", Value: 2, Max: 4},
+		Passive:         []backend.PassiveCraft{{RecipeID: 9, EtaMicros: 5_000_000, RemainingMs: 1500}},
+		Placeables:      []backend.Placeable{{PlaceableID: 4, RemainingMs: 2000}},
+		Buffs:           []backend.ActiveBuff{{ID: 42, Name: "Tea", Category: "food", Icon: 0x16, Beneficial: true, RemainingMs: 3000, Stats: []backend.ActiveBuffStat{{Name: "Speed", Value: 0.2, Percent: true}}}},
+		Travel:          &backend.Travel{Walking: true, EndsAtMicros: 7_000_000},
+		IdleSinceMicros: 6_000_000,
+	}
+	v := fromBackendView(raw)
+	if v.Region != 18 || v.Current == nil || v.Current.RecipeID != 3 {
+		t.Fatalf("view = %+v", v)
+	}
+	if !v.Passive[0].ETA.Equal(time.UnixMicro(5_000_000)) || v.Passive[0].Remaining != 1500*time.Millisecond {
+		t.Fatalf("passive = %+v", v.Passive[0])
+	}
+	if v.Travel == nil || !v.Travel.Walking || !v.Travel.EndsAt.Equal(time.UnixMicro(7_000_000)) {
+		t.Fatalf("travel = %+v", v.Travel)
+	}
+	if !v.IdleSince.Equal(time.UnixMicro(6_000_000)) {
+		t.Fatalf("idle = %v", v.IdleSince)
+	}
+	if len(v.Buffs) != 1 || v.Buffs[0].Category != BuffCategoryFood || v.Buffs[0].Icon != 0x16 {
+		t.Fatalf("buffs = %+v", v.Buffs)
+	}
+	if v.Buffs[0].Remaining != 3*time.Second || len(v.Buffs[0].Stats) != 1 || !v.Buffs[0].Stats[0].Percent {
+		t.Fatalf("buff details = %+v", v.Buffs[0])
+	}
+}

@@ -232,6 +232,7 @@ pub async fn load_schema(
     let fetched = async {
         let resp = client
             .get(&url)
+            .timeout(Duration::from_secs(120))
             .send()
             .await
             .map_err(|e| format!("schema fetch: {e}"))?;

@@ -284,8 +284,8 @@ func (a *App) start() {
 		a.hub.Stop()
 	})
 
-	a.refreshFetch()
 	a.hub.Start(a.ctx, a.cfg.Get().Accounts)
+	a.refreshFetch()
 	a.hub.SetGameLocale(a.gameLocale.Peek())
 	a.setPingInterval()
 	go a.loop()
