@@ -781,18 +781,30 @@ async fn run_region_connection(hub: &Arc<Hub>, reg: &Arc<RegionShared>) -> Resul
 
 fn global_desired(hub: &Arc<Hub>) -> BTreeMap<String, Vec<String>> {
     let inner = hub.inner.lock().unwrap();
-    global_desired_for(&inner.accounts, &inner.global_identities)
+    global_desired_for(
+        &inner.accounts,
+        &inner.global_identities,
+        &inner.translation.locale,
+    )
 }
 
 fn global_desired_for(
     accounts: &[Account],
     global_identities: &HashMap<u64, String>,
+    locale: &str,
 ) -> BTreeMap<String, Vec<String>> {
     let mut desired = BTreeMap::new();
-    desired.insert(
-        "translations".to_string(),
-        vec!["SELECT * FROM translation_corrections".to_string()],
-    );
+    if !locale.is_empty()
+        && locale != "en"
+        && crate::translate::valid_game_locale(locale)
+    {
+        desired.insert(
+            format!("translations:{locale}"),
+            vec![format!(
+                "SELECT * FROM translation_corrections WHERE lang = '{locale}'"
+            )],
+        );
+    }
     let mut ids: Vec<u64> = accounts.iter().map(|a| a.entity_id).collect();
     ids.sort_unstable();
     ids.dedup();
@@ -817,6 +829,28 @@ fn global_desired_for(
         );
     }
     desired
+}
+
+fn settle_global(
+    hub: &Arc<Hub>,
+    client: &QueryClient,
+    port: u16,
+    desired: &BTreeMap<String, Vec<String>>,
+    live: &mut bool,
+    clock_requested: &mut bool,
+) {
+    if *live || !client.state().all_desired_applied(desired) {
+        return;
+    }
+    *live = true;
+    {
+        let mut inner = hub.inner.lock().unwrap();
+        inner.global_live = true;
+    }
+    if !*clock_requested {
+        *clock_requested = true;
+        hub.request_clock_sync(port, "idc-global");
+    }
 }
 
 pub async fn run_global(hub: Arc<Hub>) {
@@ -866,14 +900,20 @@ async fn run_global_connection(hub: &Arc<Hub>) -> Result<(), String> {
     let _ = conn.handshake().await?;
     let mut client = QueryClient::new(conn, schema);
 
+    let mut live = false;
+    let mut clock_requested = false;
     let initial = global_desired(hub);
     let subscribed = client.reconcile(&initial).await?;
     hub.subscribes
         .fetch_add(subscribed as i64, Ordering::Relaxed);
-
-    let mut live = false;
-    let mut clock_requested = false;
-    let mut translations_fresh = true;
+    settle_global(
+        hub,
+        &client,
+        port,
+        &initial,
+        &mut live,
+        &mut clock_requested,
+    );
     let ping_ms = hub.ping_every_ms.load(Ordering::Relaxed).max(1000);
     let mut next_ping = tokio::time::Instant::now() + Duration::from_millis(ping_ms as u64);
     let mut stop = hub.stop_tx.subscribe();
@@ -911,6 +951,14 @@ async fn run_global_connection(hub: &Arc<Hub>) -> Result<(), String> {
                     }
                 };
                 hub.subscribes.fetch_add(n as i64, Ordering::Relaxed);
+                settle_global(
+                    hub,
+                    &client,
+                    port,
+                    &desired,
+                    &mut live,
+                    &mut clock_requested,
+                );
             }
             Step::Message(msg) => {
                 let msg = match msg {
@@ -938,10 +986,7 @@ async fn run_global_connection(hub: &Arc<Hub>) -> Result<(), String> {
                     match event {
                         ClientEvent::Ping => {}
                         ClientEvent::Applied { key, tables } => {
-                            let replace = key == "translations" && translations_fresh;
-                            if replace {
-                                translations_fresh = false;
-                            }
+                            let replace = key.starts_with("translations");
                             handle_global_tables(hub, &tables, replace);
                         }
                         ClientEvent::Removed { tables, .. } | ClientEvent::Transaction { tables } => {
@@ -964,17 +1009,14 @@ async fn run_global_connection(hub: &Arc<Hub>) -> Result<(), String> {
                     }
                 };
                 hub.subscribes.fetch_add(n as i64, Ordering::Relaxed);
-                if !live && client.state().all_desired_applied(&desired) {
-                    live = true;
-                    {
-                        let mut inner = hub.inner.lock().unwrap();
-                        inner.global_live = true;
-                    }
-                    if !clock_requested {
-                        clock_requested = true;
-                        hub.request_clock_sync(port, "idc-global");
-                    }
-                }
+                settle_global(
+                    hub,
+                    &client,
+                    port,
+                    &desired,
+                    &mut live,
+                    &mut clock_requested,
+                );
             }
         }
     }
@@ -1160,10 +1202,10 @@ mod tests {
         let accounts = vec![account(1), account(2)];
         let mut identities = Map::new();
         identities.insert(1u64, "0xabc".to_string());
-        let desired = global_desired_for(&accounts, &identities);
+        let desired = global_desired_for(&accounts, &identities, "jp");
         assert_eq!(
-            desired["translations"],
-            vec!["SELECT * FROM translation_corrections"]
+            desired["translations:jp"],
+            vec!["SELECT * FROM translation_corrections WHERE lang = 'jp'"]
         );
         assert_eq!(
             desired["user:1"],
@@ -1179,6 +1221,9 @@ mod tests {
         );
         assert!(!desired.contains_key("region:user2"));
         assert_eq!(desired.len(), 4);
+        let en = global_desired_for(&accounts, &identities, "en");
+        assert!(!en.keys().any(|key| key.starts_with("translations")));
+        assert_eq!(en.len(), 3);
     }
 
     #[test]

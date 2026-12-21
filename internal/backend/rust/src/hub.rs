@@ -594,12 +594,11 @@ impl Hub {
             return inner.accounts[idx].asset_regions.len() != before;
         }
         let old = inner.accounts[idx].region;
-        let f = inner.fetch.clone();
         let keep = if old > 0 && old != region {
             match inner.regions.get(&old) {
                 Some(reg) => {
                     let ri = reg.inner.lock().unwrap();
-                    !ri.synced || !f.passive || !f.placeables || has_active_assets(&ri.store, id)
+                    !ri.synced || has_active_assets(&ri.store, id)
                 }
                 None => true,
             }
@@ -625,8 +624,7 @@ impl Hub {
     }
 
     pub fn prune_asset_regions_with(self: &Arc<Self>, region: i64, active: &HashSet<u64>) {
-        let f = self.fetch_options();
-        if !f.passive || !f.placeables || region <= 0 {
+        if region <= 0 {
             return;
         }
         let accounts = {
@@ -654,8 +652,7 @@ impl Hub {
     }
 
     pub fn prune_asset_regions(self: &Arc<Self>, region: i64, st: &Store) {
-        let f = self.fetch_options();
-        if !f.passive || !f.placeables || region <= 0 {
+        if region <= 0 {
             return;
         }
         let accounts = {
@@ -718,7 +715,7 @@ impl Hub {
             }
             tokio::select! {
                 _ = stop.changed() => return,
-                _ = tokio::time::sleep(Duration::from_secs(30 * 60)) => self.refresh_profiles().await,
+                _ = tokio::time::sleep(Duration::from_secs(6 * 3600)) => self.refresh_profiles().await,
             }
         }
     }
@@ -1051,10 +1048,14 @@ impl Hub {
         } else {
             locale
         };
-        let seq = {
+        let (seq, locale_changed) = {
             let mut inner = self.inner.lock().unwrap();
             inner.text_seq += 1;
             let seq = inner.text_seq;
+            let changed = inner.translation.locale != locale;
+            if changed {
+                inner.translation.corrections.clear();
+            }
             if locale == "en" || !valid_game_locale(&locale) {
                 inner.translation.locale = locale.clone();
                 inner.translation.base = None;
@@ -1062,8 +1063,11 @@ impl Hub {
             } else {
                 inner.translation.locale = locale.clone();
             }
-            seq
+            (seq, changed)
         };
+        if locale_changed {
+            self.global_reload.notify_one();
+        }
         if locale == "en" || !valid_game_locale(&locale) {
             self.rebuild_static_view();
             return;
@@ -1231,8 +1235,16 @@ impl Hub {
             tokio::select! {
                 _ = stop.changed() => return,
                 _ = tokio::time::sleep(Duration::from_secs(60)) => {
-                    // Retry a failed sync for the first live region.
-                    if !self.clock_synced.load(Ordering::Relaxed) {
+                    // Retry a failed sync or refresh a stale clock offset.
+                    let due = {
+                        let c = self.clock_mu.lock().unwrap();
+                        !c.running
+                            && (!self.clock_synced.load(Ordering::Relaxed)
+                                || c.at
+                                    .map(|at| at.elapsed() >= Duration::from_secs(6 * 3600))
+                                    .unwrap_or(true))
+                    };
+                    if due {
                         let target = {
                             let inner = self.inner.lock().unwrap();
                             inner.regions.iter().find_map(|(region, reg)| {
