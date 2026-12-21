@@ -7,7 +7,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/hu-ja-ja/BitCraft_Monitor/internal/bitcraft"
-	"github.com/hu-ja-ja/BitCraft_Monitor/internal/relay"
 	"github.com/hu-ja-ja/BitCraft_Monitor/locales"
 )
 
@@ -64,9 +63,9 @@ func (a *App) overlayHeader() {
 			)
 			ui.Text(func() string {
 				switch a.snap.Get().Relay {
-				case relay.StateLive:
+				case bitcraft.StateLive:
 					return locales.StatusLive()
-				case relay.StateReconnecting:
+				case bitcraft.StateReconnecting:
 					return locales.StatusReconnecting()
 				default:
 					return locales.StatusOffline()
@@ -74,9 +73,9 @@ func (a *App) overlayHeader() {
 			}).Style(s.Dynamic(func() s.Attr {
 				c := cMuted
 				switch a.snap.Get().Relay {
-				case relay.StateLive:
+				case bitcraft.StateLive:
 					c = cSuccess
-				case relay.StateReconnecting:
+				case bitcraft.StateReconnecting:
 					c = cAccent
 				}
 				return s.Of(s.FontSize(9), s.FontWeight(s.Bold), s.LetterSpacing(0.8), s.TextColor(c))

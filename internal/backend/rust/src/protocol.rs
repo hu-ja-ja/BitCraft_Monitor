@@ -4,7 +4,7 @@ use crate::bsatn::{decode_row, hex_be_from_le, Reader};
 use crate::schema::Schema;
 use crate::value::Row;
 use futures_util::{SinkExt, StreamExt};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::net::TcpStream;
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::http::HeaderValue;
@@ -41,7 +41,10 @@ pub struct QuerySetUpdate {
 
 #[derive(Debug, Clone)]
 pub enum ServerMessage {
-    InitialConnection { identity: String, token: String },
+    InitialConnection {
+        identity: String,
+        token: String,
+    },
     SubscribeApplied {
         request_id: u32,
         query_set_id: u32,
@@ -66,6 +69,8 @@ pub enum ServerMessage {
 pub struct Connection {
     stream: WebSocketStream<MaybeTlsStream<TcpStream>>,
     pub bytes_read: u64,
+    ping_sent: Option<Instant>,
+    last_ping_ms: i64,
 }
 
 fn put_u32(out: &mut Vec<u8>, v: u32) {
@@ -109,7 +114,8 @@ impl Connection {
         );
         req.headers_mut().insert(
             "User-Agent",
-            HeaderValue::from_str(user_agent).unwrap_or(HeaderValue::from_static("BitCraft_Monitor")),
+            HeaderValue::from_str(user_agent)
+                .unwrap_or(HeaderValue::from_static("BitCraft_Monitor")),
         );
         let (stream, _resp) = tokio::time::timeout(Duration::from_secs(20), connect_async(req))
             .await
@@ -118,6 +124,8 @@ impl Connection {
         Ok(Connection {
             stream,
             bytes_read: 0,
+            ping_sent: None,
+            last_ping_ms: 0,
         })
     }
 
@@ -138,9 +146,7 @@ impl Connection {
                 Some(Ok(Message::Binary(data))) => {
                     self.bytes_read += data.len() as u64;
                     let mut r = Reader::new(&data);
-                    let compression = r
-                        .u8()
-                        .map_err(|e| format!("greeting compression: {e}"))?;
+                    let compression = r.u8().map_err(|e| format!("greeting compression: {e}"))?;
                     if compression != 0 {
                         return Err(format!("unsupported compression tag {compression}"));
                     }
@@ -157,7 +163,9 @@ impl Connection {
                         .map_err(|e| format!("websocket pong: {e}"))?;
                 }
                 Some(Ok(Message::Pong(_))) | Some(Ok(Message::Text(_))) => continue,
-                Some(Ok(Message::Close(_))) => return Err("connection closed before greeting".to_string()),
+                Some(Ok(Message::Close(_))) => {
+                    return Err("connection closed before greeting".to_string())
+                }
                 Some(Ok(_)) => continue,
                 Some(Err(e)) => return Err(format!("websocket read: {e}")),
                 None => return Err("connection ended before greeting".to_string()),
@@ -198,7 +206,10 @@ impl Connection {
                         .await
                         .map_err(|e| format!("websocket pong: {e}"))?;
                 }
-                Some(Ok(Message::Pong(_))) => continue,
+                Some(Ok(Message::Pong(_))) => {
+                    self.record_pong();
+                    continue;
+                }
                 Some(Ok(Message::Text(_))) => continue,
                 Some(Ok(Message::Close(frame))) => {
                     return Err(format!("websocket closed: {frame:?}"));
@@ -212,6 +223,27 @@ impl Connection {
 
     pub async fn close(&mut self) {
         let _ = self.stream.close(None).await;
+    }
+
+    pub async fn ping(&mut self) -> Result<(), String> {
+        if self.ping_sent.is_none() {
+            self.ping_sent = Some(Instant::now());
+        }
+        self.stream
+            .send(Message::Ping(Vec::new().into()))
+            .await
+            .map_err(|e| format!("websocket ping: {e}"))
+    }
+
+    fn record_pong(&mut self) {
+        if let Some(sent) = self.ping_sent.take() {
+            let ms = sent.elapsed().as_millis() as i64;
+            self.last_ping_ms = ms.max(1);
+        }
+    }
+
+    pub fn ping_ms(&self) -> i64 {
+        self.last_ping_ms
     }
 }
 
@@ -293,9 +325,7 @@ fn decode_message_payload(
                             1 => {
                                 tu.events.extend(decode_row_list(r, schema, &table)?);
                             }
-                            other => {
-                                return Err(format!("unknown TableUpdateRows tag {other}"))
-                            }
+                            other => return Err(format!("unknown TableUpdateRows tag {other}")),
                         }
                     }
                     tables.push(tu);
@@ -392,7 +422,9 @@ mod tests {
             schema.types.len()
         );
         let url = subscribe_url(3014, "idc-14");
-        let mut conn = Connection::connect(&url, "BitCraft_Monitor/test").await.unwrap();
+        let mut conn = Connection::connect(&url, "BitCraft_Monitor/test")
+            .await
+            .unwrap();
         let (identity, token) = conn.handshake().await.unwrap();
         eprintln!("identity={identity} token_len={}", token.len());
         let query = "SELECT * FROM skill_desc WHERE id = 1".to_string();

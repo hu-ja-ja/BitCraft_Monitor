@@ -119,7 +119,12 @@ pub fn decode_alg(schema: &Schema, ty: &AlgType, r: &mut Reader) -> Result<Val, 
     decode_alg_depth(schema, ty, r, 0)
 }
 
-fn decode_alg_depth(schema: &Schema, ty: &AlgType, r: &mut Reader, depth: usize) -> Result<Val, String> {
+fn decode_alg_depth(
+    schema: &Schema,
+    ty: &AlgType,
+    r: &mut Reader,
+    depth: usize,
+) -> Result<Val, String> {
     if depth > 128 {
         return Err("schema recursion too deep".to_string());
     }
@@ -159,7 +164,10 @@ fn decode_alg_depth(schema: &Schema, ty: &AlgType, r: &mut Reader, depth: usize)
             let neg = b.last().map(|x| x & 0x80 != 0).unwrap_or(false);
             if neg {
                 // Rare in our tables; keep a deterministic hex token.
-                Ok(Val::Str(format!("-0x{}", hex_be_from_le(b).trim_start_matches("0x"))))
+                Ok(Val::Str(format!(
+                    "-0x{}",
+                    hex_be_from_le(b).trim_start_matches("0x")
+                )))
             } else {
                 Ok(Val::Str(hex_be_from_le(b)))
             }

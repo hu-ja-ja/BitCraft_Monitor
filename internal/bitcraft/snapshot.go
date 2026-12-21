@@ -1,10 +1,6 @@
 package bitcraft
 
-import (
-	"time"
-
-	"github.com/hu-ja-ja/BitCraft_Monitor/internal/relay"
-)
+import "time"
 
 // Account is a tracked player.
 type Account struct {
@@ -77,13 +73,6 @@ type ActiveBuff struct {
 	Stats      []ActiveBuffStat
 }
 
-// ActiveBuffStat is one effect of an active buff, with its displayed name.
-type ActiveBuffStat struct {
-	Name    string
-	Value   float64
-	Percent bool
-}
-
 // AccountView is one account's display state.
 type AccountView struct {
 	EntityID     uint64
@@ -114,7 +103,7 @@ type AccountView struct {
 // Snapshot is everything the overlay needs for one frame.
 type Snapshot struct {
 	Now         time.Time
-	Relay       relay.State
+	Relay       RelayState
 	RelayPingMs int64 // the slowest live region's ping, 0 when unknown
 	Static      int   // 0 loading, 1 ready, 2 failed
 	Accounts    []AccountView

@@ -8,6 +8,7 @@ publish = false
 crate-type = ["cdylib"]
 
 [dependencies]
+csv = "1"
 futures-util = "0.3"
 native-tls = "0.2"
 reqwest = { version = "0.12", default-features = false, features = ["json", "native-tls"] }

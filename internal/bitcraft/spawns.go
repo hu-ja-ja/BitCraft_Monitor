@@ -5,8 +5,6 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
-
-	"github.com/hu-ja-ja/BitCraft_Monitor/internal/relay"
 )
 
 // SpawnType is the kind of descriptor row a spawn refers to.
@@ -361,110 +359,6 @@ func (s *Static) localizedSpawnLabels(tr func(string) string) map[string]string 
 		}
 	}
 	return out
-}
-
-// DetectSpawns turns one transaction's row changes into spawn alerts for the
-// tracked accounts. Only new rows count: updates, deletes and snapshots do not.
-func DetectSpawns(changes []Change, st *Static, tracked map[uint64]bool) []Event {
-	var events []Event
-	var extractor uint64
-	actor := func() uint64 {
-		if extractor == 0 {
-			extractor = trackedExtractActor(changes, tracked)
-		}
-		return extractor
-	}
-	for _, ch := range changes {
-		if ch.Before != nil || ch.After == nil {
-			continue
-		}
-		switch ch.Table {
-		case "placeable_state":
-			placeableID, ok := relay.ToInt(ch.After["placeable_id"])
-			if !ok {
-				continue
-			}
-			owner, ok := relay.ToUint64(ch.After["owner_entity_id"])
-			if !ok || !tracked[owner] {
-				continue
-			}
-			var ref SpawnRef
-			if st.SpawnDataReady() {
-				resolved, ok := st.PersonalSpawnRef(placeableID)
-				if !ok {
-					continue
-				}
-				ref = resolved
-			} else {
-				// Classify once the spawn metadata loads.
-				ref = SpawnRef{Type: SpawnPlaceable, ID: placeableID}
-			}
-			events = append(events, Event{
-				Kind:      EventSpawn,
-				Spawn:     ref,
-				EntityID:  ch.Key,
-				AccountID: owner,
-			})
-		case "resource_state":
-			resourceID, ok := relay.ToInt(ch.After["resource_id"])
-			if !ok {
-				continue
-			}
-			active, ok := gypsitePits[resourceID]
-			if !ok {
-				continue
-			}
-			owner := actor()
-			if owner == 0 {
-				continue
-			}
-			events = append(events, Event{
-				Kind:      EventSpawn,
-				Spawn:     SpawnRef{Type: SpawnResource, ID: active, Group: spawnGroupGypsite},
-				EntityID:  ch.Key,
-				AccountID: owner,
-			})
-		case "building_state":
-			descID, ok := relay.ToInt(ch.After["building_description_id"])
-			if !ok || !spawnBuildings[descID] {
-				continue
-			}
-			owner := actor()
-			if owner == 0 {
-				continue
-			}
-			events = append(events, Event{
-				Kind:      EventSpawn,
-				Spawn:     SpawnRef{Type: SpawnBuilding, ID: descID, Group: spawnGroupMudHole},
-				EntityID:  ch.Key,
-				AccountID: owner,
-			})
-		}
-	}
-	return events
-}
-
-// trackedExtractActor returns the tracked account whose extract action is part
-// of the transaction. A shared spawn is reported only when its trigger came
-// from one of the tracked accounts.
-func trackedExtractActor(changes []Change, tracked map[uint64]bool) uint64 {
-	for _, ch := range changes {
-		if ch.Table != "player_action_state" {
-			continue
-		}
-		for _, row := range []relay.Row{ch.After, ch.Before} {
-			if row == nil {
-				continue
-			}
-			if action, _ := relay.EnumIndex(row["action_type"]); action != ActionExtract {
-				continue
-			}
-			if owner, ok := relay.ToUint64(row["entity_id"]); ok && tracked[owner] {
-				return owner
-			}
-		}
-	}
-	return 0
 }
 
 // commonNameBase returns the shared part of a set of tier names with their

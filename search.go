@@ -78,7 +78,7 @@ func (a *App) startSearch(q string) {
 	go func() {
 		ctx, cancel := context.WithTimeout(a.ctx, 25*time.Second)
 		defer cancel()
-		players, err := a.api.Search(ctx, q)
+		players, err := a.hub.Search(ctx, q)
 		current := a.searchSeq.Load() == seq
 		mygo.RunOnMain(func() {
 			a.searchRunning = false

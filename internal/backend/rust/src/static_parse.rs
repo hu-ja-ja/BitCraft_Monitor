@@ -1,0 +1,978 @@
+//! Static game-data snapshots: fetch, parse, cache and UI catalog generation.
+
+use crate::game::*;
+use crate::model::*;
+use crate::mygo::{
+    self, Buff, BuffOrigin as OutOrigin, BuffStat as OutStat, IDBool, IDInt, IDName, Resource,
+    Stack as OutStack, StringName,
+};
+use crate::protocol::{subscribe_url, Connection, ServerMessage, TableRows};
+use crate::schema::Schema;
+use crate::store::now_micros;
+use crate::value::{enum_index, option_value, to_bool, to_f64, to_i64, Row};
+use std::collections::{HashMap, HashSet};
+use std::path::Path;
+use std::time::Duration;
+
+pub struct StaticPart {
+    pub name: &'static str,
+    pub queries: &'static [&'static str],
+}
+
+pub const STATIC_PARTS: &[StaticPart] = &[
+    StaticPart {
+        name: "items",
+        queries: &["SELECT * FROM item_desc", "SELECT * FROM cargo_desc"],
+    },
+    StaticPart {
+        name: "places",
+        queries: &[
+            "SELECT * FROM building_desc",
+            "SELECT * FROM placeable_desc",
+            "SELECT * FROM placeable_growth_desc",
+        ],
+    },
+    StaticPart {
+        name: "world",
+        queries: &[
+            "SELECT * FROM resource_desc",
+            "SELECT * FROM buff_desc",
+            "SELECT * FROM buff_type_desc",
+            "SELECT * FROM character_stat_desc",
+        ],
+    },
+    StaticPart {
+        name: "construction",
+        queries: &[
+            "SELECT * FROM construction_recipe_desc",
+            "SELECT * FROM terraform_recipe_desc",
+        ],
+    },
+    StaticPart {
+        name: "recipes",
+        queries: &["SELECT * FROM crafting_recipe_desc"],
+    },
+    StaticPart {
+        name: "spawns",
+        queries: &["SELECT * FROM extraction_recipe_desc"],
+    },
+    StaticPart {
+        name: "buff_origins",
+        queries: &[
+            "SELECT * FROM food_desc",
+            "SELECT * FROM equipment_desc",
+            "SELECT * FROM building_buff_desc",
+            "SELECT * FROM environment_debuff_desc",
+            "SELECT * FROM teleport_item_desc",
+            "SELECT * FROM combat_action_desc",
+            "SELECT * FROM ability_custom_desc",
+        ],
+    },
+];
+
+impl StaticPart {
+    pub fn has(&self, s: &StaticData) -> bool {
+        match self.name {
+            "items" => !s.items.is_empty() && !s.cargo.is_empty(),
+            "places" => {
+                !s.buildings.is_empty()
+                    && !s.placeables.is_empty()
+                    && !s.placeable_growth.is_empty()
+                    && !s.placeable_tags.is_empty()
+                    && !s.placeable_tiers.is_empty()
+            }
+            "world" => {
+                !s.resources.is_empty()
+                    && !s.buffs.is_empty()
+                    && !s.stat_names.is_empty()
+                    && has_buff_categories(s)
+                    && has_buff_families(s)
+            }
+            "construction" => !s.constructions.is_empty() && !s.terraforms.is_empty(),
+            "recipes" => !s.recipes.is_empty(),
+            "spawns" => !s.spawn_placeables.is_empty(),
+            "buff_origins" => !s.buff_origins.is_empty(),
+            _ => false,
+        }
+    }
+
+    pub fn merge(&self, dst: &mut StaticData, src: &StaticData) {
+        match self.name {
+            "items" => {
+                dst.items = src.items.clone();
+                dst.cargo = src.cargo.clone();
+            }
+            "places" => {
+                dst.buildings = src.buildings.clone();
+                dst.placeables = src.placeables.clone();
+                dst.placeable_tags = src.placeable_tags.clone();
+                dst.placeable_tiers = src.placeable_tiers.clone();
+                dst.placeable_growth = src.placeable_growth.clone();
+            }
+            "world" => {
+                dst.resources = src.resources.clone();
+                dst.buffs = src.buffs.clone();
+                dst.stat_names = src.stat_names.clone();
+            }
+            "construction" => {
+                dst.constructions = src.constructions.clone();
+                dst.terraforms = src.terraforms.clone();
+            }
+            "recipes" => {
+                dst.recipes = src.recipes.clone();
+            }
+            "spawns" => {
+                dst.spawn_placeables = src.spawn_placeables.clone();
+            }
+            "buff_origins" => {
+                dst.buff_origins = src.buff_origins.clone();
+            }
+            _ => {}
+        }
+    }
+}
+
+fn has_buff_categories(s: &StaticData) -> bool {
+    s.buffs.values().any(|b| !b.category.is_empty())
+}
+
+fn has_buff_families(s: &StaticData) -> bool {
+    if s.buffs.is_empty() {
+        return false;
+    }
+    s.buffs
+        .values()
+        .all(|b| b.name.is_empty() || !b.raw_name.is_empty())
+}
+
+pub fn clamp_static(s: StaticData) {}
+
+pub fn static_stale_parts(s: Option<&StaticData>, now: i64) -> Vec<&'static StaticPart> {
+    let mut out = Vec::new();
+    for part in STATIC_PARTS {
+        let Some(s) = s else {
+            out.push(part);
+            continue;
+        };
+        if !part.has(s) {
+            out.push(part);
+            continue;
+        }
+        let at = s
+            .parts
+            .get(part.name)
+            .copied()
+            .or(if s.fetched_at > 0 {
+                Some(s.fetched_at)
+            } else {
+                None
+            })
+            .unwrap_or(0);
+        if at == 0 || now - at >= 24 * 3600 * 1_000_000 {
+            out.push(part);
+        }
+    }
+    out
+}
+
+pub fn parse_static(tables: &[TableRows]) -> StaticData {
+    let mut s = StaticData::new();
+    s.fetched_at = now_micros();
+    let mut buff_types: HashMap<i64, String> = HashMap::new();
+    for t in tables {
+        if t.table != "buff_type_desc" {
+            continue;
+        }
+        for row in &t.rows {
+            if let (Some(id), Some(name)) = (row_i64(row, "id"), row_str(row, "name")) {
+                buff_types.insert(id, name.to_string());
+            }
+        }
+    }
+    for t in tables {
+        for row in &t.rows {
+            match t.table.as_str() {
+                "crafting_recipe_desc" => {
+                    let Some(id) = row_i64(row, "id") else {
+                        continue;
+                    };
+                    s.recipes.insert(
+                        id,
+                        Recipe {
+                            id,
+                            name: row_str(row, "name").unwrap_or("").to_string(),
+                            time: row_f64(row, "time_requirement").unwrap_or(0.0),
+                            actions: row_i64(row, "actions_required").unwrap_or(0),
+                            outputs: parse_stacks(row.get("crafted_item_stacks")),
+                            inputs: parse_stacks(row.get("consumed_item_stacks")),
+                        },
+                    );
+                }
+                "item_desc" => {
+                    if let (Some(id), Some(name)) = (row_i64(row, "id"), row_str(row, "name")) {
+                        s.items.insert(id, name.to_string());
+                    }
+                }
+                "cargo_desc" => {
+                    if let (Some(id), Some(name)) = (row_i64(row, "id"), row_str(row, "name")) {
+                        s.cargo.insert(id, name.to_string());
+                    }
+                }
+                "building_desc" => {
+                    if let (Some(id), Some(name)) = (row_i64(row, "id"), row_str(row, "name")) {
+                        s.buildings.insert(id, name.to_string());
+                    }
+                }
+                "placeable_desc" => {
+                    let Some(id) = row_i64(row, "id") else {
+                        continue;
+                    };
+                    if let Some(name) = row_str(row, "name") {
+                        s.placeables.insert(id, name.to_string());
+                    }
+                    if let Some(tag) = row_str(row, "tag") {
+                        s.placeable_tags.insert(id, tag.to_string());
+                    }
+                    if let Some(tier) = row_i64(row, "tier") {
+                        s.placeable_tiers.insert(id, tier);
+                    }
+                }
+                "extraction_recipe_desc" => {
+                    for id in parse_spawned_placeables(row.get("spawned_placeables")) {
+                        s.spawn_placeables.insert(id);
+                    }
+                }
+                "placeable_growth_desc" => {
+                    let Some(placeable_id) = row_i64(row, "placeable_id") else {
+                        continue;
+                    };
+                    s.placeable_growth
+                        .insert(placeable_id, growth_replaces(row.get("outcomes_v_2")));
+                }
+                "resource_desc" => {
+                    let Some(id) = row_i64(row, "id") else {
+                        continue;
+                    };
+                    s.resources.insert(
+                        id,
+                        ResourceInfo {
+                            name: row_str(row, "name").unwrap_or("").to_string(),
+                            max_health: row_f64(row, "max_health").unwrap_or(0.0),
+                        },
+                    );
+                }
+                "buff_desc" => {
+                    let Some(id) = row_i64(row, "id") else {
+                        continue;
+                    };
+                    let name = row_str(row, "description").unwrap_or("").to_string();
+                    let beneficial = row_bool(row, "beneficial").unwrap_or(false);
+                    let icon = parse_icon(row_str(row, "icon_asset_name").unwrap_or(""));
+                    let type_id = row_i64(row, "buff_type_id").unwrap_or(0);
+                    let type_name = buff_types.get(&type_id).cloned().unwrap_or_default();
+                    let category = classify_buff(&name, &type_name, beneficial);
+                    s.buffs.insert(
+                        id,
+                        BuffInfo {
+                            raw_name: name.clone(),
+                            name,
+                            buff_type: type_name,
+                            category,
+                            beneficial,
+                            icon,
+                            stats: parse_buff_stats(row.get("stats")),
+                        },
+                    );
+                }
+                "construction_recipe_desc" => {
+                    let Some(id) = row_i64(row, "id") else {
+                        continue;
+                    };
+                    s.constructions.insert(
+                        id,
+                        Construction {
+                            name: row_str(row, "name").unwrap_or("").to_string(),
+                            actions: row_i64(row, "actions_required").unwrap_or(0),
+                            building_id: row_i64(row, "building_description_id").unwrap_or(0),
+                        },
+                    );
+                }
+                "terraform_recipe_desc" => {
+                    let Some(diff) = row_i64(row, "difference") else {
+                        continue;
+                    };
+                    s.terraforms
+                        .insert(diff, row_i64(row, "actions_count").unwrap_or(0));
+                }
+                "character_stat_desc" => {
+                    if let (Some(id), Some(name)) =
+                        (row_i64(row, "stat_type"), row_str(row, "name"))
+                    {
+                        s.stat_names.insert(id, name.to_string());
+                    }
+                }
+                "food_desc" => {
+                    let Some(item_id) = row_i64(row, "item_id") else {
+                        continue;
+                    };
+                    for buff_id in parse_buff_ids(row.get("buffs")) {
+                        s.add_buff_origin(
+                            buff_id,
+                            BuffOrigin {
+                                kind: "food".into(),
+                                id: item_id,
+                                ..Default::default()
+                            },
+                        );
+                    }
+                }
+                "equipment_desc" => {
+                    let Some(buff_id) = row_i64(row, "equipment_buff_id") else {
+                        continue;
+                    };
+                    if buff_id == 0 {
+                        continue;
+                    }
+                    let item_id = row_i64(row, "item_id").unwrap_or(0);
+                    let chance = row_f64(row, "equipment_buff_chance_per_hit").unwrap_or(0.0);
+                    s.add_buff_origin(
+                        buff_id,
+                        BuffOrigin {
+                            kind: "equipment".into(),
+                            id: item_id,
+                            chance,
+                            ..Default::default()
+                        },
+                    );
+                }
+                "building_buff_desc" => {
+                    let Some(building_id) = row_i64(row, "building_id") else {
+                        continue;
+                    };
+                    for buff_id in parse_buff_ids(row.get("buffs")) {
+                        s.add_buff_origin(
+                            buff_id,
+                            BuffOrigin {
+                                kind: "building".into(),
+                                id: building_id,
+                                ..Default::default()
+                            },
+                        );
+                    }
+                }
+                "environment_debuff_desc" => {
+                    let Some(buff_id) = row_i64(row, "buff_id") else {
+                        continue;
+                    };
+                    let name = row_str(row, "resistance_unmet_text")
+                        .unwrap_or("")
+                        .to_string();
+                    s.add_buff_origin(
+                        buff_id,
+                        BuffOrigin {
+                            kind: "environment".into(),
+                            name,
+                            ..Default::default()
+                        },
+                    );
+                }
+                "teleport_item_desc" => {
+                    let Some(buff_id) = row_i64(row, "buff_id") else {
+                        continue;
+                    };
+                    let name = row_str(row, "name").unwrap_or("").to_string();
+                    s.add_buff_origin(
+                        buff_id,
+                        BuffOrigin {
+                            kind: "teleport".into(),
+                            name,
+                            ..Default::default()
+                        },
+                    );
+                }
+                "combat_action_desc" => {
+                    let name = row_str(row, "name").unwrap_or("").to_string();
+                    for field in ["self_buffs", "target_buffs"] {
+                        for buff_id in parse_buff_ids(row.get(field)) {
+                            s.add_buff_origin(
+                                buff_id,
+                                BuffOrigin {
+                                    kind: "action".into(),
+                                    name: name.clone(),
+                                    ..Default::default()
+                                },
+                            );
+                        }
+                    }
+                }
+                "ability_custom_desc" => {
+                    let name = row_str(row, "ability_name").unwrap_or("").to_string();
+                    for buff_id in parse_buff_ids(row.get("buffs")) {
+                        s.add_buff_origin(
+                            buff_id,
+                            BuffOrigin {
+                                kind: "ability".into(),
+                                name: name.clone(),
+                                ..Default::default()
+                            },
+                        );
+                    }
+                }
+                _ => {}
+            }
+        }
+    }
+    s
+}
+
+impl StaticData {
+    fn add_buff_origin(&mut self, buff_id: i64, origin: BuffOrigin) {
+        if buff_id == 0 {
+            return;
+        }
+        self.buff_origins.entry(buff_id).or_default().push(origin);
+    }
+}
+
+pub async fn fetch_snapshot(
+    port: u16,
+    db: &str,
+    queries: &[String],
+    schema: &Schema,
+    user_agent: &str,
+    timeout: Duration,
+) -> Result<Vec<TableRows>, String> {
+    let fut = async {
+        let url = subscribe_url(port, db);
+        let mut conn = Connection::connect(&url, user_agent).await?;
+        let _ = conn.handshake().await?;
+        conn.subscribe(1, 1, queries).await?;
+        loop {
+            match conn.next_message(schema).await? {
+                ServerMessage::SubscribeApplied { rows, .. } => {
+                    conn.close().await;
+                    return Ok(rows);
+                }
+                ServerMessage::SubscriptionError { error, .. } => {
+                    conn.close().await;
+                    return Err(format!("subscription rejected: {error}"));
+                }
+                ServerMessage::TransactionUpdate { .. } => continue,
+                _ => continue,
+            }
+        }
+    };
+    tokio::time::timeout(timeout, fut)
+        .await
+        .map_err(|_| "snapshot timed out".to_string())?
+}
+
+pub async fn fetch_static_part(
+    port: u16,
+    db: &str,
+    schema: &Schema,
+    part: &StaticPart,
+    user_agent: &str,
+) -> Result<StaticData, String> {
+    let queries: Vec<String> = part.queries.iter().map(|s| s.to_string()).collect();
+    let rows = fetch_snapshot(
+        port,
+        db,
+        &queries,
+        schema,
+        user_agent,
+        Duration::from_secs(120),
+    )
+    .await?;
+    let s = parse_static(&rows);
+    if !part.has(&s) {
+        return Err(format!("static part {}: no rows", part.name));
+    }
+    Ok(s)
+}
+
+// ---- cache ----
+
+pub fn load_static_cache(path: &Path) -> Option<StaticData> {
+    let text = std::fs::read_to_string(path).ok()?;
+    let v: serde_json::Value = serde_json::from_str(&text).ok()?;
+    let mut s = StaticData::new();
+    s.fetched_at = parse_time_field(v.get("fetched_at"));
+    if let Some(m) = v.get("parts").and_then(|v| v.as_object()) {
+        for (k, t) in m {
+            s.parts.insert(k.clone(), parse_time_field(Some(t)));
+        }
+    }
+    if s.parts.is_empty() && s.fetched_at > 0 {
+        let now = now_micros();
+        for part in STATIC_PART_NAMES {
+            if static_part_present(&s, part) {
+                s.parts.insert((*part).into(), s.fetched_at);
+            }
+        }
+        let _ = now;
+    }
+    for (id, name) in parse_id_names(v.get("items")) {
+        s.items.insert(id, name);
+    }
+    for (id, name) in parse_id_names(v.get("cargo")) {
+        s.cargo.insert(id, name);
+    }
+    for (id, name) in parse_id_names(v.get("buildings")) {
+        s.buildings.insert(id, name);
+    }
+    for (id, name) in parse_id_names(v.get("placeables")) {
+        s.placeables.insert(id, name);
+    }
+    for (id, name) in parse_id_names(v.get("placeable_tags")) {
+        s.placeable_tags.insert(id, name);
+    }
+    for (id, val) in parse_id_ints(v.get("placeable_tiers")) {
+        s.placeable_tiers.insert(id, val);
+    }
+    for (id, val) in parse_id_bools(v.get("placeable_growth")) {
+        s.placeable_growth.insert(id, val);
+    }
+    if let Some(set) = v.get("spawn_placeables").and_then(|v| v.as_object()) {
+        for (k, val) in set {
+            if val.as_bool() == Some(true) {
+                if let Ok(id) = k.parse::<i64>() {
+                    s.spawn_placeables.insert(id);
+                }
+            }
+        }
+    }
+    if let Some(m) = v.get("resources").and_then(|v| v.as_object()) {
+        for (k, val) in m {
+            if let Ok(id) = k.parse::<i64>() {
+                s.resources.insert(
+                    id,
+                    ResourceInfo {
+                        name: val
+                            .get("name")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        max_health: val
+                            .get("max_health")
+                            .and_then(|x| x.as_f64())
+                            .unwrap_or(0.0),
+                    },
+                );
+            }
+        }
+    }
+    if let Some(m) = v.get("buffs").and_then(|v| v.as_object()) {
+        for (k, val) in m {
+            if let Ok(id) = k.parse::<i64>() {
+                let stats = val
+                    .get("stats")
+                    .and_then(|x| x.as_array())
+                    .map(|arr| {
+                        arr.iter()
+                            .map(|st| BuffStat {
+                                r#type: st.get("type").and_then(|x| x.as_i64()).unwrap_or(0),
+                                value: st.get("value").and_then(|x| x.as_f64()).unwrap_or(0.0),
+                                percent: st
+                                    .get("percent")
+                                    .and_then(|x| x.as_bool())
+                                    .unwrap_or(false),
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default();
+                s.buffs.insert(
+                    id,
+                    BuffInfo {
+                        name: val
+                            .get("name")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        raw_name: val
+                            .get("raw_name")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        buff_type: val
+                            .get("buff_type")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        category: val
+                            .get("category")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        beneficial: val
+                            .get("beneficial")
+                            .and_then(|x| x.as_bool())
+                            .unwrap_or(false),
+                        icon: val
+                            .get("icon")
+                            .and_then(|x| {
+                                x.as_i64().or_else(|| {
+                                    x.as_str().and_then(|s| s.chars().next().map(|c| c as i64))
+                                })
+                            })
+                            .unwrap_or(0) as i32,
+                        stats,
+                    },
+                );
+            }
+        }
+    }
+    if let Some(m) = v.get("buff_origins").and_then(|v| v.as_object()) {
+        for (k, val) in m {
+            if let Ok(id) = k.parse::<i64>() {
+                if let Some(arr) = val.as_array() {
+                    let list: Vec<BuffOrigin> = arr
+                        .iter()
+                        .map(|o| BuffOrigin {
+                            kind: o
+                                .get("kind")
+                                .and_then(|x| x.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            id: o.get("id").and_then(|x| x.as_i64()).unwrap_or(0),
+                            name: o
+                                .get("name")
+                                .and_then(|x| x.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            chance: o.get("chance").and_then(|x| x.as_f64()).unwrap_or(0.0),
+                        })
+                        .collect();
+                    s.buff_origins.insert(id, list);
+                }
+            }
+        }
+    }
+    for (id, name) in parse_id_names(v.get("stat_names")) {
+        s.stat_names.insert(id, name);
+    }
+    if let Some(m) = v.get("constructions").and_then(|v| v.as_object()) {
+        for (k, val) in m {
+            if let Ok(id) = k.parse::<i64>() {
+                s.constructions.insert(
+                    id,
+                    Construction {
+                        name: val
+                            .get("name")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        actions: val.get("actions").and_then(|x| x.as_i64()).unwrap_or(0),
+                        building_id: val.get("building_id").and_then(|x| x.as_i64()).unwrap_or(0),
+                    },
+                );
+            }
+        }
+    }
+    for (id, val) in parse_id_ints(v.get("terraforms")) {
+        s.terraforms.insert(id, val);
+    }
+    if let Some(m) = v.get("recipes").and_then(|v| v.as_object()) {
+        for (k, val) in m {
+            if let Ok(id) = k.parse::<i64>() {
+                let stack = |key: &str| -> Vec<Stack> {
+                    val.get(key)
+                        .and_then(|x| x.as_array())
+                        .map(|arr| {
+                            arr.iter()
+                                .map(|s| Stack {
+                                    item_type: s
+                                        .get("item_type")
+                                        .and_then(|x| x.as_i64())
+                                        .unwrap_or(0),
+                                    item_id: s.get("item_id").and_then(|x| x.as_i64()).unwrap_or(0),
+                                    quantity: s
+                                        .get("quantity")
+                                        .and_then(|x| x.as_i64())
+                                        .unwrap_or(0),
+                                })
+                                .collect()
+                        })
+                        .unwrap_or_default()
+                };
+                s.recipes.insert(
+                    id,
+                    Recipe {
+                        id,
+                        name: val
+                            .get("name")
+                            .and_then(|x| x.as_str())
+                            .unwrap_or("")
+                            .to_string(),
+                        time: val.get("time").and_then(|x| x.as_f64()).unwrap_or(0.0),
+                        actions: val.get("actions").and_then(|x| x.as_i64()).unwrap_or(0),
+                        outputs: stack("outputs"),
+                        inputs: stack("inputs"),
+                    },
+                );
+            }
+        }
+    }
+    Some(s)
+}
+
+const STATIC_PART_NAMES: &[&str] = &[
+    "items",
+    "places",
+    "world",
+    "construction",
+    "recipes",
+    "spawns",
+    "buff_origins",
+];
+
+fn static_part_present(s: &StaticData, name: &str) -> bool {
+    STATIC_PARTS
+        .iter()
+        .find(|p| p.name == name)
+        .map(|p| p.has(s))
+        .unwrap_or(false)
+}
+
+fn parse_time_field(v: Option<&serde_json::Value>) -> i64 {
+    match v {
+        Some(serde_json::Value::String(s)) => parse_rfc3339_micros(s).unwrap_or(0),
+        Some(serde_json::Value::Number(n)) => n
+            .as_i64()
+            .map(|v| if v < 10_000_000_000 { v * 1_000_000 } else { v })
+            .unwrap_or(0),
+        _ => 0,
+    }
+}
+
+fn parse_rfc3339_micros(s: &str) -> Option<i64> {
+    // Example: 2026-12-21T04:00:00.123456789Z or +00:00 offsets.
+    let bytes = s.as_bytes();
+    if bytes.len() < 19 {
+        return None;
+    }
+    let num = |a: usize, b: usize| -> Option<i64> { s.get(a..b)?.parse().ok() };
+    let mut year = num(0, 4)?;
+    let month = num(5, 7)?;
+    let day = num(8, 10)?;
+    let hour = num(11, 13)?;
+    let min = num(14, 16)?;
+    let sec = num(17, 19)?;
+    // Days from civil (Howard Hinnant).
+    if month <= 2 {
+        year -= 1;
+    }
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let yoe = year - era * 400;
+    let mp = month + if month > 2 { -3 } else { 9 };
+    let doy = (153 * mp + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    let days = era * 146097 + doe - 719468;
+    let mut micros = ((days * 86400 + hour * 3600 + min * 60 + sec) * 1_000_000) as i64;
+    if let Some(rest) = s.get(19..) {
+        let rest = rest.strip_prefix('.').unwrap_or(rest);
+        let frac_digits: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        if !frac_digits.is_empty() {
+            let mut frac = frac_digits.clone();
+            while frac.len() < 6 {
+                frac.push('0');
+            }
+            frac.truncate(6);
+            micros += frac.parse::<i64>().unwrap_or(0);
+        }
+    }
+    Some(micros)
+}
+
+fn parse_id_names(v: Option<&serde_json::Value>) -> Vec<(i64, String)> {
+    let mut out = Vec::new();
+    if let Some(m) = v.and_then(|v| v.as_object()) {
+        for (k, val) in m {
+            if let Ok(id) = k.parse::<i64>() {
+                if let Some(name) = val.as_str() {
+                    out.push((id, name.to_string()));
+                }
+            }
+        }
+    }
+    out
+}
+
+fn parse_id_ints(v: Option<&serde_json::Value>) -> Vec<(i64, i64)> {
+    let mut out = Vec::new();
+    if let Some(m) = v.and_then(|v| v.as_object()) {
+        for (k, val) in m {
+            if let Ok(id) = k.parse::<i64>() {
+                if let Some(n) = val.as_i64() {
+                    out.push((id, n));
+                }
+            }
+        }
+    }
+    out
+}
+
+fn parse_id_bools(v: Option<&serde_json::Value>) -> Vec<(i64, bool)> {
+    let mut out = Vec::new();
+    if let Some(m) = v.and_then(|v| v.as_object()) {
+        for (k, val) in m {
+            if let Ok(id) = k.parse::<i64>() {
+                if let Some(b) = val.as_bool() {
+                    out.push((id, b));
+                }
+            }
+        }
+    }
+    out
+}
+
+// ---- catalog ----
+
+pub fn build_catalog(s: &StaticData) -> mygo::Catalog {
+    let mut c = mygo::Catalog::default();
+    c.recipes = s
+        .recipes
+        .values()
+        .map(|r| mygo::Recipe {
+            id: r.id,
+            name: s.recipe_name(r.id),
+            time: r.time,
+            actions: r.actions,
+            outputs: r
+                .outputs
+                .iter()
+                .map(|st| OutStack {
+                    item_type: st.item_type,
+                    item_id: st.item_id,
+                    quantity: st.quantity,
+                })
+                .collect(),
+            inputs: r
+                .inputs
+                .iter()
+                .map(|st| OutStack {
+                    item_type: st.item_type,
+                    item_id: st.item_id,
+                    quantity: st.quantity,
+                })
+                .collect(),
+        })
+        .collect();
+    // Normalize the recipe template to the display name the UI expects.
+    for r in c.recipes.iter_mut() {
+        // recipe_name already filled template; Go's Static.RecipeName fills
+        // from item names, so keep both the template inputs and resolved name.
+        let _ = r;
+    }
+    c.items = id_names(&s.items);
+    c.cargo = id_names(&s.cargo);
+    c.buildings = id_names(&s.buildings);
+    c.placeables = id_names(&s.placeables);
+    c.placeable_tags = id_names(&s.placeable_tags);
+    c.placeable_tiers = s
+        .placeable_tiers
+        .iter()
+        .map(|(&id, &value)| IDInt { id, value })
+        .collect();
+    c.spawn_placeables = s.spawn_placeables.iter().copied().collect();
+    c.placeable_growth = s
+        .placeable_growth
+        .iter()
+        .map(|(&id, &value)| IDBool { id, value })
+        .collect();
+    c.resources = s
+        .resources
+        .iter()
+        .map(|(&id, r)| Resource {
+            id,
+            name: r.name.clone(),
+            max_health: r.max_health,
+        })
+        .collect();
+    c.buffs = s
+        .buffs
+        .iter()
+        .map(|(&id, b)| {
+            let origins = s
+                .buff_origins
+                .get(&id)
+                .map(|list| {
+                    list.iter()
+                        .map(|o| OutOrigin {
+                            kind: o.kind.clone(),
+                            id: o.id,
+                            name: o.name.clone(),
+                            chance: o.chance,
+                        })
+                        .collect()
+                })
+                .unwrap_or_default();
+            Buff {
+                id,
+                name: b.name.clone(),
+                raw_name: b.raw_name.clone(),
+                buff_type: b.buff_type.clone(),
+                category: b.category.clone(),
+                beneficial: b.beneficial,
+                icon: b.icon,
+                stats: b
+                    .stats
+                    .iter()
+                    .map(|st| OutStat {
+                        r#type: st.r#type,
+                        value: st.value,
+                        percent: st.percent,
+                    })
+                    .collect(),
+                origins,
+            }
+        })
+        .collect();
+    c.stat_names = id_names(&s.stat_names);
+    c.constructions = s
+        .constructions
+        .iter()
+        .map(|(&id, con)| mygo::Construction {
+            id,
+            name: s.construction_name(id),
+            actions: con.actions,
+            building_id: con.building_id,
+        })
+        .collect();
+    c.terraforms = s
+        .terraforms
+        .iter()
+        .map(|(&id, &value)| IDInt { id, value })
+        .collect();
+    c.buff_group_names = s
+        .buff_group_names
+        .iter()
+        .map(|(key, name)| StringName {
+            key: key.clone(),
+            name: name.clone(),
+        })
+        .collect();
+    c.spawn_group_labels = s
+        .spawn_group_labels
+        .iter()
+        .map(|(key, name)| StringName {
+            key: key.clone(),
+            name: name.clone(),
+        })
+        .collect();
+    c
+}
+
+fn id_names(map: &HashMap<i64, String>) -> Vec<IDName> {
+    map.iter()
+        .map(|(&id, name)| IDName {
+            id,
+            name: name.clone(),
+        })
+        .collect()
+}
+
+#[allow(dead_code)]
+fn _unused(_: fn(Option<&crate::value::Val>) -> Option<i64>, _: &Row, _: &HashSet<i64>) {
+    let _ = (enum_index, option_value, to_bool, to_f64, to_i64);
+}

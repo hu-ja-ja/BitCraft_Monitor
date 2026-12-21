@@ -147,10 +147,7 @@ fn parse_alg_type(v: &Json) -> Result<AlgType, String> {
         "I256" => AlgType::I256,
         "F32" => AlgType::F32,
         "F64" => AlgType::F64,
-        "Ref" => AlgType::Ref(
-            val.as_u64()
-                .ok_or_else(|| format!("bad Ref: {val}"))? as usize,
-        ),
+        "Ref" => AlgType::Ref(val.as_u64().ok_or_else(|| format!("bad Ref: {val}"))? as usize),
         "Array" => AlgType::Array(Box::new(parse_alg_type(val)?)),
         "Map" => {
             let key_t = val
@@ -231,9 +228,7 @@ pub async fn load_schema(
     if let Some((schema, true)) = cached {
         return Ok(schema);
     }
-    let url = format!(
-        "https://relay.bitcraftsync.app:{port}/v1/database/{db}/schema?version=9"
-    );
+    let url = format!("https://relay.bitcraftsync.app:{port}/v1/database/{db}/schema?version=9");
     let fetched = async {
         let resp = client
             .get(&url)

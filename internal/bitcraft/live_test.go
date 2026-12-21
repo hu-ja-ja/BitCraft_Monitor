@@ -1,0 +1,82 @@
+package bitcraft
+
+import (
+	"context"
+	"io"
+	"log/slog"
+	"os"
+	"testing"
+	"time"
+)
+
+// TestLiveBackend is an opt-in integration check against the public relay.
+func TestLiveBackend(t *testing.T) {
+	if os.Getenv("BITCRAFT_LIVE") == "" {
+		t.Skip("set BITCRAFT_LIVE=1 to run against the public relay")
+	}
+	cacheDir := os.Getenv("BITCRAFT_LIVE_CACHE")
+	if cacheDir == "" {
+		cacheDir = t.TempDir()
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	if os.Getenv("BITCRAFT_LIVE_LOG") != "" {
+		log = slog.New(slog.NewTextHandler(os.Stderr, nil))
+	}
+	hub, err := NewHub(log, cacheDir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var events int
+	hub.SetNotify(func(evs []Event) { events += len(evs) })
+	parent, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	hub.Start(parent, nil)
+	defer hub.Stop()
+	searchCtx, searchCancel := context.WithTimeout(parent, 25*time.Second)
+	players, err := hub.Search(searchCtx, "Maplesugar")
+	searchCancel()
+	if err != nil || len(players) == 0 {
+		t.Fatalf("search: %v %v", players, err)
+	}
+	if !hub.AddAccount(players[0]) {
+		t.Fatalf("account already tracked")
+	}
+	deadline := time.Now().Add(90 * time.Second)
+	var last Snapshot
+	for time.Now().Before(deadline) {
+		last = hub.Snapshot()
+		st := hub.Static()
+		ready := false
+		if acc := last.Accounts; len(acc) > 0 && acc[0].HasData && acc[0].Connected {
+			ready = true
+		}
+		if ready && last.Static == int(StaticReady) && st != nil && len(st.Recipes) > 0 {
+			break
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	if len(last.Accounts) == 0 {
+		t.Fatalf("no account view")
+	}
+	acc := last.Accounts[0]
+	st := hub.Static()
+	if !acc.Connected || !acc.HasData {
+		t.Fatalf("account not connected: %+v", acc)
+	}
+	if last.Static != int(StaticReady) || st == nil {
+		t.Fatalf("static not ready: state=%d", last.Static)
+	}
+	if len(st.Recipes) == 0 || len(st.Items) == 0 || len(st.Buffs) == 0 || len(st.Buildings) == 0 {
+		t.Fatalf("catalog incomplete: recipes=%d items=%d buffs=%d buildings=%d", len(st.Recipes), len(st.Items), len(st.Buffs), len(st.Buildings))
+	}
+	if n := len(st.BuffItems()); n == 0 {
+		t.Fatalf("buff items empty")
+	}
+	if n := len(st.SpawnItems()); n == 0 {
+		t.Fatalf("spawn items empty; spawn placeables=%d", len(st.SpawnPlaceables))
+	}
+	t.Logf("account=%s region=%d relay=%d ping=%d static=%d recipes=%d items=%d buffs=%d buffItems=%d spawnItems=%d events=%d buffsOn=%d passive=%d placeables=%d",
+		acc.Username, acc.Region, last.Relay, last.RelayPingMs, last.Static,
+		len(st.Recipes), len(st.Items), len(st.Buffs), len(st.BuffItems()), len(st.SpawnItems()), events,
+		len(acc.Buffs), len(acc.Passive), len(acc.Placeables))
+}

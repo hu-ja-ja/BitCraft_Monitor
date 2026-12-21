@@ -1,10 +1,7 @@
 package bitcraft
 
 import (
-	"encoding/json"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"time"
 )
@@ -163,149 +160,29 @@ type Buff struct {
 	Stats      []BuffStat   `json:"stats,omitempty"`
 }
 
-// Static is the game data downloaded from the relay's desc tables.
+// Static is the localized game-data view the UI uses for names, filters and
+// history rendering.
 type Static struct {
-	FetchedAt  time.Time      `json:"fetched_at"`
-	Recipes    map[int]Recipe `json:"recipes"`
-	Items      map[int]string `json:"items"`
-	Cargo      map[int]string `json:"cargo"`
-	Buildings  map[int]string `json:"buildings"`
-	Placeables map[int]string `json:"placeables"`
-	// PlaceableTags and PlaceableTiers hold the tag and tier from
-	// placeable_desc for the spawn filter.
-	PlaceableTags  map[int]string `json:"placeable_tags,omitempty"`
-	PlaceableTiers map[int]int    `json:"placeable_tiers,omitempty"`
-	// SpawnPlaceables are the placeables extraction recipes can spawn as
-	// fresh drops.
-	SpawnPlaceables map[int]bool `json:"spawn_placeables,omitempty"`
-	// SpawnGroupLabels holds the spawn filter group labels in the current
-	// game language.
-	SpawnGroupLabels map[string]string `json:"-"`
-	// PlaceableGrowth maps a placeable id to whether its growth ends in
-	// another placeable. False means it only disappears when the timer ends.
-	PlaceableGrowth map[int]bool     `json:"placeable_growth"`
-	Resources       map[int]Resource `json:"resources"`
-	Buffs           map[int]Buff     `json:"buffs"`
-	// BuffOrigins maps a buff id to the items, buildings, actions and effects
-	// that can grant it.
-	BuffOrigins map[int][]BuffOrigin `json:"buff_origins,omitempty"`
-	// BuffGroupNames holds the buff filter's localized family labels.
-	BuffGroupNames map[string]string    `json:"-"`
-	StatNames      map[int]string       `json:"stat_names"`
-	Constructions  map[int]Construction `json:"constructions"`
-	Terraforms     map[int]int          `json:"terraforms"`
-	// Parts records when each independently fetched group was refreshed.
-	Parts map[string]time.Time `json:"parts,omitempty"`
+	FetchedAt        time.Time            `json:"fetched_at"`
+	Recipes          map[int]Recipe       `json:"recipes"`
+	Items            map[int]string       `json:"items"`
+	Cargo            map[int]string       `json:"cargo"`
+	Buildings        map[int]string       `json:"buildings"`
+	Placeables       map[int]string       `json:"placeables"`
+	PlaceableTags    map[int]string       `json:"placeable_tags,omitempty"`
+	PlaceableTiers   map[int]int          `json:"placeable_tiers,omitempty"`
+	SpawnPlaceables  map[int]bool         `json:"spawn_placeables,omitempty"`
+	SpawnGroupLabels map[string]string    `json:"-"`
+	PlaceableGrowth  map[int]bool         `json:"placeable_growth"`
+	Resources        map[int]Resource     `json:"resources"`
+	Buffs            map[int]Buff         `json:"buffs"`
+	BuffOrigins      map[int][]BuffOrigin `json:"buff_origins,omitempty"`
+	BuffGroupNames   map[string]string    `json:"-"`
+	StatNames        map[int]string       `json:"stat_names"`
+	Constructions    map[int]Construction `json:"constructions"`
+	Terraforms       map[int]int          `json:"terraforms"`
+	Parts            map[string]time.Time `json:"parts,omitempty"`
 }
-
-// staticPart is one independently fetched group of description tables.
-type staticPart struct {
-	Name    string
-	Queries []string
-	Has     func(*Static) bool
-	Merge   func(dst, src *Static)
-}
-
-// staticParts are fetched and refreshed separately so no single snapshot has
-// to carry the whole game data.
-var staticParts = []staticPart{
-	{
-		Name: "items",
-		Queries: []string{
-			"SELECT * FROM item_desc",
-			"SELECT * FROM cargo_desc",
-		},
-		Has: func(s *Static) bool { return s != nil && len(s.Items) > 0 && len(s.Cargo) > 0 },
-		Merge: func(dst, src *Static) {
-			dst.Items = src.Items
-			dst.Cargo = src.Cargo
-		},
-	},
-	{
-		Name: "places",
-		Queries: []string{
-			"SELECT * FROM building_desc",
-			"SELECT * FROM placeable_desc",
-			"SELECT * FROM placeable_growth_desc",
-		},
-		Has: func(s *Static) bool {
-			return s != nil && len(s.Buildings) > 0 && len(s.Placeables) > 0 && len(s.PlaceableGrowth) > 0 &&
-				len(s.PlaceableTags) > 0 && len(s.PlaceableTiers) > 0
-		},
-		Merge: func(dst, src *Static) {
-			dst.Buildings = src.Buildings
-			dst.Placeables = src.Placeables
-			dst.PlaceableTags = src.PlaceableTags
-			dst.PlaceableTiers = src.PlaceableTiers
-			dst.PlaceableGrowth = src.PlaceableGrowth
-		},
-	},
-	{
-		Name: "world",
-		Queries: []string{
-			"SELECT * FROM resource_desc",
-			"SELECT * FROM buff_desc",
-			"SELECT * FROM buff_type_desc",
-			"SELECT * FROM character_stat_desc",
-		},
-		Has: func(s *Static) bool {
-			return s != nil && len(s.Resources) > 0 && len(s.Buffs) > 0 && len(s.StatNames) > 0 &&
-				hasBuffCategories(s) && hasBuffFamilies(s)
-		},
-		Merge: func(dst, src *Static) {
-			dst.Resources = src.Resources
-			dst.Buffs = src.Buffs
-			dst.StatNames = src.StatNames
-		},
-	},
-	{
-		Name: "construction",
-		Queries: []string{
-			"SELECT * FROM construction_recipe_desc",
-			"SELECT * FROM terraform_recipe_desc",
-		},
-		Has: func(s *Static) bool { return s != nil && len(s.Constructions) > 0 && len(s.Terraforms) > 0 },
-		Merge: func(dst, src *Static) {
-			dst.Constructions = src.Constructions
-			dst.Terraforms = src.Terraforms
-		},
-	},
-	{
-		Name:    "recipes",
-		Queries: []string{"SELECT * FROM crafting_recipe_desc"},
-		Has:     func(s *Static) bool { return s != nil && len(s.Recipes) > 0 },
-		Merge: func(dst, src *Static) {
-			dst.Recipes = src.Recipes
-		},
-	},
-	{
-		Name:    "spawns",
-		Queries: []string{"SELECT * FROM extraction_recipe_desc"},
-		Has:     func(s *Static) bool { return s != nil && len(s.SpawnPlaceables) > 0 },
-		Merge: func(dst, src *Static) {
-			dst.SpawnPlaceables = src.SpawnPlaceables
-		},
-	},
-	{
-		// buff_origins fetches the tables used to show what grants a buff.
-		Name: "buff_origins",
-		Queries: []string{
-			"SELECT * FROM food_desc",
-			"SELECT * FROM equipment_desc",
-			"SELECT * FROM building_buff_desc",
-			"SELECT * FROM environment_debuff_desc",
-			"SELECT * FROM teleport_item_desc",
-			"SELECT * FROM combat_action_desc",
-			"SELECT * FROM ability_custom_desc",
-		},
-		Has: func(s *Static) bool { return s != nil && len(s.BuffOrigins) > 0 },
-		Merge: func(dst, src *Static) {
-			dst.BuffOrigins = src.BuffOrigins
-		},
-	},
-}
-
-const staticPartMaxAge = 24 * time.Hour
 
 // newStatic returns a static cache with every map initialized.
 func newStatic() *Static {
@@ -327,80 +204,6 @@ func newStatic() *Static {
 		Terraforms:      map[int]int{},
 		Parts:           map[string]time.Time{},
 	}
-}
-
-// cloneStatic copies the static pointer and its part timestamps. The data
-// maps are shared; a merge replaces maps instead of editing them.
-func cloneStatic(s *Static) *Static {
-	if s == nil {
-		return newStatic()
-	}
-	out := *s
-	out.Parts = make(map[string]time.Time, len(s.Parts))
-	for name, at := range s.Parts {
-		out.Parts[name] = at
-	}
-	return &out
-}
-
-// staleStaticParts lists the parts that are missing or older than a day.
-func staleStaticParts(s *Static, now time.Time) []staticPart {
-	var out []staticPart
-	for _, part := range staticParts {
-		if !part.Has(s) {
-			out = append(out, part)
-			continue
-		}
-		at := s.Parts[part.Name]
-		if at.IsZero() {
-			at = s.FetchedAt
-		}
-		if at.IsZero() || now.Sub(at) >= staticPartMaxAge {
-			out = append(out, part)
-		}
-	}
-	return out
-}
-
-// LoadStatic reads a cached static snapshot.
-func LoadStatic(path string) (*Static, error) {
-	b, err := os.ReadFile(path)
-	if err != nil {
-		return nil, err
-	}
-	s := newStatic()
-	if err := json.Unmarshal(b, s); err != nil {
-		return nil, err
-	}
-	if len(s.Parts) == 0 {
-		s.Parts = map[string]time.Time{}
-		// Caches written before parts existed are treated as one refresh at
-		// their saved time.
-		if !s.FetchedAt.IsZero() {
-			for _, part := range staticParts {
-				if part.Has(s) {
-					s.Parts[part.Name] = s.FetchedAt
-				}
-			}
-		}
-	}
-	return s, nil
-}
-
-// Save writes the snapshot atomically.
-func (s *Static) Save(path string) error {
-	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
-		return err
-	}
-	b, err := json.Marshal(s)
-	if err != nil {
-		return err
-	}
-	tmp := path + ".tmp"
-	if err := os.WriteFile(tmp, b, 0o644); err != nil {
-		return err
-	}
-	return os.Rename(tmp, path)
 }
 
 // Recipe returns a recipe by id.
@@ -546,4 +349,11 @@ func (s *Static) StatName(id int) string {
 		return ""
 	}
 	return s.StatNames[id]
+}
+
+// ActiveBuffStat is one effect of an active buff, with its displayed name.
+type ActiveBuffStat struct {
+	Name    string
+	Value   float64
+	Percent bool
 }

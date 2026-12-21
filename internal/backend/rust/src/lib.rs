@@ -1,22 +1,45 @@
 //! Rust implementation of the monitor backend native module.
 
+mod api;
 mod bsatn;
+mod derive;
+mod game;
+mod hub;
+mod model;
 mod mygo;
 mod protocol;
+mod region;
 mod schema;
+mod static_parse;
+mod store;
+mod translate;
 mod value;
 
+use hub::Hub;
 use mygo::*;
 use std::sync::{Arc, Mutex};
 
 pub fn make_backend() -> Result<Arc<dyn Backend>, Error> {
-    Ok(Arc::new(NativeBackend::default()))
+    let rt = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .thread_name("bitcraft-backend")
+        .build()
+        .map_err(|e| Error::other(format!("tokio runtime: {e}")))?;
+    Ok(Arc::new(NativeBackend {
+        rt,
+        hub: Mutex::new(None),
+    }))
 }
 
-#[derive(Default)]
 struct NativeBackend {
-    accounts: Mutex<Vec<Account>>,
-    cfg: Mutex<Config>,
+    rt: tokio::runtime::Runtime,
+    hub: Mutex<Option<Arc<Hub>>>,
+}
+
+impl NativeBackend {
+    fn hub(&self) -> Option<Arc<Hub>> {
+        self.hub.lock().unwrap().clone()
+    }
 }
 
 impl Backend for NativeBackend {
@@ -24,87 +47,189 @@ impl Backend for NativeBackend {
         &self,
         cfg: Config,
         accounts: Vec<Account>,
-        _on_events: Arc<dyn Fn(Vec<Event>) -> Result<(), Error> + Send + Sync>,
-        _on_accounts: Arc<dyn Fn(Vec<Account>) -> Result<(), Error> + Send + Sync>,
+        on_events: Arc<dyn Fn(Vec<Event>) -> Result<(), Error> + Send + Sync>,
+        on_accounts: Arc<dyn Fn(Vec<Account>) -> Result<(), Error> + Send + Sync>,
         on_log: Arc<dyn Fn(i64, String) -> Result<(), Error> + Send + Sync>,
     ) -> Box<dyn Closer> {
-        *self.cfg.lock().unwrap() = cfg;
-        *self.accounts.lock().unwrap() = accounts;
-        let _ = on_log(2, "backend started".to_string());
-        closer(|| {})
+        if let Some(old) = self.hub.lock().unwrap().take() {
+            old.stop();
+        }
+        let hub = Hub::new(
+            cfg,
+            accounts,
+            on_events,
+            on_accounts,
+            on_log,
+            self.rt.handle().clone(),
+        );
+        *self.hub.lock().unwrap() = Some(hub.clone());
+        hub.start();
+        closer(move || {
+            hub.stop();
+        })
     }
 
     fn snapshot(&self) -> Snapshot {
-        Snapshot {
-            now_micros: now_micros(),
-            relay: RelayState::RelayConnecting,
-            r#static: StaticState::StaticLoading,
-            accounts: Vec::new(),
-            ..Default::default()
+        match self.hub() {
+            Some(hub) => hub.snapshot(),
+            None => Snapshot {
+                now_micros: store::now_micros(),
+                relay: RelayState::RelayConnecting,
+                r#static: StaticState::StaticLoading,
+                ..Default::default()
+            },
         }
     }
 
     fn catalog(&self) -> Catalog {
-        Catalog::default()
+        match self.hub() {
+            Some(hub) => hub.catalog(),
+            None => Catalog::default(),
+        }
     }
 
     fn accounts(&self) -> Vec<Account> {
-        self.accounts.lock().unwrap().clone()
+        match self.hub() {
+            Some(hub) => hub.accounts(),
+            None => Vec::new(),
+        }
     }
 
     fn add_account(&self, p: Player) -> bool {
-        let mut accounts = self.accounts.lock().unwrap();
-        if accounts.iter().any(|a| a.entity_id == p.entity_id) {
-            return false;
+        match self.hub() {
+            Some(hub) => hub.add_account(p),
+            None => false,
         }
-        accounts.push(Account {
-            entity_id: p.entity_id,
-            username: p.username,
-            region: p.region,
-            ..Default::default()
-        });
-        true
     }
 
     fn remove_account(&self, id: u64) {
-        self.accounts.lock().unwrap().retain(|a| a.entity_id != id);
+        if let Some(hub) = self.hub() {
+            hub.remove_account(id);
+        }
     }
 
     fn set_account_window_key(&self, id: u64, key: String) {
-        for a in self.accounts.lock().unwrap().iter_mut() {
-            if a.entity_id == id {
-                a.window_key = key.clone();
-            }
+        if let Some(hub) = self.hub() {
+            hub.set_account_window_key(id, key);
         }
     }
 
     fn move_account(&self, id: u64, to: i64) -> bool {
-        let mut accounts = self.accounts.lock().unwrap();
-        let Some(from) = accounts.iter().position(|a| a.entity_id == id) else {
-            return false;
-        };
-        let acc = accounts.remove(from);
-        let to = to.clamp(0, accounts.len() as i64) as usize;
-        if to == from {
-            accounts.insert(from, acc);
-            return false;
+        match self.hub() {
+            Some(hub) => hub.move_account(id, to),
+            None => false,
         }
-        accounts.insert(to, acc);
-        true
     }
 
-    fn set_fetch(&self, _f: Fetch) {}
-    fn set_game_locale(&self, _locale: String) {}
-    fn set_ping_interval_millis(&self, _ms: i64) {}
+    fn set_fetch(&self, f: Fetch) {
+        if let Some(hub) = self.hub() {
+            hub.set_fetch(f);
+        }
+    }
 
-    fn search(&self, _ctx: &Context, _query: String) -> Result<Vec<Player>, Error> {
-        Ok(Vec::new())
+    fn set_game_locale(&self, locale: String) {
+        if let Some(hub) = self.hub() {
+            hub.set_game_locale(locale);
+        }
+    }
+
+    fn set_ping_interval_millis(&self, ms: i64) {
+        if let Some(hub) = self.hub() {
+            hub.set_ping_interval_millis(ms);
+        }
+    }
+
+    fn search(&self, ctx: &Context, query: String) -> Result<Vec<Player>, Error> {
+        ctx.check()?;
+        let Some(hub) = self.hub() else {
+            return Ok(Vec::new());
+        };
+        let res = self.rt.block_on(hub.api.search(&query));
+        ctx.check()?;
+        res.map_err(Error::other)
     }
 }
 
-fn now_micros() -> i64 {
-    std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_micros() as i64)
-        .unwrap_or(0)
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::api::Api;
+    use crate::hub::{AccountsCallback, EventCallback, LogCallback};
+    use std::time::Duration;
+
+    #[test]
+    #[ignore]
+    fn live_hub_snapshot() {
+        let rt = tokio::runtime::Builder::new_multi_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let api = Api::new("BitCraft_Monitor/test");
+        let player = rt
+            .block_on(api.search("Maplesugar"))
+            .unwrap()
+            .into_iter()
+            .next()
+            .expect("search result");
+        eprintln!("player: {player:?}");
+        let on_events: EventCallback = Arc::new(|events| {
+            eprintln!("events: {}", events.len());
+            Ok(())
+        });
+        let on_accounts: AccountsCallback = Arc::new(|accounts| {
+            eprintln!("accounts callback: {}", accounts.len());
+            Ok(())
+        });
+        let on_log: LogCallback = Arc::new(|level, msg| {
+            eprintln!("log[{level}] {msg}");
+            Ok(())
+        });
+        let cfg = Config {
+            cache_dir: "P:/GitHub/BitCraft_Monitor/.mygo/test-cache".into(),
+            user_agent: "BitCraft_Monitor/test".into(),
+        };
+        let account = Account {
+            entity_id: player.entity_id,
+            username: player.username.clone(),
+            region: player.region,
+            asset_regions: Vec::new(),
+            window_key: String::new(),
+        };
+        let hub = Hub::new(
+            cfg,
+            vec![account],
+            on_events,
+            on_accounts,
+            on_log,
+            rt.handle().clone(),
+        );
+        hub.start();
+        rt.block_on(async {
+            for i in 0..12 {
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                let snap = hub.snapshot();
+                let acc = snap.accounts.first().unwrap();
+                eprintln!(
+                    "tick {i}: relay={:?} static={:?} connected={} has_data={} online={} current={:?}",
+                    snap.relay, snap.r#static, acc.connected, acc.has_data, acc.online, acc.current
+                );
+                if acc.has_data {
+                    let cat = hub.catalog();
+                    eprintln!(
+                        "catalog: recipes={} items={} buffs={} buildings={} size={}",
+                        cat.recipes.len(),
+                        cat.items.len(),
+                        cat.buffs.len(),
+                        cat.buildings.len(),
+                        cat.recipes.len() + cat.items.len()
+                    );
+                    if acc.has_data && snap.r#static == StaticState::StaticReady {
+                        break;
+                    }
+                }
+            }
+        });
+        hub.stop();
+        std::thread::sleep(Duration::from_millis(200));
+    }
 }

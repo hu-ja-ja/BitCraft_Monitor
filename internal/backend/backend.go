@@ -172,27 +172,27 @@ type ActiveBuff struct {
 
 // AccountView is one account's display state.
 type AccountView struct {
-	EntityID         uint64
-	Username         string
-	Region           int
-	WindowKey        string
-	RegionName       string
-	HasData          bool
-	Connected        bool
-	Online           bool
-	Stamina          float64
-	MaxStamina       float64
-	Satiation        float64
-	MaxSatiation     float64
-	Health           float64
-	MaxHealth        float64
-	Current          *CurrentAction
-	Passive          []PassiveCraft
-	Placeables       []Placeable
-	Buffs            []ActiveBuff
-	Travel           *Travel
-	Attacking        bool
-	IdleSinceMicros  int64
+	EntityID        uint64
+	Username        string
+	Region          int
+	WindowKey       string
+	RegionName      string
+	HasData         bool
+	Connected       bool
+	Online          bool
+	Stamina         float64
+	MaxStamina      float64
+	Satiation       float64
+	MaxSatiation    float64
+	Health          float64
+	MaxHealth       float64
+	Current         *CurrentAction
+	Passive         []PassiveCraft
+	Placeables      []Placeable
+	Buffs           []ActiveBuff
+	Travel          *Travel
+	Attacking       bool
+	IdleSinceMicros int64
 }
 
 // Snapshot is everything the overlay needs for one frame.

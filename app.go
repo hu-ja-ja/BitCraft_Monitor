@@ -19,7 +19,6 @@ const overlayWidth = 400
 type App struct {
 	log      *slog.Logger
 	cfg      *settingsStore
-	api      *bitcraft.API
 	hub      *bitcraft.Hub
 	cacheDir string
 	ctx      context.Context
@@ -228,8 +227,11 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 		a.accountSignalsFor(acc.EntityID)
 	}
 	a.refreshNotifyBadges()
-	a.api = bitcraft.NewAPI(log)
-	a.hub = bitcraft.NewHub(a.api, log, cacheDir)
+	hub, err := bitcraft.NewHub(log, cacheDir)
+	if err != nil {
+		panic(err)
+	}
+	a.hub = hub
 	a.hub.SetPersist(func(accounts []bitcraft.Account) {
 		a.cfg.SetAccounts(accounts)
 	})

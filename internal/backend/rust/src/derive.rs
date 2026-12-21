@@ -1,0 +1,1650 @@
+//! Derived UI state and notification detection.
+
+use crate::game::*;
+use crate::model::*;
+use crate::mygo::{
+    AccountView, ActiveBuff, ActiveBuffStat, CurrentAction, Event, EventKind, PassiveCraft,
+    Placeable, SpawnRef, SpawnType, Travel,
+};
+use crate::store::{now_micros, Change, Store};
+use crate::value::{
+    enum_index, option_value, timestamp_micros, to_bool, to_f64, to_i64, to_u64, Row, Val,
+};
+use std::collections::{HashMap, HashSet};
+
+pub const TRAVEL_GRACE_MS: i64 = 3000;
+
+pub fn build_account_view(
+    acc: &crate::mygo::Account,
+    st: Option<&Store>,
+    static_data: Option<&StaticData>,
+    region_name: &str,
+    now: i64,
+    extras: &[Option<&Store>],
+) -> AccountView {
+    let mut v = AccountView {
+        entity_id: acc.entity_id,
+        username: acc.username.clone(),
+        region: acc.region,
+        window_key: acc.window_key.clone(),
+        region_name: region_name.to_string(),
+        ..Default::default()
+    };
+    let mut stores: Vec<&Store> = Vec::new();
+    if let Some(s) = st {
+        stores.push(s);
+    }
+    for e in extras {
+        if let Some(s) = e {
+            stores.push(s);
+        }
+    }
+    if stores.is_empty() {
+        return v;
+    }
+    if let Some(s) = st {
+        fill_vitals(&mut v, s, static_data, now);
+    }
+    v.passive = passive_crafts(&stores, acc.entity_id, static_data, now);
+    v.placeables = placeables(&stores, acc.entity_id, static_data, now);
+    v
+}
+
+fn fill_vitals(v: &mut AccountView, st: &Store, static_data: Option<&StaticData>, now: i64) {
+    if let Some(row) = st.row("player_state", v.entity_id) {
+        v.has_data = true;
+        v.online = row_bool(row, "signed_in").unwrap_or(false);
+    } else {
+        for table in [
+            "stamina_state",
+            "satiation_state",
+            "health_state",
+            "character_stats_state",
+            "mobile_entity_state",
+        ] {
+            if st.row(table, v.entity_id).is_some() {
+                v.has_data = true;
+                break;
+            }
+        }
+    }
+    if let Some(row) = st.row("stamina_state", v.entity_id) {
+        v.stamina = row_f64(row, "stamina").unwrap_or(0.0);
+    }
+    if let Some(row) = st.row("satiation_state", v.entity_id) {
+        v.satiation = row_f64(row, "satiation").unwrap_or(0.0);
+    }
+    if let Some(row) = st.row("health_state", v.entity_id) {
+        v.health = row_f64(row, "health").unwrap_or(0.0);
+    }
+    if let Some(row) = st.row("character_stats_state", v.entity_id) {
+        if let Some(values) = row.get("values").and_then(|v| v.as_array()) {
+            if let Some(x) = values.first() {
+                v.max_health = to_f64(Some(x)).unwrap_or(0.0);
+            }
+            if let Some(x) = values.get(1) {
+                v.max_stamina = to_f64(Some(x)).unwrap_or(0.0);
+            }
+            if let Some(x) = values.get(MAX_SATIATION_STAT) {
+                v.max_satiation = to_f64(Some(x)).unwrap_or(0.0);
+            }
+        }
+    }
+    v.travel = travel_state(st, v.entity_id, now);
+    v.attacking = attacking(st, v.entity_id);
+    v.current = current_action(st, static_data, v.entity_id);
+    v.buffs = active_buffs(st, static_data, v.entity_id, now);
+    v.idle_since_micros = idle_since(st, v, now);
+}
+
+fn idle_since(st: &Store, v: &AccountView, now: i64) -> i64 {
+    let working = v.current.as_ref().map(|c| !c.paused).unwrap_or(false);
+    let walking = v.travel.as_ref().map(|t| t.walking).unwrap_or(false);
+    if !v.online || working || v.attacking || walking {
+        return 0;
+    }
+    if has_active_action(st, v.entity_id, now) {
+        return 0;
+    }
+    let Some(mut at) = st.last_active(v.entity_id) else {
+        return 0;
+    };
+    if at == 0 {
+        return 0;
+    }
+    if let Some(end) = last_move_end(st, v.entity_id) {
+        if end > at {
+            at = end;
+        }
+    }
+    if at > now {
+        return now;
+    }
+    at
+}
+
+fn has_active_action(st: &Store, id: u64, now: i64) -> bool {
+    for row in st.rows_where("player_action_state", "entity_id", id) {
+        let atype = enum_tag(row.get("action_type"));
+        if atype == ACTION_NONE {
+            continue;
+        }
+        if atype == ACTION_PLAYER_MOVE || atype == ACTION_DEPLOYABLE_MOVE {
+            if let Some(end) = move_end_micros(&row) {
+                if now <= end + TRAVEL_GRACE_MS * 1000 {
+                    return true;
+                }
+            }
+            continue;
+        }
+        if is_work_action(atype) && work_row_paused(&row) {
+            continue;
+        }
+        return true;
+    }
+    false
+}
+
+fn last_move_end(st: &Store, id: u64) -> Option<i64> {
+    let mut latest: Option<i64> = None;
+    for row in st.rows_where("player_action_state", "entity_id", id) {
+        let atype = enum_tag(row.get("action_type"));
+        if atype != ACTION_PLAYER_MOVE && atype != ACTION_DEPLOYABLE_MOVE {
+            continue;
+        }
+        if let Some(end) = move_end_micros(&row) {
+            latest = Some(latest.map(|v| v.max(end)).unwrap_or(end));
+        }
+    }
+    latest
+}
+
+fn passive_crafts(
+    stores: &[&Store],
+    owner: u64,
+    static_data: Option<&StaticData>,
+    now: i64,
+) -> Vec<PassiveCraft> {
+    let mut crafts: Vec<PassiveCraft> = Vec::new();
+    for store in stores {
+        for row in store.rows_where("passive_craft_state", "owner_entity_id", owner) {
+            let recipe_id = row_i64(&row, "recipe_id").unwrap_or(0);
+            let status = enum_tag(row.get("status"));
+            let name = static_data
+                .map(|s| s.recipe_name(recipe_id))
+                .unwrap_or_default();
+            let mut craft = PassiveCraft {
+                recipe_id,
+                name,
+                building: building_name(store, static_data, &row),
+                status,
+                eta_micros: 0,
+                remaining_ms: 0,
+                count: 1,
+            };
+            if status == PASSIVE_PROCESSING {
+                if let (Some(s), Some(micros)) = (
+                    static_data.and_then(|s| s.recipe(recipe_id)),
+                    timestamp_micros(row.get("timestamp")),
+                ) {
+                    let eta = micros + (s.time * 1_000_000.0) as i64;
+                    craft.eta_micros = eta;
+                    craft.remaining_ms = (eta - now) / 1000;
+                }
+            }
+            crafts.push(craft);
+        }
+    }
+    let mut merged: HashMap<i64, usize> = HashMap::new();
+    let mut out: Vec<PassiveCraft> = Vec::new();
+    for c in crafts {
+        if let Some(&i) = merged.get(&c.recipe_id) {
+            out[i].count += c.count;
+            if c.remaining_ms > out[i].remaining_ms {
+                let mut c = c;
+                c.count = out[i].count;
+                out[i] = c;
+            }
+            continue;
+        }
+        merged.insert(c.recipe_id, out.len());
+        out.push(c);
+    }
+    out.sort_by(|a, b| {
+        a.status
+            .cmp(&b.status)
+            .then_with(|| {
+                if a.status == PASSIVE_PROCESSING {
+                    a.eta_micros.cmp(&b.eta_micros)
+                } else {
+                    std::cmp::Ordering::Equal
+                }
+            })
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    out
+}
+
+fn placeables(
+    stores: &[&Store],
+    owner: u64,
+    static_data: Option<&StaticData>,
+    now: i64,
+) -> Vec<Placeable> {
+    let mut items: Vec<Placeable> = Vec::new();
+    for store in stores {
+        let mut timers: HashMap<u64, Row> = HashMap::new();
+        for row in store.rows("placeable_growth_timer") {
+            if let Some(id) = row_u64(&row, "entity_id") {
+                timers.insert(id, row);
+            }
+        }
+        for row in store.rows_where("placeable_state", "owner_entity_id", owner) {
+            let Some(entity_id) = row_u64(&row, "entity_id") else {
+                continue;
+            };
+            let Some(timer) = timers.get(&entity_id) else {
+                continue;
+            };
+            let Some(micros) = schedule_at_micros(timer.get("scheduled_at")) else {
+                continue;
+            };
+            let placeable_id = row_i64(&row, "placeable_id").unwrap_or(0);
+            let name = static_data
+                .map(|s| s.placeable_name(placeable_id))
+                .unwrap_or_default();
+            items.push(Placeable {
+                placeable_id,
+                name,
+                remaining_ms: (micros - now) / 1000,
+                count: 1,
+            });
+        }
+    }
+    let mut merged: HashMap<i64, usize> = HashMap::new();
+    let mut out: Vec<Placeable> = Vec::new();
+    for p in items {
+        if let Some(&i) = merged.get(&p.placeable_id) {
+            out[i].count += p.count;
+            if p.remaining_ms > out[i].remaining_ms {
+                let mut p = p;
+                p.count = out[i].count;
+                out[i] = p;
+            }
+            continue;
+        }
+        merged.insert(p.placeable_id, out.len());
+        out.push(p);
+    }
+    out.sort_by(|a, b| {
+        a.remaining_ms
+            .cmp(&b.remaining_ms)
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    out
+}
+
+fn building_name(st: &Store, static_data: Option<&StaticData>, row: &Row) -> String {
+    let Some(building_id) = row_u64(row, "building_entity_id") else {
+        return String::new();
+    };
+    let Some(b) = st.row("building_state", building_id) else {
+        return String::new();
+    };
+    let Some(desc_id) = row_i64(b, "building_description_id") else {
+        return String::new();
+    };
+    static_data
+        .map(|s| s.building_name(desc_id))
+        .unwrap_or_default()
+}
+
+// ---- actions ----
+
+pub fn attacking(st: &Store, id: u64) -> bool {
+    st.rows_where("player_action_state", "entity_id", id)
+        .iter()
+        .any(|r| enum_tag(r.get("action_type")) == ACTION_ATTACK)
+}
+
+fn resolve_action(
+    st: &Store,
+    static_data: Option<&StaticData>,
+    owner: u64,
+    row: &Row,
+    project: u64,
+) -> Option<CurrentAction> {
+    match action_type(row)? {
+        ACTION_EXTRACT => gather_action(st, static_data, row),
+        ACTION_BUILD => Some(build_action(st, static_data, row)),
+        ACTION_TERRAFORM => Some(terraform_action(st, static_data, row)),
+        ACTION_CRAFT => Some(craft_action(st, static_data, owner, row, project)),
+        _ => None,
+    }
+}
+
+fn current_action(st: &Store, static_data: Option<&StaticData>, id: u64) -> Option<CurrentAction> {
+    if attacking(st, id) {
+        return None;
+    }
+    let rows = st.rows_where("player_action_state", "entity_id", id);
+    let refs: Vec<&Row> = rows.iter().collect();
+    if let Some(row) = select_action_row(&refs) {
+        let atype = enum_tag(row.get("action_type"));
+        if is_work_action(atype) {
+            if !work_row_paused(&row) {
+                return resolve_action(st, static_data, id, &row, 0);
+            }
+        } else if atype != ACTION_NONE {
+            return None;
+        }
+    }
+    let work = st.sticky_work_for(id)?;
+    let mut action = resolve_action(st, static_data, id, &work.row, work.project)?;
+    if sticky_action_finished(st, static_data, id, &work.row, work.project) {
+        // Caller cannot mutate here; stale sticky is cleared by the next
+        // transaction or by the Hub. Keep returning None, matching Go's
+        // observable result.
+        return None;
+    }
+    action.paused = true;
+    Some(action)
+}
+
+fn sticky_action_finished(
+    st: &Store,
+    static_data: Option<&StaticData>,
+    owner: u64,
+    row: &Row,
+    project: u64,
+) -> bool {
+    match action_type(row) {
+        Some(ACTION_EXTRACT) => {
+            let Some(target) = action_target(Some(row)) else {
+                return true;
+            };
+            let Some(health) = st.row("resource_health_state", target) else {
+                return false;
+            };
+            row_f64(health, "health").unwrap_or(0.0) <= 0.0
+        }
+        Some(ACTION_BUILD) => {
+            let Some(target) = action_target(Some(row)) else {
+                return true;
+            };
+            let Some(site) = st.row("project_site_state", target) else {
+                return false;
+            };
+            let mut recipe = row_i64(row, "recipe_id").unwrap_or(0);
+            if recipe == 0 {
+                recipe = row_i64(site, "construction_recipe_id").unwrap_or(0);
+            }
+            if recipe == 0 {
+                return true;
+            }
+            let Some(c) = static_data.and_then(|s| s.construction(recipe)) else {
+                return false;
+            };
+            if c.actions <= 0 {
+                return false;
+            }
+            let progress = row_i64(site, "progress").unwrap_or(0);
+            progress >= c.actions
+        }
+        Some(ACTION_CRAFT) => {
+            let Some((_, building, recipe)) = craft_row_target(Some(row)) else {
+                return true;
+            };
+            let Some(project_row) = resolve_craft_project_for(st, owner, building, recipe, project)
+            else {
+                return false;
+            };
+            let Some(r) = static_data.and_then(|s| s.recipe(recipe)) else {
+                return false;
+            };
+            let count = row_i64(&project_row, "craft_count").unwrap_or(0);
+            let progress = row_i64(&project_row, "progress").unwrap_or(0);
+            if r.actions <= 0 || count <= 0 {
+                return false;
+            }
+            progress >= r.actions * count
+        }
+        Some(ACTION_TERRAFORM) => action_target(Some(row)).is_none(),
+        _ => true,
+    }
+}
+
+fn build_action(st: &Store, static_data: Option<&StaticData>, row: &Row) -> CurrentAction {
+    let mut action = CurrentAction {
+        action_type: ACTION_BUILD,
+        recipe_id: -1,
+        ..Default::default()
+    };
+    let Some(target) = option_value(row.get("target")) else {
+        return action;
+    };
+    let Some(site) = to_u64(Some(target)) else {
+        return action;
+    };
+    action.target = site;
+    action.has_target = true;
+    let mut recipe = option_value(row.get("recipe_id"))
+        .and_then(|v| to_i64(Some(v)))
+        .unwrap_or(0);
+    let mut progress = 0;
+    if let Some(site_row) = st.row("project_site_state", site) {
+        if recipe == 0 {
+            recipe = row_i64(site_row, "construction_recipe_id").unwrap_or(0);
+        }
+        progress = row_i64(site_row, "progress").unwrap_or(0);
+    }
+    if recipe == 0 {
+        return action;
+    }
+    action.recipe_id = recipe;
+    if let Some(c) = static_data.and_then(|s| s.construction(recipe)) {
+        action.name = static_data
+            .map(|s| s.construction_name(recipe))
+            .unwrap_or_default();
+        action.value = progress as f64;
+        action.max = c.actions as f64;
+    }
+    action
+}
+
+fn terraform_action(st: &Store, static_data: Option<&StaticData>, row: &Row) -> CurrentAction {
+    let mut action = CurrentAction {
+        action_type: ACTION_TERRAFORM,
+        recipe_id: -1,
+        ..Default::default()
+    };
+    let Some(site) = option_value(row.get("target")).and_then(|v| to_u64(Some(v))) else {
+        return action;
+    };
+    let Some(diff) = option_value(row.get("recipe_id")).and_then(|v| to_i64(Some(v))) else {
+        return action;
+    };
+    action.recipe_id = diff;
+    action.max = static_data
+        .map(|s| s.terraform_actions(diff) as f64)
+        .unwrap_or(0.0);
+    if let Some(site_row) = st.row("terraform_progress_state", site) {
+        if let Some(p) = row_i64(site_row, "progress") {
+            action.value = p.max(0) as f64;
+        }
+    }
+    action
+}
+
+fn craft_action(
+    st: &Store,
+    static_data: Option<&StaticData>,
+    owner: u64,
+    row: &Row,
+    project: u64,
+) -> CurrentAction {
+    let mut action = CurrentAction {
+        action_type: ACTION_CRAFT,
+        recipe_id: -1,
+        ..Default::default()
+    };
+    if let Some(id) = option_value(row.get("recipe_id")).and_then(|v| to_i64(Some(v))) {
+        action.recipe_id = id;
+        action.name = static_data.map(|s| s.recipe_name(id)).unwrap_or_default();
+    }
+    if let Some(id) = option_value(row.get("target")).and_then(|v| to_u64(Some(v))) {
+        action.target = id;
+        action.has_target = true;
+    }
+    let Some(project_row) =
+        resolve_craft_project_for(st, owner, action.target, action.recipe_id, project)
+    else {
+        return action;
+    };
+    let count = row_i64(&project_row, "craft_count").unwrap_or(0);
+    let progress = row_i64(&project_row, "progress").unwrap_or(0);
+    if let Some(r) = static_data.and_then(|s| s.recipe(action.recipe_id)) {
+        if r.actions > 0 && count > 0 {
+            action.value = progress as f64;
+            action.max = (r.actions * count) as f64;
+        }
+    }
+    action
+}
+
+fn resolve_craft_project_for(
+    st: &Store,
+    owner: u64,
+    building: u64,
+    recipe_id: i64,
+    project: u64,
+) -> Option<Row> {
+    if project == 0 {
+        return resolve_craft_project(st, owner, building, recipe_id, 0, None).map(|r| r.0);
+    }
+    let row = st.row("progressive_action_state", project)?;
+    if !project_matches(row, building, recipe_id) {
+        return None;
+    }
+    Some(row.clone())
+}
+
+fn gather_action(st: &Store, static_data: Option<&StaticData>, row: &Row) -> Option<CurrentAction> {
+    let id = option_value(row.get("target")).and_then(|v| to_u64(Some(v)))?;
+    let mut action = CurrentAction {
+        action_type: ACTION_EXTRACT,
+        recipe_id: -1,
+        target: id,
+        has_target: true,
+        ..Default::default()
+    };
+    if let Some(health) = st.row("resource_health_state", id) {
+        action.value = row_f64(health, "health").unwrap_or(0.0);
+    }
+    if let Some(state) = st.row("resource_state", id) {
+        if let Some(resource_id) = row_i64(state, "resource_id") {
+            if let Some(res) = static_data.and_then(|s| s.resource(resource_id)) {
+                action.name = res.name.clone();
+                action.max = res.max_health;
+            }
+        }
+    }
+    Some(action)
+}
+
+fn resolve_craft_project(
+    st: &Store,
+    owner: u64,
+    building: u64,
+    recipe_id: i64,
+    extra_id: u64,
+    extra_row: Option<&Row>,
+) -> Option<(Row, u64)> {
+    if let Some(id) = st.craft_project(owner) {
+        if let Some(row) = st.row("progressive_action_state", id) {
+            if project_matches(row, building, recipe_id) {
+                return Some((row.clone(), id));
+            }
+        }
+        if id == extra_id {
+            if let Some(row) = extra_row {
+                if project_matches(row, building, recipe_id) {
+                    return Some((row.clone(), id));
+                }
+            }
+        }
+    }
+    find_project(st, owner, recipe_id, building, extra_row)
+}
+
+fn find_project(
+    st: &Store,
+    owner: u64,
+    recipe_id: i64,
+    building: u64,
+    extra_row: Option<&Row>,
+) -> Option<(Row, u64)> {
+    let mut best: Option<Row> = None;
+    let mut best_id = 0u64;
+    let mut best_lock: i64 = -1;
+    let mut consider = |row: &Row| -> bool {
+        if !project_matches(row, building, recipe_id) {
+            return false;
+        }
+        if owner != 0 && row_u64(row, "owner_entity_id") == Some(owner) {
+            best = Some(row.clone());
+            best_id = row_u64(row, "entity_id").unwrap_or(0);
+            return true;
+        }
+        let lock = timestamp_micros(row.get("lock_expiration")).unwrap_or(0);
+        if best.is_none() || lock > best_lock {
+            best = Some(row.clone());
+            best_id = row_u64(row, "entity_id").unwrap_or(0);
+            best_lock = lock;
+        }
+        false
+    };
+    for row in st.rows("progressive_action_state") {
+        if consider(&row) {
+            return Some((best.unwrap(), best_id));
+        }
+    }
+    if let Some(extra) = extra_row {
+        if consider(extra) {
+            return Some((best.unwrap(), best_id));
+        }
+    }
+    best.map(|r| (r, best_id))
+}
+
+// ---- buffs ----
+
+fn active_buffs(
+    st: &Store,
+    static_data: Option<&StaticData>,
+    id: u64,
+    now: i64,
+) -> Vec<ActiveBuff> {
+    let Some(row) = st.row("active_buff_state", id) else {
+        return Vec::new();
+    };
+    let Some(list) = row.get("active_buffs").and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+    let mut buffs = Vec::new();
+    for raw in list {
+        let Some(fields) = raw.as_array() else {
+            continue;
+        };
+        if fields.len() < 3 {
+            continue;
+        }
+        let Some(buff_id) = to_i64(fields.first()) else {
+            continue;
+        };
+        if buff_id == 11 {
+            // Carrying Cargo has no meaningful badge content.
+            continue;
+        }
+        let Some(start) = buff_timestamp(fields.get(1)) else {
+            continue;
+        };
+        if start <= 0 {
+            continue;
+        }
+        let Some(duration) = to_i64(fields.get(2)) else {
+            continue;
+        };
+        let Some(desc) = static_data.and_then(|s| s.buff(buff_id)) else {
+            continue;
+        };
+        let Some(static_inner) = static_data else {
+            continue;
+        };
+        if desc.name.is_empty() {
+            continue;
+        }
+        let mut values: Vec<f64> = Vec::new();
+        if let Some(arr) = fields.get(3).and_then(|v| v.as_array()) {
+            for raw in arr {
+                if let Some(v) = to_f64(Some(raw)) {
+                    values.push(v);
+                }
+            }
+        }
+        let category = if desc.category.is_empty() {
+            classify_buff(&desc.name, &desc.buff_type, desc.beneficial)
+        } else {
+            desc.category.clone()
+        };
+        let mut b = ActiveBuff {
+            id: buff_id,
+            name: desc.name.clone(),
+            category,
+            family: buff_family_key(buff_id, desc),
+            icon: desc.icon,
+            beneficial: desc.beneficial,
+            remaining_ms: 0,
+            persistent: false,
+            stats: Vec::new(),
+        };
+        for (i, stat) in desc.stats.iter().enumerate() {
+            let value = values.get(i).copied().unwrap_or(stat.value);
+            let name = static_inner.stat_name(stat.r#type);
+            if name.is_empty() {
+                continue;
+            }
+            b.stats.push(ActiveBuffStat {
+                name,
+                value,
+                percent: stat.percent,
+            });
+        }
+        if duration < 0 {
+            b.persistent = true;
+        } else {
+            let end = start * 1_000_000 + duration * 1_000_000;
+            if now >= end {
+                continue;
+            }
+            b.remaining_ms = (end - now) / 1000;
+        }
+        buffs.push(b);
+    }
+    buffs.sort_by(|a, b| {
+        b.beneficial
+            .cmp(&a.beneficial)
+            .then_with(|| a.persistent.cmp(&b.persistent))
+            .then_with(|| a.remaining_ms.cmp(&b.remaining_ms))
+            .then_with(|| a.name.cmp(&b.name))
+    });
+    buffs
+}
+
+fn buff_timestamp(v: Option<&Val>) -> Option<i64> {
+    match v? {
+        Val::Array(a) => a.first().and_then(|x| to_i64(Some(x))),
+        Val::Object(m) => m.get("value").and_then(|x| to_i64(Some(x))),
+        other => to_i64(Some(other)),
+    }
+}
+
+// ---- travel ----
+
+fn travel_state(st: &Store, id: u64, now: i64) -> Option<Travel> {
+    let rows = st.rows_where("player_action_state", "entity_id", id);
+    let mut chosen: Option<&Row> = None;
+    for r in &rows {
+        let atype = enum_tag(r.get("action_type"));
+        if atype != ACTION_PLAYER_MOVE && atype != ACTION_DEPLOYABLE_MOVE {
+            continue;
+        }
+        if atype == ACTION_DEPLOYABLE_MOVE && !is_deployable_driver(st, id) {
+            continue;
+        }
+        let layer = enum_tag(r.get("layer"));
+        if layer == 0 {
+            chosen = Some(r);
+            break;
+        }
+        chosen = Some(r);
+    }
+    let row = chosen?;
+    let end_ms = move_end_micros(row)?;
+    let end_micros = end_ms * 1000;
+    if now > end_micros + TRAVEL_GRACE_MS * 1000 {
+        return None;
+    }
+    Some(Travel {
+        walking: true,
+        ends_at_micros: end_micros,
+    })
+}
+
+fn is_deployable_driver(st: &Store, id: u64) -> bool {
+    let Some(mounted) = st.row("mounting_state", id) else {
+        return false;
+    };
+    row_i64(mounted, "deployable_slot") == Some(0)
+}
+
+// Re-export helpers used by events and tests.
+pub use crate::value::to_i64 as _to_i64;
+
+// ---- event detection ----
+
+pub fn detect_events(
+    changes: &[Change],
+    st: &mut Store,
+    static_data: Option<&StaticData>,
+    tracked: &HashSet<u64>,
+    now: i64,
+) -> Vec<Event> {
+    let placeable_rows = placeable_rows_of(changes);
+    let mut passive: HashMap<(u64, i64), PassiveCandidate> = HashMap::new();
+    let mut placeables: HashMap<(u64, i64), i64> = HashMap::new();
+    let mut grown: HashSet<u64> = HashSet::new();
+    let mut ctx = EventCtx {
+        st,
+        static_data,
+        tracked,
+        now,
+        changes,
+        placeable_rows: &placeable_rows,
+        events: Vec::new(),
+    };
+    for ch in changes {
+        match ch.table.as_str() {
+            "stamina_state" => ctx.stamina(ch),
+            "passive_craft_state" => ctx.passive_craft(ch, &mut passive),
+            "placeable_state" => ctx.placeable(ch, &mut placeables, &mut grown),
+            "placeable_growth_timer" => ctx.placeable_timer(ch, &mut placeables, &mut grown),
+            "progressive_action_state" => ctx.progressive(ch),
+            "project_site_state" => ctx.project_site(ch),
+            "terraform_progress_state" => ctx.terraform(ch),
+            "resource_health_state" => ctx.resource_health(ch),
+            "satiation_state" => ctx.satiation(ch),
+            "health_state" => ctx.health(ch),
+            _ => {}
+        }
+    }
+    let EventCtx { st, mut events, .. } = ctx;
+    for (_, c) in passive {
+        if has_open_passive(st, c.account, c.recipe) {
+            continue;
+        }
+        events.push(Event {
+            kind: EventKind::EventPassiveDone,
+            account_id: c.account,
+            recipe_id: c.recipe,
+            building: c.building,
+            building_name: c.building_name,
+            building_description_id: c.building_desc,
+            count: completed_passives(st, c.account, c.recipe),
+            ..Default::default()
+        });
+    }
+    for ((account, placeable_id), count) in placeables {
+        events.push(Event {
+            kind: EventKind::EventPlaceableGrown,
+            account_id: account,
+            placeable_id,
+            count,
+            ..Default::default()
+        });
+    }
+    events
+}
+
+struct PassiveCandidate {
+    account: u64,
+    building: u64,
+    building_name: String,
+    building_desc: i64,
+    recipe: i64,
+}
+
+struct EventCtx<'a> {
+    st: &'a mut Store,
+    static_data: Option<&'a StaticData>,
+    tracked: &'a HashSet<u64>,
+    now: i64,
+    changes: &'a [Change],
+    placeable_rows: &'a HashMap<u64, Row>,
+    events: Vec<Event>,
+}
+
+impl<'a> EventCtx<'a> {
+    fn stamina(&mut self, ch: &Change) {
+        if !self.tracked.contains(&ch.key) || ch.before.is_none() || ch.after.is_none() {
+            return;
+        }
+        let before = row_f64(ch.before.as_ref().unwrap(), "stamina");
+        let after = row_f64(ch.after.as_ref().unwrap(), "stamina");
+        let (Some(before), Some(after)) = (before, after) else {
+            return;
+        };
+        let max = max_stamina(self.st, ch.key);
+        if max <= 0.0 {
+            return;
+        }
+        let (used, full) = self.st.stamina_refill(ch.key, before, after, max);
+        if full {
+            self.events.push(Event {
+                kind: EventKind::EventStaminaFull,
+                account_id: ch.key,
+                value: after,
+                max,
+                used,
+                ..Default::default()
+            });
+        }
+    }
+
+    fn satiation(&mut self, ch: &Change) {
+        if !self.tracked.contains(&ch.key) || ch.before.is_none() || ch.after.is_none() {
+            return;
+        }
+        let before = row_f64(ch.before.as_ref().unwrap(), "satiation");
+        let after = row_f64(ch.after.as_ref().unwrap(), "satiation");
+        let (Some(before), Some(after)) = (before, after) else {
+            return;
+        };
+        if before == after {
+            return;
+        }
+        let max = max_satiation(self.st, ch.key);
+        if max <= 0.0 {
+            return;
+        }
+        self.events.push(Event {
+            kind: EventKind::EventSatiationChanged,
+            account_id: ch.key,
+            value: after,
+            max,
+            ..Default::default()
+        });
+    }
+
+    fn health(&mut self, ch: &Change) {
+        if !self.tracked.contains(&ch.key) || ch.before.is_none() || ch.after.is_none() {
+            return;
+        }
+        let before = row_f64(ch.before.as_ref().unwrap(), "health");
+        let after = row_f64(ch.after.as_ref().unwrap(), "health");
+        let (Some(before), Some(after)) = (before, after) else {
+            return;
+        };
+        if before == after {
+            return;
+        }
+        let max = max_health(self.st, ch.key);
+        if max <= 0.0 {
+            return;
+        }
+        self.events.push(Event {
+            kind: EventKind::EventHealthChanged,
+            account_id: ch.key,
+            value: after,
+            max,
+            loss: before - after,
+            ..Default::default()
+        });
+    }
+
+    fn passive_craft(&mut self, ch: &Change, passive: &mut HashMap<(u64, i64), PassiveCandidate>) {
+        let Some(after) = ch.after.as_ref() else {
+            return;
+        };
+        let owner = owner_of(ch);
+        if !self.tracked.contains(&owner) {
+            return;
+        }
+        if enum_tag(after.get("status")) != PASSIVE_COMPLETE {
+            return;
+        }
+        if let Some(before) = ch.before.as_ref() {
+            if enum_tag(before.get("status")) == PASSIVE_COMPLETE {
+                return;
+            }
+        }
+        let building = row_u64(after, "building_entity_id").unwrap_or(0);
+        let recipe = row_i64(after, "recipe_id").unwrap_or(0);
+        let key = (owner, recipe);
+        if !passive.contains_key(&key) {
+            let building_name = building_name_of_row(self.st, self.static_data, after);
+            let building_desc = building_description_id(self.st, after);
+            passive.insert(
+                key,
+                PassiveCandidate {
+                    account: owner,
+                    building,
+                    building_name,
+                    building_desc,
+                    recipe,
+                },
+            );
+        }
+    }
+
+    fn placeable(
+        &mut self,
+        ch: &Change,
+        placeables: &mut HashMap<(u64, i64), i64>,
+        grown: &mut HashSet<u64>,
+    ) {
+        if ch.after.is_some() || ch.before.is_none() {
+            return;
+        }
+        let before = ch.before.as_ref().unwrap();
+        let entity_id = row_u64(before, "entity_id").unwrap_or(ch.key);
+        let timer = self.timer_for(entity_id);
+        self.report_grown(entity_id, Some(before), timer.as_ref(), placeables, grown);
+    }
+
+    fn timer_for(&self, entity_id: u64) -> Option<Row> {
+        for ch in self.changes {
+            if ch.table != "placeable_growth_timer" {
+                continue;
+            }
+            if let Some(before) = ch.before.as_ref() {
+                if row_u64(before, "entity_id") == Some(entity_id) {
+                    return Some(before.clone());
+                }
+            }
+        }
+        for row in self.st.rows("placeable_growth_timer") {
+            if row_u64(&row, "entity_id") == Some(entity_id) {
+                return Some(row);
+            }
+        }
+        None
+    }
+
+    fn placeable_timer(
+        &mut self,
+        ch: &Change,
+        placeables: &mut HashMap<(u64, i64), i64>,
+        grown: &mut HashSet<u64>,
+    ) {
+        if ch.after.is_some() || ch.before.is_none() {
+            return;
+        }
+        let before = ch.before.as_ref().unwrap();
+        let Some(entity_id) = row_u64(before, "entity_id") else {
+            return;
+        };
+        let row = self
+            .placeable_rows
+            .get(&entity_id)
+            .cloned()
+            .or_else(|| self.st.row("placeable_state", entity_id).cloned());
+        self.report_grown(entity_id, row.as_ref(), Some(before), placeables, grown);
+    }
+
+    fn report_grown(
+        &mut self,
+        entity_id: u64,
+        row: Option<&Row>,
+        timer: Option<&Row>,
+        placeables: &mut HashMap<(u64, i64), i64>,
+        grown: &mut HashSet<u64>,
+    ) {
+        if grown.contains(&entity_id) {
+            return;
+        }
+        let (Some(row), Some(timer)) = (row, timer) else {
+            return;
+        };
+        let Some(micros) = schedule_at_micros(timer.get("scheduled_at")) else {
+            return;
+        };
+        if self.now < micros {
+            return;
+        }
+        let owner = row_u64(row, "owner_entity_id").unwrap_or(0);
+        if !self.tracked.contains(&owner) {
+            return;
+        }
+        grown.insert(entity_id);
+        let placeable_id = row_i64(row, "placeable_id").unwrap_or(0);
+        *placeables.entry((owner, placeable_id)).or_insert(0) += 1;
+    }
+
+    fn progressive(&mut self, ch: &Change) {
+        let row = ch.after.as_ref().or(ch.before.as_ref());
+        let Some(row) = row else {
+            return;
+        };
+        let owner = owner_of(ch);
+        let recipe_id = row_i64(row, "recipe_id").unwrap_or(0);
+        let count = row_i64(row, "craft_count").unwrap_or(0);
+        let progress = row_i64(row, "progress").unwrap_or(0);
+        let Some(recipe) = self.static_data.and_then(|s| s.recipe(recipe_id)) else {
+            return;
+        };
+        if recipe.actions <= 0 || count <= 0 {
+            return;
+        }
+        let total = recipe.actions * count;
+        if progress < total {
+            return;
+        }
+        if ch.after.is_none() && self.st.is_completed(ch.key, self.now) {
+            return;
+        }
+        if let (Some(after), Some(before)) = (&ch.after, &ch.before) {
+            let _ = after;
+            if row_i64(before, "progress").unwrap_or(0) >= total {
+                return;
+            }
+        }
+        let building = row_u64(row, "building_entity_id").unwrap_or(0);
+        let label = building_name_of_row(self.st, self.static_data, row);
+        let building_desc = building_description_id(self.st, row);
+        let mut accounts: HashSet<u64> = HashSet::new();
+        if self.tracked.contains(&owner) {
+            accounts.insert(owner);
+        }
+        for worker in project_workers(
+            self.st,
+            self.changes,
+            ch.key,
+            row,
+            building,
+            recipe_id,
+            self.tracked,
+            self.now,
+        ) {
+            accounts.insert(worker);
+        }
+        for account in accounts {
+            self.events.push(Event {
+                kind: EventKind::EventCraftDone,
+                account_id: account,
+                recipe_id,
+                building,
+                building_name: label.clone(),
+                building_description_id: building_desc,
+                ..Default::default()
+            });
+        }
+        self.st.mark_completed(ch.key, self.now);
+    }
+
+    fn project_site(&mut self, ch: &Change) {
+        let row = ch.after.as_ref().or(ch.before.as_ref());
+        let Some(row) = row else {
+            return;
+        };
+        let recipe_id = row_i64(row, "construction_recipe_id").unwrap_or(0);
+        let Some(recipe) = self.static_data.and_then(|s| s.construction(recipe_id)) else {
+            return;
+        };
+        if recipe.actions <= 0 {
+            return;
+        }
+        let progress = row_i64(row, "progress").unwrap_or(0);
+        if progress < recipe.actions {
+            return;
+        }
+        if ch.after.is_none() && self.st.is_completed(ch.key, self.now) {
+            return;
+        }
+        if let Some(before) = &ch.before {
+            if row_i64(before, "progress").unwrap_or(0) >= recipe.actions {
+                return;
+            }
+        }
+        let name = self
+            .static_data
+            .map(|s| s.construction_name(recipe_id))
+            .unwrap_or_default();
+        let accounts =
+            action_target_accounts(self.st, self.changes, ACTION_BUILD, ch.key, self.tracked);
+        for account in accounts {
+            self.events.push(Event {
+                kind: EventKind::EventBuildDone,
+                account_id: account,
+                recipe_id,
+                building: ch.key,
+                building_name: name.clone(),
+                ..Default::default()
+            });
+        }
+        self.st.mark_completed(ch.key, self.now);
+    }
+
+    fn terraform(&mut self, ch: &Change) {
+        let (Some(before), Some(after)) = (ch.before.as_ref(), ch.after.as_ref()) else {
+            return;
+        };
+        let final_h = row_i64(after, "final_height_target").unwrap_or(0);
+        let next = row_i64(after, "next_height_target").unwrap_or(0);
+        let progress = row_i64(after, "progress").unwrap_or(0);
+        let old_final = row_i64(before, "final_height_target").unwrap_or(0);
+        let old_next = row_i64(before, "next_height_target").unwrap_or(0);
+        let old_progress = row_i64(before, "progress").unwrap_or(0);
+        if old_final == i16::MAX as i64 || old_progress < 0 {
+            return;
+        }
+        if !(final_h == old_final && old_next == final_h && old_next != next && progress == 0) {
+            return;
+        }
+        let accounts = action_target_accounts(
+            self.st,
+            self.changes,
+            ACTION_TERRAFORM,
+            ch.key,
+            self.tracked,
+        );
+        for account in accounts {
+            self.events.push(Event {
+                kind: EventKind::EventTerraformDone,
+                account_id: account,
+                building: ch.key,
+                ..Default::default()
+            });
+        }
+    }
+
+    fn resource_health(&mut self, ch: &Change) {
+        let before = ch.before.as_ref().and_then(|r| row_f64(r, "health"));
+        let after = ch.after.as_ref().and_then(|r| row_f64(r, "health"));
+        let Some(before) = before else {
+            return;
+        };
+        if before <= 0.0 || after.map(|v| v > 0.0).unwrap_or(false) {
+            return;
+        }
+        let mut owner = extract_owner_from_changes(self.changes, ch.key, self.tracked);
+        if owner == 0 {
+            owner = extract_owner(self.st, ch.key, self.tracked);
+        }
+        if owner == 0 {
+            return;
+        }
+        let mut name = resource_name_from_changes(self.changes, self.static_data, ch.key);
+        if name.is_empty() {
+            name = resource_name(self.st, self.static_data, ch.key);
+        }
+        let mut resource_id = resource_id_from_changes(self.changes, ch.key);
+        if resource_id == 0 {
+            resource_id = self
+                .st
+                .row("resource_state", ch.key)
+                .and_then(|r| row_i64(r, "resource_id"))
+                .unwrap_or(0);
+        }
+        self.events.push(Event {
+            kind: EventKind::EventGatherDone,
+            account_id: owner,
+            building: ch.key,
+            resource_id,
+            target_name: name,
+            ..Default::default()
+        });
+    }
+}
+
+fn placeable_rows_of(changes: &[Change]) -> HashMap<u64, Row> {
+    let mut rows = HashMap::new();
+    for ch in changes {
+        if ch.table != "placeable_state" {
+            continue;
+        }
+        if let Some(row) = ch.after.as_ref().or(ch.before.as_ref()) {
+            rows.insert(ch.key, row.clone());
+        }
+    }
+    rows
+}
+
+fn action_target_accounts(
+    st: &Store,
+    changes: &[Change],
+    action_type_want: i64,
+    target: u64,
+    tracked: &HashSet<u64>,
+) -> HashSet<u64> {
+    let mut accounts = HashSet::new();
+    let mut include = |row: Option<&Row>| {
+        let Some(row) = row else {
+            return;
+        };
+        if enum_tag(row.get("action_type")) != action_type_want {
+            return;
+        }
+        let Some(t) = option_value(row.get("target")).and_then(|v| to_u64(Some(v))) else {
+            return;
+        };
+        if t != target {
+            return;
+        }
+        if let Some(owner) = row_u64(row, "entity_id") {
+            if tracked.contains(&owner) {
+                accounts.insert(owner);
+            }
+        }
+    };
+    for row in st.rows("player_action_state") {
+        include(Some(&row));
+    }
+    for ch in changes {
+        if ch.table == "player_action_state" {
+            include(ch.before.as_ref());
+            include(ch.after.as_ref());
+        }
+    }
+    accounts
+}
+
+fn owner_of(ch: &Change) -> u64 {
+    if let Some(id) = ch
+        .after
+        .as_ref()
+        .and_then(|r| row_u64(r, "owner_entity_id"))
+    {
+        return id;
+    }
+    ch.before
+        .as_ref()
+        .and_then(|r| row_u64(r, "owner_entity_id"))
+        .unwrap_or(0)
+}
+
+fn stat_max(st: &Store, account: u64, index: usize) -> f64 {
+    let Some(row) = st.row("character_stats_state", account) else {
+        return 0.0;
+    };
+    let Some(values) = row.get("values").and_then(|v| v.as_array()) else {
+        return 0.0;
+    };
+    values
+        .get(index)
+        .and_then(|v| to_f64(Some(v)))
+        .unwrap_or(0.0)
+}
+
+fn max_health(st: &Store, account: u64) -> f64 {
+    stat_max(st, account, 0)
+}
+
+fn max_stamina(st: &Store, account: u64) -> f64 {
+    stat_max(st, account, 1)
+}
+
+fn max_satiation(st: &Store, account: u64) -> f64 {
+    stat_max(st, account, MAX_SATIATION_STAT)
+}
+
+fn extract_action_owner(row: Option<&Row>, target: u64, tracked: &HashSet<u64>) -> Option<u64> {
+    let row = row?;
+    let owner = row_u64(row, "entity_id")?;
+    if !tracked.contains(&owner) {
+        return None;
+    }
+    if enum_tag(row.get("action_type")) != ACTION_EXTRACT {
+        return None;
+    }
+    let t = option_value(row.get("target")).and_then(|v| to_u64(Some(v)))?;
+    if t == target {
+        Some(owner)
+    } else {
+        None
+    }
+}
+
+fn extract_owner(st: &Store, target: u64, tracked: &HashSet<u64>) -> u64 {
+    for row in st.rows("player_action_state") {
+        if let Some(owner) = extract_action_owner(Some(&row), target, tracked) {
+            return owner;
+        }
+    }
+    0
+}
+
+fn extract_owner_from_changes(changes: &[Change], target: u64, tracked: &HashSet<u64>) -> u64 {
+    for ch in changes {
+        if ch.table != "player_action_state" {
+            continue;
+        }
+        for row in [ch.before.as_ref(), ch.after.as_ref()] {
+            if let Some(owner) = extract_action_owner(row, target, tracked) {
+                return owner;
+            }
+        }
+    }
+    0
+}
+
+fn building_description_id(st: &Store, row: &Row) -> i64 {
+    let Some(building_id) = row_u64(row, "building_entity_id") else {
+        return 0;
+    };
+    let Some(building) = st.row("building_state", building_id) else {
+        return 0;
+    };
+    row_i64(building, "building_description_id").unwrap_or(0)
+}
+
+fn building_name_of_row(st: &Store, static_data: Option<&StaticData>, row: &Row) -> String {
+    let Some(building_id) = row_u64(row, "building_entity_id") else {
+        return String::new();
+    };
+    let Some(building) = st.row("building_state", building_id) else {
+        return String::new();
+    };
+    let Some(desc_id) = row_i64(building, "building_description_id") else {
+        return String::new();
+    };
+    static_data
+        .map(|s| s.building_name(desc_id))
+        .unwrap_or_default()
+}
+
+fn resource_name_of_row(row: Option<&Row>, static_data: Option<&StaticData>) -> Option<String> {
+    let row = row?;
+    let resource_id = row_i64(row, "resource_id")?;
+    let res = static_data?.resource(resource_id)?;
+    Some(res.name.clone())
+}
+
+fn resource_name(st: &Store, static_data: Option<&StaticData>, target: u64) -> String {
+    let Some(state) = st.row("resource_state", target) else {
+        return String::new();
+    };
+    resource_name_of_row(Some(state), static_data).unwrap_or_default()
+}
+
+fn resource_id_from_changes(changes: &[Change], target: u64) -> i64 {
+    for ch in changes {
+        if ch.table != "resource_state" {
+            continue;
+        }
+        for row in [ch.before.as_ref(), ch.after.as_ref()] {
+            if let Some(row) = row {
+                if let Some(id) = row_i64(row, "resource_id") {
+                    let _ = target;
+                    return id;
+                }
+            }
+        }
+    }
+    0
+}
+
+fn resource_name_from_changes(
+    changes: &[Change],
+    static_data: Option<&StaticData>,
+    target: u64,
+) -> String {
+    for ch in changes {
+        if ch.table != "resource_state" {
+            continue;
+        }
+        for row in [ch.before.as_ref(), ch.after.as_ref()] {
+            if let Some(name) = resource_name_of_row(row, static_data) {
+                return name;
+            }
+        }
+    }
+    let _ = target;
+    String::new()
+}
+
+fn craft_row_matches(row: Option<&Row>, building: u64, recipe: i64) -> bool {
+    let Some((_, b, r)) = craft_row_target(row) else {
+        return false;
+    };
+    b == building && r == recipe
+}
+
+fn project_workers(
+    st: &Store,
+    changes: &[Change],
+    project: u64,
+    project_row: &Row,
+    building: u64,
+    recipe: i64,
+    tracked: &HashSet<u64>,
+    now: i64,
+) -> Vec<u64> {
+    let mut candidates: HashSet<u64> = HashSet::new();
+    let mut include = |row: Option<&Row>| {
+        if !craft_row_matches(row, building, recipe) {
+            return;
+        }
+        if let Some(owner) = row.and_then(|r| row_u64(r, "entity_id")) {
+            if tracked.contains(&owner) {
+                candidates.insert(owner);
+            }
+        }
+    };
+    for row in st.rows("player_action_state") {
+        include(Some(&row));
+    }
+    for ch in changes {
+        if ch.table == "player_action_state" {
+            include(ch.before.as_ref());
+            include(ch.after.as_ref());
+        }
+    }
+    for id in tracked {
+        if let Some(c) = st.last_craft(*id) {
+            if c.building == building
+                && c.recipe == recipe
+                && now - c.at_micros < 2 * 60 * 1_000_000
+            {
+                candidates.insert(*id);
+            }
+        }
+    }
+    let mut out = Vec::new();
+    for id in candidates {
+        if let Some((_, resolved_id)) =
+            resolve_craft_project(st, id, building, recipe, project, Some(project_row))
+        {
+            if resolved_id == project {
+                out.push(id);
+            }
+        }
+    }
+    out
+}
+
+fn has_open_passive(st: &Store, account: u64, recipe: i64) -> bool {
+    for row in st.rows_where("passive_craft_state", "owner_entity_id", account) {
+        if row_i64(&row, "recipe_id") != Some(recipe) {
+            continue;
+        }
+        let status = enum_tag(row.get("status"));
+        if status == PASSIVE_QUEUED || status == PASSIVE_PROCESSING {
+            return true;
+        }
+    }
+    false
+}
+
+fn completed_passives(st: &Store, account: u64, recipe: i64) -> i64 {
+    let mut n = 0;
+    for row in st.rows_where("passive_craft_state", "owner_entity_id", account) {
+        if row_i64(&row, "recipe_id") != Some(recipe) {
+            continue;
+        }
+        if enum_tag(row.get("status")) == PASSIVE_COMPLETE {
+            n += 1;
+        }
+    }
+    n.max(1)
+}
+
+// ---- spawn detection ----
+
+pub fn detect_spawns(
+    changes: &[Change],
+    static_data: Option<&StaticData>,
+    tracked: &HashSet<u64>,
+) -> Vec<Event> {
+    let mut events = Vec::new();
+    let mut extractor = 0u64;
+    for ch in changes {
+        if ch.before.is_some() || ch.after.is_none() {
+            continue;
+        }
+        let after = ch.after.as_ref().unwrap();
+        match ch.table.as_str() {
+            "placeable_state" => {
+                let Some(placeable_id) = row_i64(after, "placeable_id") else {
+                    continue;
+                };
+                let Some(owner) = row_u64(after, "owner_entity_id") else {
+                    continue;
+                };
+                if !tracked.contains(&owner) {
+                    continue;
+                }
+                let ref_ = if static_data.map(|s| s.spawn_data_ready()).unwrap_or(false) {
+                    let Some((_, id, group)) =
+                        static_data.unwrap().personal_spawn_ref(placeable_id)
+                    else {
+                        continue;
+                    };
+                    SpawnRef {
+                        r#type: SpawnType::SpawnPlaceable,
+                        id,
+                        group,
+                    }
+                } else {
+                    SpawnRef {
+                        r#type: SpawnType::SpawnPlaceable,
+                        id: placeable_id,
+                        group: String::new(),
+                    }
+                };
+                events.push(Event {
+                    kind: EventKind::EventSpawn,
+                    spawn: ref_,
+                    entity_id: ch.key,
+                    account_id: owner,
+                    ..Default::default()
+                });
+            }
+            "resource_state" => {
+                let Some(resource_id) = row_i64(after, "resource_id") else {
+                    continue;
+                };
+                let Some(&active) = gypsite_pits().get(&resource_id) else {
+                    continue;
+                };
+                if extractor == 0 {
+                    extractor = tracked_extract_actor(changes, tracked);
+                }
+                if extractor == 0 {
+                    continue;
+                }
+                events.push(Event {
+                    kind: EventKind::EventSpawn,
+                    spawn: SpawnRef {
+                        r#type: SpawnType::SpawnResource,
+                        id: active,
+                        group: SPAWN_GROUP_GYPSITE.to_string(),
+                    },
+                    entity_id: ch.key,
+                    account_id: extractor,
+                    ..Default::default()
+                });
+            }
+            "building_state" => {
+                let Some(desc_id) = row_i64(after, "building_description_id") else {
+                    continue;
+                };
+                if !spawn_buildings().contains_key(&desc_id) {
+                    continue;
+                }
+                if extractor == 0 {
+                    extractor = tracked_extract_actor(changes, tracked);
+                }
+                if extractor == 0 {
+                    continue;
+                }
+                events.push(Event {
+                    kind: EventKind::EventSpawn,
+                    spawn: SpawnRef {
+                        r#type: SpawnType::SpawnBuilding,
+                        id: desc_id,
+                        group: SPAWN_GROUP_MUD_HOLE.to_string(),
+                    },
+                    entity_id: ch.key,
+                    account_id: extractor,
+                    ..Default::default()
+                });
+            }
+            _ => {}
+        }
+    }
+    let _ = static_data;
+    events
+}
+
+fn tracked_extract_actor(changes: &[Change], tracked: &HashSet<u64>) -> u64 {
+    for ch in changes {
+        if ch.table != "player_action_state" {
+            continue;
+        }
+        for row in [ch.after.as_ref(), ch.before.as_ref()] {
+            let Some(row) = row else {
+                continue;
+            };
+            if enum_tag(row.get("action_type")) != ACTION_EXTRACT {
+                continue;
+            }
+            if let Some(owner) = row_u64(row, "entity_id") {
+                if tracked.contains(&owner) {
+                    return owner;
+                }
+            }
+        }
+    }
+    0
+}

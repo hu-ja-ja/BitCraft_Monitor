@@ -163,7 +163,11 @@ pub fn identity_string(v: Option<&Val>) -> Option<String> {
         Val::Array(a) if a.len() == 1 => a.first()?.as_str()?.to_string(),
         _ => return None,
     };
-    let s = s.trim().trim_start_matches("0x").trim_start_matches("0X").to_ascii_lowercase();
+    let s = s
+        .trim()
+        .trim_start_matches("0x")
+        .trim_start_matches("0X")
+        .to_ascii_lowercase();
     if s.len() != 64 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }

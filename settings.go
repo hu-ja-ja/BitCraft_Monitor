@@ -11,7 +11,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/hu-ja-ja/BitCraft_Monitor/internal/bitcraft"
-	"github.com/hu-ja-ja/BitCraft_Monitor/internal/relay"
 	"github.com/hu-ja-ja/BitCraft_Monitor/locales"
 )
 
@@ -168,9 +167,9 @@ func (a *App) settingsView() {
 			ui.Text(func() string { return relayStatusText(a.snap.Get().Relay) }).Style(s.Dynamic(func() s.Attr {
 				c := cMuted
 				switch a.snap.Get().Relay {
-				case relay.StateLive:
+				case bitcraft.StateLive:
 					c = cSuccess
-				case relay.StateReconnecting:
+				case bitcraft.StateReconnecting:
 					c = cAccent
 				}
 				return s.TextColor(c)
@@ -925,11 +924,11 @@ func statusRow(label, value func() string) {
 	})
 }
 
-func relayStatusText(state relay.State) string {
+func relayStatusText(state bitcraft.RelayState) string {
 	switch state {
-	case relay.StateLive:
+	case bitcraft.StateLive:
 		return locales.RelayConnected()
-	case relay.StateReconnecting:
+	case bitcraft.StateReconnecting:
 		return locales.RelayConnecting()
 	default:
 		return locales.RelayDisconnected()
