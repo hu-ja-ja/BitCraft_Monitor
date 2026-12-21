@@ -569,35 +569,6 @@ impl Hub {
         self.global_reload.notify_one();
     }
 
-    pub fn global_queries(&self) -> Vec<String> {
-        let inner = self.inner.lock().unwrap();
-        let mut q = vec!["SELECT * FROM translation_corrections".to_string()];
-        let mut ids: Vec<u64> = inner.accounts.iter().map(|a| a.entity_id).collect();
-        if ids.is_empty() {
-            return q;
-        }
-        ids.sort_unstable();
-        let mut cond = String::new();
-        for (i, id) in ids.iter().enumerate() {
-            if i > 0 {
-                cond.push_str(" OR ");
-            }
-            cond.push_str(&format!("entity_id = {id}"));
-        }
-        q.push(format!("SELECT * FROM user_state WHERE {cond}"));
-        let mut seen = HashSet::new();
-        for id in &ids {
-            if let Some(ident) = inner.global_identities.get(id) {
-                if seen.insert(ident.clone()) {
-                    q.push(format!(
-                        "SELECT * FROM user_region_state WHERE identity = {ident}"
-                    ));
-                }
-            }
-        }
-        q
-    }
-
     pub fn apply_account_region(&self, id: u64, region: i64, from_global: bool) -> bool {
         let mut inner = self.inner.lock().unwrap();
         if region <= 0 {

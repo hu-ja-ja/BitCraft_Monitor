@@ -5,14 +5,11 @@ use crate::game::*;
 use crate::hub::Hub;
 use crate::model::*;
 use crate::mygo::{Account, EventKind, Fetch};
-use crate::protocol::{
-    subscribe_url, Connection, QuerySetUpdate, ServerMessage, TableRows, GLOBAL_PORT,
-};
+use crate::protocol::{subscribe_url, Connection, ServerMessage, GLOBAL_PORT};
 use crate::query::{ClientEvent, QueryClient};
 use crate::schema::{load_schema, Schema};
 use crate::store::{Batch, Store, TableUpdate};
-use crate::translate::merge_text;
-use crate::value::{row_key, to_u64};
+use crate::value::to_u64;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::{Arc, Mutex, Weak};
@@ -750,6 +747,46 @@ async fn run_region_connection(hub: &Arc<Hub>, reg: &Arc<RegionShared>) -> Resul
 
 // ---- global connection ----
 
+fn global_desired(hub: &Arc<Hub>) -> BTreeMap<String, Vec<String>> {
+    let inner = hub.inner.lock().unwrap();
+    global_desired_for(&inner.accounts, &inner.global_identities)
+}
+
+fn global_desired_for(
+    accounts: &[Account],
+    global_identities: &HashMap<u64, String>,
+) -> BTreeMap<String, Vec<String>> {
+    let mut desired = BTreeMap::new();
+    desired.insert(
+        "translations".to_string(),
+        vec!["SELECT * FROM translation_corrections".to_string()],
+    );
+    let mut ids: Vec<u64> = accounts.iter().map(|a| a.entity_id).collect();
+    ids.sort_unstable();
+    ids.dedup();
+    for id in &ids {
+        desired.insert(
+            format!("user:{id}"),
+            vec![format!("SELECT * FROM user_state WHERE entity_id = {id}")],
+        );
+    }
+    let mut identities: Vec<String> = accounts
+        .iter()
+        .filter_map(|a| global_identities.get(&a.entity_id).cloned())
+        .collect();
+    identities.sort();
+    identities.dedup();
+    for ident in identities {
+        desired.insert(
+            format!("region:{ident}"),
+            vec![format!(
+                "SELECT * FROM user_region_state WHERE identity = {ident}"
+            )],
+        );
+    }
+    desired
+}
+
 pub async fn run_global(hub: Arc<Hub>) {
     let mut base = Duration::from_secs(5);
     loop {
@@ -795,241 +832,134 @@ async fn run_global_connection(hub: &Arc<Hub>) -> Result<(), String> {
     hub.dials.fetch_add(1, Ordering::Relaxed);
     let mut conn = Connection::connect(&url, &hub.user_agent).await?;
     let _ = conn.handshake().await?;
-    let mut set_id: u32 = 1;
-    let mut req = 1u32;
-    let queries = hub.global_queries();
-    hub.subscribes.fetch_add(1, Ordering::Relaxed);
-    conn.subscribe(req, set_id, &queries).await?;
-    req += 1;
-    let applied =
-        wait_global_applied(&mut conn, &schema, hub, Duration::from_secs(60), None).await?;
-    handle_global_snapshot(hub, applied);
-    {
-        let mut inner = hub.inner.lock().unwrap();
-        inner.global_live = true;
-    }
-    hub.request_clock_sync(port, "idc-global");
+    let mut client = QueryClient::new(conn, schema);
+
+    let initial = global_desired(hub);
+    let subscribed = client.reconcile(&initial).await?;
+    hub.subscribes
+        .fetch_add(subscribed as i64, Ordering::Relaxed);
+
+    let mut live = false;
+    let mut clock_requested = false;
+    let mut translations_fresh = true;
     let ping_ms = hub.ping_every_ms.load(Ordering::Relaxed).max(1000);
     let mut next_ping = tokio::time::Instant::now() + Duration::from_millis(ping_ms as u64);
     let mut stop = hub.stop_tx.subscribe();
+
+    enum Step {
+        Message(Result<ServerMessage, String>),
+        Reconcile,
+        Ping,
+    }
+
     loop {
         if *stop.borrow() {
-            conn.close().await;
+            client.close().await;
             return Ok(());
         }
-        tokio::select! {
-            _ = stop.changed() => { conn.close().await; return Ok(()); }
-            _ = tokio::time::sleep_until(next_ping) => {
+        let step = tokio::select! {
+            _ = stop.changed() => { client.close().await; return Ok(()); }
+            _ = tokio::time::sleep_until(next_ping) => Step::Ping,
+            _ = hub.global_reload.notified() => Step::Reconcile,
+            msg = client.read_message() => Step::Message(msg),
+        };
+        match step {
+            Step::Ping => {
                 let every = hub.ping_every_ms.load(Ordering::Relaxed).max(1000);
                 next_ping = tokio::time::Instant::now() + Duration::from_millis(every as u64);
-                let _ = conn.ping().await;
+                let _ = client.ping().await;
             }
-            _ = hub.global_reload.notified() => {
-                hub.subscribes.fetch_add(1, Ordering::Relaxed);
-                if let Err(e) = conn.unsubscribe(req, set_id).await {
-                    conn.close().await;
-                    return Err(e);
-                }
-                req += 1;
-                let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
-                loop {
-                    let msg = tokio::select! {
-                        _ = stop.changed() => { conn.close().await; return Ok(()); }
-                        m = tokio::time::timeout_at(deadline, conn.next_message(&schema)) => {
-                            match m {
-                                Ok(Ok(m)) => m,
-                                Ok(Err(e)) => { conn.close().await; return Err(e); }
-                                Err(_) => { conn.close().await; return Err("global unsubscribe timed out".into()); }
-                            }
-                        }
-                    };
-                    match msg {
-                        ServerMessage::UnsubscribeApplied { query_set_id, .. } if query_set_id == set_id => break,
-                        ServerMessage::TransactionUpdate { query_sets } => {
-                            handle_global_update(hub, query_sets);
-                        }
-                        _ => {}
+            Step::Reconcile => {
+                let desired = global_desired(hub);
+                let n = match client.reconcile(&desired).await {
+                    Ok(n) => n,
+                    Err(e) => {
+                        client.close().await;
+                        return Err(e);
                     }
-                }
-                let queries = hub.global_queries();
-                set_id = set_id.wrapping_add(1).max(1);
-                let new_set = set_id;
-                hub.subscribes.fetch_add(1, Ordering::Relaxed);
-                if let Err(e) = conn.subscribe(req, new_set, &queries).await {
-                    conn.close().await;
-                    return Err(e);
-                }
-                req += 1;
-                set_id = new_set;
-                let applied = match wait_global_applied(&mut conn, &schema, hub, Duration::from_secs(60), Some(set_id)).await {
-                    Ok(a) => a,
-                    Err(e) => { conn.close().await; return Err(e); }
                 };
-                handle_global_snapshot(hub, applied);
+                hub.subscribes.fetch_add(n as i64, Ordering::Relaxed);
             }
-            msg = conn.next_message(&schema) => {
-                match msg {
-                    Ok(ServerMessage::TransactionUpdate { query_sets }) => {
-                        handle_global_update(hub, query_sets);
+            Step::Message(msg) => {
+                let msg = match msg {
+                    Ok(msg) => msg,
+                    Err(e) => {
+                        client.close().await;
+                        return Err(e);
                     }
-                    Ok(ServerMessage::SubscriptionError { error, .. }) => {
-                        conn.close().await;
-                        return Err(format!("global subscription error: {error}"));
+                };
+                let (ops, event) = match client.handle_message(msg) {
+                    Ok(value) => value,
+                    Err(e) => {
+                        client.close().await;
+                        return Err(e);
                     }
-                    Ok(_) => {}
-                    Err(e) => { conn.close().await; return Err(e); }
+                };
+                if let Err(e) = client.send_ops(ops).await {
+                    client.close().await;
+                    return Err(e);
+                }
+                if let Some(event) = event {
+                    match event {
+                        ClientEvent::Ping => {}
+                        ClientEvent::Applied { key, tables } => {
+                            let replace = key == "translations" && translations_fresh;
+                            if replace {
+                                translations_fresh = false;
+                            }
+                            handle_global_tables(hub, &tables, replace);
+                        }
+                        ClientEvent::Removed { tables, .. } | ClientEvent::Transaction { tables } => {
+                            handle_global_tables(hub, &tables, false);
+                        }
+                    }
+                }
+                let desired = global_desired(hub);
+                let n = match client.reconcile(&desired).await {
+                    Ok(n) => n,
+                    Err(e) => {
+                        client.close().await;
+                        return Err(e);
+                    }
+                };
+                hub.subscribes.fetch_add(n as i64, Ordering::Relaxed);
+                if !live && client.state().all_desired_applied(&desired) {
+                    live = true;
+                    {
+                        let mut inner = hub.inner.lock().unwrap();
+                        inner.global_live = true;
+                    }
+                    if !clock_requested {
+                        clock_requested = true;
+                        hub.request_clock_sync(port, "idc-global");
+                    }
                 }
             }
         }
     }
 }
 
-fn q_tables_deletes_placeholder() -> Vec<()> {
-    Vec::new()
-}
-
-async fn wait_global_applied(
-    conn: &mut Connection,
-    schema: &Schema,
-    hub: &Arc<Hub>,
-    timeout: Duration,
-    want_set: Option<u32>,
-) -> Result<Vec<TableRows>, String> {
-    let deadline = tokio::time::Instant::now() + timeout;
-    let mut stop = hub.stop_tx.subscribe();
-    loop {
-        if *stop.borrow() {
-            return Err("stopped".into());
-        }
-        let msg = tokio::select! {
-            _ = stop.changed() => return Err("stopped".into()),
-            m = tokio::time::timeout_at(deadline, conn.next_message(schema)) => {
-                match m {
-                    Ok(Ok(m)) => m,
-                    Ok(Err(e)) => return Err(e),
-                    Err(_) => return Err("global subscription timed out".into()),
-                }
-            }
-        };
-        match msg {
-            ServerMessage::SubscribeApplied {
-                query_set_id, rows, ..
-            } => {
-                if want_set.map(|w| w == query_set_id).unwrap_or(true) {
-                    return Ok(rows);
-                }
-            }
-            ServerMessage::SubscriptionError { error, .. } => {
-                return Err(format!("global subscription rejected: {error}"));
-            }
-            ServerMessage::TransactionUpdate { query_sets } => {
-                handle_global_update(hub, query_sets);
-            }
-            _ => {}
-        }
-    }
-}
-
-fn handle_global_snapshot(hub: &Arc<Hub>, tables: Vec<TableRows>) {
-    let updates: Vec<TableUpdate> = tables
-        .iter()
-        .filter(|t| t.table == "translation_corrections")
-        .map(|t| TableUpdate {
-            table: t.table.clone(),
-            inserts: t.rows.clone(),
-            deletes: Vec::new(),
-            events: Vec::new(),
-        })
-        .collect();
-    handle_global_tables(hub, updates, true);
-    let ids: Vec<u64> = hub.accounts().iter().map(|a| a.entity_id).collect();
-    let mut identities: HashMap<u64, String> = HashMap::new();
-    for t in &tables {
-        if t.table != "user_state" {
-            continue;
-        }
-        for row in &t.rows {
-            let Some(id) = to_u64(row.get("entity_id")) else {
-                continue;
-            };
-            if !ids.contains(&id) {
-                continue;
-            }
-            if let Some(ident) = crate::value::identity_string(row.get("identity")) {
-                identities.insert(id, ident);
-            }
-        }
-    }
-    let changed = {
-        let mut inner = hub.inner.lock().unwrap();
-        let mut changed = false;
-        for (id, ident) in identities {
-            if inner.global_identities.get(&id) != Some(&ident) {
-                inner.global_identities.insert(id, ident);
-                changed = true;
-            }
-        }
-        changed
-    };
-    if changed {
-        hub.global_reload.notify_one();
-    }
-    let mut regions: HashMap<u64, i64> = HashMap::new();
-    for t in &tables {
-        if t.table != "user_region_state" {
-            continue;
-        }
-        let inner = hub.inner.lock().unwrap();
-        for row in &t.rows {
-            let Some(ident) = crate::value::identity_string(row.get("identity")) else {
-                continue;
-            };
-            let Some(region) = crate::value::to_i64(row.get("region_id")) else {
-                continue;
-            };
-            if region <= 0 {
-                continue;
-            }
-            for (id, known) in &inner.global_identities {
-                if *known == ident {
-                    regions.insert(*id, region);
-                }
-            }
-        }
-    }
-    for (id, region) in regions {
-        hub.update_account_region(id, region);
-    }
-}
-fn handle_global_update(hub: &Arc<Hub>, query_sets: Vec<QuerySetUpdate>) {
-    let mut updates = Vec::new();
-    for q in query_sets {
-        for t in q.tables {
-            updates.push(TableUpdate {
-                table: t.table,
-                inserts: t.inserts,
-                deletes: t.deletes,
-                events: t.events,
-            });
-        }
-    }
-    handle_global_tables(hub, updates, false);
-}
-
-fn handle_global_tables(hub: &Arc<Hub>, tables: Vec<TableUpdate>, snapshot: bool) {
-    let mut changed_identity = false;
+fn handle_global_tables(hub: &Arc<Hub>, tables: &[TableUpdate], replace_translations: bool) {
     let mut changed_text = false;
     let mut regions: HashMap<u64, i64> = HashMap::new();
-    for t in &tables {
+    for t in tables {
         match t.table.as_str() {
             "translation_corrections" => {
-                if hub.apply_translation_corrections(t, snapshot) {
+                if hub.apply_translation_corrections(t, replace_translations) {
                     changed_text = true;
                 }
             }
             "user_state" => {
                 let ids: Vec<u64> = hub.accounts().iter().map(|a| a.entity_id).collect();
                 let mut inner = hub.inner.lock().unwrap();
+                for row in &t.deletes {
+                    let Some(id) = to_u64(row.get("entity_id")) else {
+                        continue;
+                    };
+                    if ids.contains(&id) {
+                        inner.global_identities.remove(&id);
+                    }
+                }
                 for row in &t.inserts {
                     let Some(id) = to_u64(row.get("entity_id")) else {
                         continue;
@@ -1042,7 +972,6 @@ fn handle_global_tables(hub: &Arc<Hub>, tables: Vec<TableUpdate>, snapshot: bool
                     };
                     if inner.global_identities.get(&id) != Some(&ident) {
                         inner.global_identities.insert(id, ident);
-                        changed_identity = true;
                     }
                 }
             }
@@ -1068,19 +997,12 @@ fn handle_global_tables(hub: &Arc<Hub>, tables: Vec<TableUpdate>, snapshot: bool
             _ => {}
         }
     }
-    if changed_identity {
-        hub.global_reload.notify_one();
-    }
     if changed_text {
         hub.rebuild_static_view();
     }
     for (id, region) in regions {
         hub.update_account_region(id, region);
     }
-}
-#[allow(dead_code)]
-fn _unused(_: fn(&str, u64) -> Option<u64>, _: fn(Option<&str>) -> Option<String>, _: &Schema) {
-    let _ = (row_key, merge_text);
 }
 
 #[cfg(test)]
@@ -1190,6 +1112,32 @@ mod tests {
         assert!(desired["player:1"]
             .iter()
             .all(|q| !q.contains("health_state")));
+    }
+
+    #[test]
+    fn global_queries_split_translations_users_and_regions() {
+        let accounts = vec![account(1), account(2)];
+        let mut identities = Map::new();
+        identities.insert(1u64, "0xabc".to_string());
+        let desired = global_desired_for(&accounts, &identities);
+        assert_eq!(
+            desired["translations"],
+            vec!["SELECT * FROM translation_corrections"]
+        );
+        assert_eq!(
+            desired["user:1"],
+            vec!["SELECT * FROM user_state WHERE entity_id = 1"]
+        );
+        assert_eq!(
+            desired["user:2"],
+            vec!["SELECT * FROM user_state WHERE entity_id = 2"]
+        );
+        assert_eq!(
+            desired["region:0xabc"],
+            vec!["SELECT * FROM user_region_state WHERE identity = 0xabc"]
+        );
+        assert!(!desired.contains_key("region:user2"));
+        assert_eq!(desired.len(), 4);
     }
 
     #[test]
