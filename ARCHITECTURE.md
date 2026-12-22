@@ -310,6 +310,8 @@ sets from actual rows:
 
 - `placeable-timers:<owner>` for timers of owned placeables;
 - `building:<id>` for buildings used by passive or active crafting;
+- `claim:<id>` for the claims of buildings used by passive crafting, so their
+  city names are available for grouping;
 - `target:extract:<id>`, `target:build:<id>`, and
   `target:terraform:<id>` for the current action's target;
 - narrowed `progressive_action_state` queries using known project IDs,
@@ -331,9 +333,9 @@ placeable data needed to classify them.
   row view.
 - Pending replacements do not stack; the next reconciliation catches up to
   the latest desired query.
-- Derived target/building/timer sets remain for a 15-second grace period after
-  they disappear from the desired map. This avoids unsubscribe/subscribe churn
-  while actions and sticky work are changing.
+- Derived target/building/claim/timer sets remain for a 15-second grace period
+  after they disappear from the desired map. This avoids unsubscribe/subscribe
+  churn while actions and sticky work are changing.
 
 Live updates are applied only after the initial snapshot. Action, asset,
 sticky-work, and completion changes can trigger another reconciliation.
@@ -377,9 +379,12 @@ not present as a current relay row:
 
 A batch produces before/after changes for `derive`. `build_account_view` then
 constructs a UI-ready view from the current rows and static data: online and
-connection state, vitals and maxima, current action and progress, grouped
-passive crafts and placeables, active buffs, travel, attack/stun/knocked-out
-state, and `IdleSince`.
+connection state, vitals and maxima, current action and progress, passive
+crafts grouped by city, recipe and status, placeables, active buffs, travel,
+attack/stun/knocked-out state, and `IdleSince`. The card merges status rows per
+item, while the list window keeps them separate. Passive craft city names come
+from the craft building's `claim_entity_id` and the subscribed `claim_state`
+row.
 
 `detect_events` turns row transitions into notification candidates for stamina,
 health, satiation, passive crafts, placeables, crafting, gathering, building,

@@ -137,6 +137,9 @@ type PassiveCraft struct {
 	RecipeID    int
 	Name        string
 	Building    string
+	CityID      uint64
+	City        string
+	Region      int
 	Status      int
 	EtaMicros   int64
 	RemainingMs int64

@@ -75,6 +75,7 @@ func (a *App) applyPrefs(p, prev prefs) {
 	if a.notifyHistoryWin != nil {
 		a.notifyHistoryWin.SetAlwaysOnTop(p.alwaysOnTop)
 	}
+	a.setPassiveWindowsAlwaysOnTop(p.alwaysOnTop)
 	a.historyOpacity.Set(p.historyOpacity)
 	a.historyBottomUp.Set(p.historyBottomUp)
 	a.historyOpenOnStart.Set(p.historyOpenOnStart)
@@ -108,6 +109,7 @@ func (a *App) applyPrefs(p, prev prefs) {
 	visible := visibleAccounts(a.snap.Peek().Accounts, p.hideOffline)
 	a.visible.Set(visible)
 	a.refreshFetch()
+	a.closeHiddenPassiveWindows()
 }
 
 // fetchOptions selects the relay table groups the current display switches

@@ -290,6 +290,14 @@ fn region_desired(
             desired.insert(format!("building:{id}"), queries);
         }
     }
+    if f.passive {
+        for id in passive_claim_ids(store, &tracked) {
+            desired.insert(
+                format!("claim:{id}"),
+                vec![format!("SELECT * FROM claim_state WHERE entity_id = {id}")],
+            );
+        }
+    }
     if f.current {
         for id in action_target_ids(store, ACTION_EXTRACT, &tracked) {
             desired.insert(
@@ -446,6 +454,34 @@ fn building_ids_for(store: &Store, tracked: &HashSet<u64>, f: &Fetch) -> Vec<u64
     sorted_ids(seen)
 }
 
+fn passive_claim_ids(store: &Store, tracked: &HashSet<u64>) -> Vec<u64> {
+    let mut buildings = HashSet::new();
+    for row in store.iter_rows("passive_craft_state") {
+        let Some(owner) = to_u64(row.get("owner_entity_id")) else {
+            continue;
+        };
+        if !tracked.contains(&owner) {
+            continue;
+        }
+        if let Some(id) = to_u64(row.get("building_entity_id")) {
+            buildings.insert(id);
+        }
+    }
+    let mut seen = HashSet::new();
+    for id in buildings {
+        let Some(claim) = store
+            .row("building_state", id)
+            .and_then(|row| row_u64(row, "claim_entity_id"))
+        else {
+            continue;
+        };
+        if claim != 0 {
+            seen.insert(claim);
+        }
+    }
+    sorted_ids(seen)
+}
+
 fn action_target_ids(store: &Store, action_type_want: i64, tracked: &HashSet<u64>) -> Vec<u64> {
     let mut seen = HashSet::new();
     let mut include = |row: &crate::value::Row| {
@@ -478,6 +514,15 @@ fn tables_touch_assets(tables: &[TableUpdate]) -> bool {
         matches!(
             t.table.as_str(),
             "passive_craft_state" | "placeable_state" | "placeable_growth_timer"
+        )
+    })
+}
+
+fn tables_need_basic_replan(tables: &[TableUpdate]) -> bool {
+    tables.iter().any(|t| {
+        matches!(
+            t.table.as_str(),
+            "player_action_state" | "passive_craft_state" | "placeable_state" | "building_state"
         )
     })
 }
@@ -551,12 +596,7 @@ impl RegionShared {
             .map(|a| a.entity_id)
             .collect();
         let touched = tables_touch_assets(&tables);
-        let basic_replan = tables.iter().any(|t| {
-            matches!(
-                t.table.as_str(),
-                "player_action_state" | "passive_craft_state" | "placeable_state"
-            )
-        });
+        let basic_replan = tables_need_basic_replan(&tables);
         let sticky_input = tables.iter().any(|t| {
             matches!(
                 t.table.as_str(),
@@ -656,6 +696,7 @@ const DERIVED_RETENTION: Duration = Duration::from_secs(15);
 fn is_derived_key(key: &str) -> bool {
     key.starts_with("target:")
         || key.starts_with("building:")
+        || key.starts_with("claim:")
         || key.starts_with("placeable-timers:")
 }
 
@@ -1422,6 +1463,7 @@ mod tests {
 
         let dropped = retention.plan(BTreeMap::new(), t0 + Duration::from_secs(17));
         assert!(dropped.is_empty(), "base sets drop without grace");
+        assert!(is_derived_key("claim:55"));
 
         let target = map(&[("target:build:2", "q")]);
         assert!(retention
@@ -1464,6 +1506,28 @@ mod tests {
     }
 
     #[test]
+    fn basic_replan_tables_include_building_state() {
+        let update = |table: &str| TableUpdate {
+            table: table.into(),
+            inserts: Vec::new(),
+            deletes: Vec::new(),
+            events: Vec::new(),
+        };
+        for table in [
+            "player_action_state",
+            "passive_craft_state",
+            "placeable_state",
+            "building_state",
+        ] {
+            assert!(
+                tables_need_basic_replan(&[update(table)]),
+                "{table} should trigger a replan"
+            );
+        }
+        assert!(!tables_need_basic_replan(&[update("claim_state")]));
+    }
+
+    #[test]
     fn derived_queries_follow_store_targets_and_fetch_flags() {
         let accounts = vec![account(1), account(2)];
         let live: HashSet<u64> = [1].into_iter().collect();
@@ -1491,6 +1555,13 @@ mod tests {
                     ("entity_id", Val::UInt(900)),
                     ("owner_entity_id", Val::UInt(1)),
                     ("building_entity_id", Val::UInt(20)),
+                ])],
+            ),
+            (
+                "building_state",
+                vec![row(&[
+                    ("entity_id", Val::UInt(20)),
+                    ("claim_entity_id", Val::UInt(55)),
                 ])],
             ),
             (
@@ -1530,6 +1601,10 @@ mod tests {
         assert!(b20_progressive.contains("owner_entity_id = 1"));
         assert!(b20_progressive.contains("owner_entity_id = 2"));
         assert!(!b20_progressive.contains("recipe_id"));
+        assert_eq!(
+            desired.get("claim:55").expect("passive city claim"),
+            &vec!["SELECT * FROM claim_state WHERE entity_id = 55".to_string()]
+        );
         let b40 = desired.get("building:40").expect("craft target building");
         assert!(b40
             .iter()
@@ -1554,6 +1629,7 @@ mod tests {
         let b20 = desired.get("building:20").expect("passive building");
         assert_eq!(b20.len(), 1);
         assert!(b20[0].contains("building_state"));
+        assert!(desired.contains_key("claim:55"));
         assert!(desired.contains_key("placeable-timers:1"));
 
         let mut f = all_fetch();
@@ -1563,6 +1639,15 @@ mod tests {
         assert!(desired["assets:1"]
             .iter()
             .all(|q| !q.contains("placeable_state")));
+
+        let mut f = all_fetch();
+        f.passive = false;
+        let desired = region_desired(&accounts, Some(&live), &store, &f, false, 0);
+        assert!(!desired.keys().any(|k| k.starts_with("claim:")));
+        assert!(!desired.contains_key("building:20"));
+        assert!(desired["assets:1"]
+            .iter()
+            .all(|q| !q.contains("passive_craft_state")));
     }
 
     #[test]

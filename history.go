@@ -1,7 +1,6 @@
 package main
 
 import (
-	"math"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -227,7 +226,9 @@ func (a *App) notifyHistoryView() {
 							a.notifyHistoryList(false)
 						})
 					})
-					ui.Show(func() bool { return !a.locked.Get() }, a.notifyHistoryResizeKnob)
+					ui.Show(func() bool { return !a.locked.Get() }, func() {
+						windowResizeKnob(func() (int, bool) { return a.historyHeight, true }, a.resizeNotifyHistory)
+					})
 				})
 			})
 		})
@@ -290,40 +291,5 @@ func (a *App) historyLogRow(row historyRow) {
 			}
 			ui.Text(row.message).Style(s.FontSize(11), s.TextColor(cText))
 		}).Style(s.Width(s.Fill))
-	})
-}
-
-// notifyHistoryResizeKnob changes the card's height while dragged. It is
-// shown only when unlocked, so the locked panel stays click-through.
-func (a *App) notifyHistoryResizeKnob() {
-	var dragging bool
-	var grabY float32
-	var grabHeight int
-	knob := ui.Box().Style(
-		s.Width(s.Fill), s.Height(18), s.Cursor(s.CursorResizeNS),
-		s.Hover(s.Background(cHover)),
-	).Label(locales.NotifyHistoryResize())
-	knob.Draw(func(p *ui.Painter, r ui.Rect) {
-		cx, cy := r.X+r.W/2, r.Y+r.H/2
-		p.Fill(ui.Rect{X: cx - 9, Y: cy - 2.5, W: 18, H: 1.5}, cMuted, 0)
-		p.Fill(ui.Rect{X: cx - 5, Y: cy + 1, W: 10, H: 1.5}, cFaint, 0)
-	})
-	knob.OnPointer(func(ev ui.PointerEvent) {
-		switch ev.Kind {
-		case ui.PointerPress:
-			if ev.Button != 0 {
-				return
-			}
-			dragging = true
-			grabY = ev.Window.Y
-			grabHeight = a.historyHeight
-		case ui.PointerMove:
-			if dragging {
-				delta := int(math.Round(float64(ev.Window.Y - grabY)))
-				a.resizeNotifyHistory(grabHeight + delta)
-			}
-		case ui.PointerRelease, ui.PointerCancel:
-			dragging = false
-		}
 	})
 }

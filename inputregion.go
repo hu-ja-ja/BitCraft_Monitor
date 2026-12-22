@@ -24,6 +24,7 @@ func (a *App) applyLock(locked bool) {
 		}
 	}
 	a.applyHistoryLock(locked)
+	a.applyPassiveWindowsLock(locked)
 }
 
 // applyHistoryLock makes the history window click-through too, leaving only
@@ -33,12 +34,18 @@ func (a *App) applyHistoryLock(locked bool) {
 	if a.notifyHistoryWin == nil {
 		return
 	}
+	applyWindowLock(a.notifyHistoryWin.SetInputRegion, historyWidth, locked)
+}
+
+// applyWindowLock leaves only the rightmost header button interactive while
+// locked, and takes the whole window unlocked.
+func applyWindowLock(set func([]mygo.Rectangle), width int, locked bool) {
 	if !locked {
-		a.notifyHistoryWin.SetInputRegion(nil)
+		set(nil)
 		return
 	}
-	a.notifyHistoryWin.SetInputRegion([]mygo.Rectangle{{
-		X:      historyWidth - 46,
+	set([]mygo.Rectangle{{
+		X:      width - 46,
 		Y:      2,
 		Width:  34,
 		Height: 28,

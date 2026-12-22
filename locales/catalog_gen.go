@@ -274,6 +274,66 @@ func (msgs Messages) PassiveLabel() string {
 	return Catalog.Format(msgs.locale, "passiveLabel", nil)
 }
 
+// PassiveTitle says "Passive crafts"
+// in the language the app shows.
+func PassiveTitle() string {
+	return Catalog.Say("passiveTitle", nil)
+}
+
+// PassiveTitle says "Passive crafts"
+// in the language of msgs.
+func (msgs Messages) PassiveTitle() string {
+	return Catalog.Format(msgs.locale, "passiveTitle", nil)
+}
+
+// PassiveListOpen says "All"
+// in the language the app shows.
+func PassiveListOpen() string {
+	return Catalog.Say("passiveListOpen", nil)
+}
+
+// PassiveListOpen says "All"
+// in the language of msgs.
+func (msgs Messages) PassiveListOpen() string {
+	return Catalog.Format(msgs.locale, "passiveListOpen", nil)
+}
+
+// PassiveCount says "{count, plural, one {# craft} other {# crafts}}"
+// in the language the app shows.
+func PassiveCount(count int) string {
+	return Catalog.Say("passiveCount", map[string]any{"count": count})
+}
+
+// PassiveCount says "{count, plural, one {# craft} other {# crafts}}"
+// in the language of msgs.
+func (msgs Messages) PassiveCount(count int) string {
+	return Catalog.Format(msgs.locale, "passiveCount", map[string]any{"count": count})
+}
+
+// PassiveEmpty says "No passive crafts"
+// in the language the app shows.
+func PassiveEmpty() string {
+	return Catalog.Say("passiveEmpty", nil)
+}
+
+// PassiveEmpty says "No passive crafts"
+// in the language of msgs.
+func (msgs Messages) PassiveEmpty() string {
+	return Catalog.Format(msgs.locale, "passiveEmpty", nil)
+}
+
+// PassiveWindowTitle says "Passive crafts - {name} - BitCraft Monitor"
+// in the language the app shows.
+func PassiveWindowTitle(name string) string {
+	return Catalog.Say("passiveWindowTitle", map[string]any{"name": name})
+}
+
+// PassiveWindowTitle says "Passive crafts - {name} - BitCraft Monitor"
+// in the language of msgs.
+func (msgs Messages) PassiveWindowTitle(name string) string {
+	return Catalog.Format(msgs.locale, "passiveWindowTitle", map[string]any{"name": name})
+}
+
 // PlaceablesLabel says "PLACEABLES"
 // in the language the app shows.
 func PlaceablesLabel() string {
@@ -596,6 +656,42 @@ func StationFallback() string {
 // in the language of msgs.
 func (msgs Messages) StationFallback() string {
 	return Catalog.Format(msgs.locale, "stationFallback", nil)
+}
+
+// CityOutside says "Outside city"
+// in the language the app shows.
+func CityOutside() string {
+	return Catalog.Say("cityOutside", nil)
+}
+
+// CityOutside says "Outside city"
+// in the language of msgs.
+func (msgs Messages) CityOutside() string {
+	return Catalog.Format(msgs.locale, "cityOutside", nil)
+}
+
+// CityFallback says "City {id}"
+// in the language the app shows.
+func CityFallback(id string) string {
+	return Catalog.Say("cityFallback", map[string]any{"id": id})
+}
+
+// CityFallback says "City {id}"
+// in the language of msgs.
+func (msgs Messages) CityFallback(id string) string {
+	return Catalog.Format(msgs.locale, "cityFallback", map[string]any{"id": id})
+}
+
+// CityRegionLabel says "{city} (R{region})"
+// in the language the app shows.
+func CityRegionLabel(city string, region string) string {
+	return Catalog.Say("cityRegionLabel", map[string]any{"city": city, "region": region})
+}
+
+// CityRegionLabel says "{city} (R{region})"
+// in the language of msgs.
+func (msgs Messages) CityRegionLabel(city string, region string) string {
+	return Catalog.Format(msgs.locale, "cityRegionLabel", map[string]any{"city": city, "region": region})
 }
 
 // NotifyStaminaTitle says "Stamina full"

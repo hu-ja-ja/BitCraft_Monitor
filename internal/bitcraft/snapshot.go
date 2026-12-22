@@ -22,6 +22,9 @@ type PassiveCraft struct {
 	RecipeID  int
 	Name      string
 	Building  string
+	CityID    uint64 // claim entity ID, 0 when unclaimed or unresolved
+	City      string
+	Region    int
 	Status    int // 0 queued, 1 processing, 2 complete
 	ETA       time.Time
 	Remaining time.Duration

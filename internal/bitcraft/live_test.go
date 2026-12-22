@@ -165,8 +165,12 @@ func TestLiveBackend(t *testing.T) {
 		}
 		last = snap
 	}
-	t.Logf("observed %s updates=%d events=%d online=%v current=%+v passive=%d placeables=%d buffs=%d",
-		burn, updates, events, prev.Online, lastAction, len(prev.Passive), len(prev.Placeables), len(prev.Buffs))
+	cities := make([]string, 0, len(prev.Passive))
+	for _, p := range prev.Passive {
+		cities = append(cities, fmt.Sprintf("%s@%s", p.Name, p.City))
+	}
+	t.Logf("observed %s updates=%d events=%d online=%v current=%+v passive=%d%v placeables=%d buffs=%d",
+		burn, updates, events, prev.Online, lastAction, len(prev.Passive), cities, len(prev.Placeables), len(prev.Buffs))
 	t.Logf("accounts=%d region=%d relay=%d ping=%d static=%d recipes=%d items=%d buffs=%d buffItems=%d spawnItems=%d events=%d buffsOn=%d passive=%d placeables=%d",
 		len(last.Accounts), acc.Region, last.Relay, last.RelayPingMs, last.Static,
 		len(st.Recipes), len(st.Items), len(st.Buffs), len(st.BuffItems()), len(st.SpawnItems()), events,

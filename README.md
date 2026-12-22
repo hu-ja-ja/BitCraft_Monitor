@@ -59,7 +59,8 @@ the data is available, the overlay displays IDs instead of names.
 - See building and terraforming progress.
 - See gathering nodes and their health.
 - Track active buffs, their remaining time and effect details on hover.
-- Monitor passive crafting jobs.
+- Monitor passive crafting jobs grouped by city, with a per-account list window
+  opened from the card's All button.
 
 ### Overlay
 

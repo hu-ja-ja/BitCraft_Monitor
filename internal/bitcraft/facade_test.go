@@ -48,7 +48,7 @@ func TestFromBackendViewTimesAndBuffs(t *testing.T) {
 		HasData:         true,
 		Online:          true,
 		Current:         &backend.CurrentAction{ActionType: 20, RecipeID: 3, Name: "Weave", Value: 2, Max: 4},
-		Passive:         []backend.PassiveCraft{{RecipeID: 9, EtaMicros: 5_000_000, RemainingMs: 1500}},
+		Passive:         []backend.PassiveCraft{{RecipeID: 9, CityID: 77, City: "Akira", Region: 12, EtaMicros: 5_000_000, RemainingMs: 1500}},
 		Placeables:      []backend.Placeable{{PlaceableID: 4, RemainingMs: 2000}},
 		Buffs:           []backend.ActiveBuff{{ID: 42, Name: "Tea", Category: "food", Icon: 0x16, Beneficial: true, RemainingMs: 3000, Stats: []backend.ActiveBuffStat{{Name: "Speed", Value: 0.2, Percent: true}}}},
 		Travel:          &backend.Travel{Walking: true, EndsAtMicros: 7_000_000},
@@ -58,7 +58,8 @@ func TestFromBackendViewTimesAndBuffs(t *testing.T) {
 	if v.Region != 18 || v.Current == nil || v.Current.RecipeID != 3 {
 		t.Fatalf("view = %+v", v)
 	}
-	if !v.Passive[0].ETA.Equal(time.UnixMicro(5_000_000)) || v.Passive[0].Remaining != 1500*time.Millisecond {
+	if !v.Passive[0].ETA.Equal(time.UnixMicro(5_000_000)) || v.Passive[0].Remaining != 1500*time.Millisecond ||
+		v.Passive[0].CityID != 77 || v.Passive[0].City != "Akira" || v.Passive[0].Region != 12 {
 		t.Fatalf("passive = %+v", v.Passive[0])
 	}
 	if v.Travel == nil || !v.Travel.Walking || !v.Travel.EndsAt.Equal(time.UnixMicro(7_000_000)) {

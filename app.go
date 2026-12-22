@@ -96,14 +96,17 @@ type App struct {
 	searched      *ui.Signal[bool]
 	searchSeq     atomic.Int64
 
-	overlay            *mygo.Window
-	settingsWin        *mygo.Window
-	licensesWin        *mygo.Window
-	notifyHistoryWin   *mygo.Window
-	spawnFilterWin     *mygo.Window
-	buffFilterWin      *mygo.Window
-	placeableFilterWin *mygo.Window
-	tray               *mygo.Tray
+	overlay              *mygo.Window
+	settingsWin          *mygo.Window
+	licensesWin          *mygo.Window
+	notifyHistoryWin     *mygo.Window
+	spawnFilterWin       *mygo.Window
+	buffFilterWin        *mygo.Window
+	placeableFilterWin   *mygo.Window
+	passiveWins          map[uint64]*passiveWindowState
+	passiveWindowFactory func(mygo.WindowOptions) passiveWindowHandle
+	passiveWorkAreaFn    func() mygo.Rectangle
+	tray                 *mygo.Tray
 
 	overlayCtx       *ui.Context
 	menuWin          *mygo.Window
@@ -441,6 +444,7 @@ func (a *App) updateTitles() {
 	if a.placeableFilterWin != nil {
 		a.placeableFilterWin.SetTitle(locales.PlaceableFilterWindowTitle())
 	}
+	a.updatePassiveWindowTitles()
 	if a.tray != nil {
 		a.tray.SetToolTip(locales.AppTitle())
 	}

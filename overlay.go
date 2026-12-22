@@ -231,16 +231,7 @@ func (a *App) accountCard(v bitcraft.AccountView) {
 			})
 
 			ui.Show(func() bool { return display().Passive && len(v.Passive) > 0 }, func() {
-				ui.Text(locales.PassiveLabel).Style(labelStyle)
-				for i, c := range v.Passive {
-					if i >= 2 {
-						break
-					}
-					passiveCraft(c)
-				}
-				if len(v.Passive) > 2 {
-					ui.Text(locales.MoreItems(len(v.Passive) - 2)).Style(faintStyle)
-				}
+				a.passiveSection(v)
 			})
 
 			ui.Show(func() bool { return display().Placeables && len(v.Placeables) > 0 }, func() {

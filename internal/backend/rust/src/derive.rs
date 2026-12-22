@@ -18,7 +18,7 @@ pub fn build_account_view(
     static_data: Option<&StaticData>,
     region_name: &str,
     now: i64,
-    extras: &[Option<&Store>],
+    extras: &[(i64, &Store)],
 ) -> AccountView {
     let mut v = AccountView {
         entity_id: acc.entity_id,
@@ -28,11 +28,13 @@ pub fn build_account_view(
         region_name: region_name.to_string(),
         ..Default::default()
     };
-    let mut stores: Vec<&Store> = Vec::new();
+    let mut stores: Vec<(&Store, i64)> = Vec::new();
     if let Some(s) = st {
-        stores.push(s);
+        stores.push((s, acc.region));
     }
-    stores.extend(extras.iter().copied().flatten());
+    for (region, store) in extras {
+        stores.push((*store, *region));
+    }
     if stores.is_empty() {
         return v;
     }
@@ -40,7 +42,8 @@ pub fn build_account_view(
         fill_vitals(&mut v, s, static_data, now);
     }
     v.passive = passive_crafts(&stores, acc.entity_id, static_data, now);
-    v.placeables = placeables(&stores, acc.entity_id, static_data, now);
+    let raw_stores: Vec<&Store> = stores.iter().map(|(store, _)| *store).collect();
+    v.placeables = placeables(&raw_stores, acc.entity_id, static_data, now);
     v
 }
 
@@ -222,23 +225,27 @@ fn last_move_end(st: &Store, id: u64) -> Option<i64> {
 }
 
 fn passive_crafts(
-    stores: &[&Store],
+    stores: &[(&Store, i64)],
     owner: u64,
     static_data: Option<&StaticData>,
     now: i64,
 ) -> Vec<PassiveCraft> {
     let mut crafts: Vec<PassiveCraft> = Vec::new();
-    for store in stores {
+    for &(store, region) in stores {
         for row in store.iter_rows_where("passive_craft_state", "owner_entity_id", owner) {
             let recipe_id = row_i64(row, "recipe_id").unwrap_or(0);
             let status = enum_tag(row.get("status"));
             let name = static_data
                 .map(|s| s.recipe_name(recipe_id))
                 .unwrap_or_default();
+            let (city_id, city) = craft_city(store, row);
             let mut craft = PassiveCraft {
                 recipe_id,
                 name,
                 building: building_name(store, static_data, row),
+                city_id,
+                city,
+                region,
                 status,
                 eta_micros: 0,
                 remaining_ms: 0,
@@ -257,10 +264,10 @@ fn passive_crafts(
             crafts.push(craft);
         }
     }
-    let mut merged: HashMap<i64, usize> = HashMap::new();
+    let mut merged: HashMap<(u64, i64, i64), usize> = HashMap::new();
     let mut out: Vec<PassiveCraft> = Vec::new();
     for c in crafts {
-        if let Some(&i) = merged.get(&c.recipe_id) {
+        if let Some(&i) = merged.get(&(c.city_id, c.recipe_id, c.status)) {
             out[i].count += c.count;
             if c.remaining_ms > out[i].remaining_ms {
                 let mut c = c;
@@ -269,12 +276,15 @@ fn passive_crafts(
             }
             continue;
         }
-        merged.insert(c.recipe_id, out.len());
+        merged.insert((c.city_id, c.recipe_id, c.status), out.len());
         out.push(c);
     }
     out.sort_by(|a, b| {
-        a.status
-            .cmp(&b.status)
+        passive_city_rank(a)
+            .cmp(&passive_city_rank(b))
+            .then_with(|| a.city.cmp(&b.city))
+            .then_with(|| a.city_id.cmp(&b.city_id))
+            .then_with(|| a.status.cmp(&b.status))
             .then_with(|| {
                 if a.status == PASSIVE_PROCESSING {
                     a.eta_micros.cmp(&b.eta_micros)
@@ -285,6 +295,16 @@ fn passive_crafts(
             .then_with(|| a.name.cmp(&b.name))
     });
     out
+}
+
+fn passive_city_rank(c: &PassiveCraft) -> u8 {
+    if c.city_id == 0 {
+        2
+    } else if c.city.is_empty() {
+        1
+    } else {
+        0
+    }
 }
 
 fn placeables(
@@ -359,6 +379,24 @@ fn building_name(st: &Store, static_data: Option<&StaticData>, row: &Row) -> Str
     static_data
         .map(|s| s.building_name(desc_id))
         .unwrap_or_default()
+}
+
+fn craft_city(st: &Store, row: &Row) -> (u64, String) {
+    let Some(building_id) = row_u64(row, "building_entity_id") else {
+        return (0, String::new());
+    };
+    let Some(b) = st.row("building_state", building_id) else {
+        return (0, String::new());
+    };
+    let claim_id = row_u64(b, "claim_entity_id").unwrap_or(0);
+    if claim_id == 0 {
+        return (0, String::new());
+    }
+    let name = st
+        .row("claim_state", claim_id)
+        .map(|c| row_str(c, "name").unwrap_or("").to_string())
+        .unwrap_or_default();
+    (claim_id, name)
 }
 
 // ---- actions ----
@@ -1941,6 +1979,140 @@ mod tests {
         assert_eq!(passive.recipe_id, 10);
         assert_eq!(passive.building_name, "Loom");
         assert_eq!(passive.count, 1);
+    }
+
+    #[test]
+    fn passive_crafts_split_by_city_and_merge_within_city_and_status() {
+        let mut static_data = StaticData::new();
+        static_data.recipes.insert(
+            10,
+            Recipe {
+                id: 10,
+                name: "Cloth".into(),
+                time: 1.0,
+                actions: 1,
+                outputs: vec![],
+                inputs: vec![],
+            },
+        );
+        static_data.buildings.insert(7, "Loom".into());
+        let craft = |id: u64, building: u64, status: i64| {
+            obj(&[
+                ("entity_id", u(id)),
+                ("owner_entity_id", u(1)),
+                ("building_entity_id", u(building)),
+                ("recipe_id", i(10)),
+                ("status", enum_v(status)),
+            ])
+        };
+        let building = |id: u64, claim: u64| {
+            obj(&[
+                ("entity_id", u(id)),
+                ("building_description_id", i(7)),
+                ("claim_entity_id", u(claim)),
+            ])
+        };
+        let mut st = Store::new();
+        st.Replace(&snapshot_batch(vec![
+            (
+                "passive_craft_state",
+                vec![
+                    craft(91, 71, 0),
+                    craft(92, 72, 0),
+                    craft(93, 73, 0),
+                    craft(94, 74, 0),
+                    craft(95, 75, 0),
+                    craft(96, 71, 1),
+                ],
+            ),
+            (
+                "building_state",
+                vec![
+                    building(71, 100),
+                    building(72, 100),
+                    building(73, 200),
+                    building(74, 0),
+                    building(75, 300),
+                ],
+            ),
+            (
+                "claim_state",
+                vec![
+                    obj(&[("entity_id", u(100)), ("name", Val::Str("Beta".into()))]),
+                    obj(&[("entity_id", u(200)), ("name", Val::Str("Alpha".into()))]),
+                ],
+            ),
+        ]));
+        let acc = crate::mygo::Account {
+            entity_id: 1,
+            region: 12,
+            ..Default::default()
+        };
+        let view = build_account_view(&acc, Some(&st), Some(&static_data), "Dalen", 10, &[]);
+        let got: Vec<(u64, &str, i64, i64)> = view
+            .passive
+            .iter()
+            .map(|c| (c.city_id, c.city.as_str(), c.status, c.count))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (200, "Alpha", 0, 1),
+                (100, "Beta", 0, 2),
+                (100, "Beta", 1, 1),
+                (300, "", 0, 1),
+                (0, "", 0, 1),
+            ]
+        );
+        assert!(view
+            .passive
+            .iter()
+            .all(|c| c.building == "Loom" && c.name == "Cloth" && c.region == 12));
+
+        let mut extra = Store::new();
+        extra.Replace(&snapshot_batch(vec![
+            (
+                "passive_craft_state",
+                vec![obj(&[
+                    ("entity_id", u(96)),
+                    ("owner_entity_id", u(1)),
+                    ("building_entity_id", u(76)),
+                    ("recipe_id", i(10)),
+                    ("status", enum_v(0)),
+                ])],
+            ),
+            (
+                "building_state",
+                vec![obj(&[
+                    ("entity_id", u(76)),
+                    ("building_description_id", i(7)),
+                    ("claim_entity_id", u(400)),
+                ])],
+            ),
+            (
+                "claim_state",
+                vec![obj(&[
+                    ("entity_id", u(400)),
+                    ("name", Val::Str("Gamma".into())),
+                ])],
+            ),
+        ]));
+        let extras = vec![(18, &extra)];
+        let extra_view = build_account_view(
+            &acc,
+            Some(&st),
+            Some(&static_data),
+            "Old World",
+            10,
+            &extras,
+        );
+        let gamma = extra_view
+            .passive
+            .iter()
+            .find(|c| c.city_id == 400)
+            .expect("asset-store craft");
+        assert_eq!(gamma.city, "Gamma");
+        assert_eq!(gamma.region, 18);
     }
 
     #[test]

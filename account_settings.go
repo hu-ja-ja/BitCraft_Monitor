@@ -213,9 +213,13 @@ func (a *App) applyAccountSettings(id uint64, s *accountSignals) {
 	a.cfg.Update(func(c *Config) { c.setAccountPrefs(id, next) })
 	a.refreshFetch()
 	a.refreshNotifyBadges()
+	if !a.accountDisplayPeek(id).Passive {
+		a.closePassiveWindow(id)
+	}
 }
 
 func (a *App) deleteAccountSettings(id uint64) {
+	a.closePassiveWindow(id)
 	delete(a.accountPrefs, id)
 	a.removeHistoryForAccount(id)
 	a.cfg.Update(func(c *Config) { c.setAccountPrefs(id, nil) })

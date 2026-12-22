@@ -82,6 +82,13 @@ var (
 		s.Hover(s.Background(cHover), s.BorderColor(cFaint)),
 		s.Pressed(s.Background(cTrack)),
 	)
+	passiveListButtonStyle = s.Of(
+		s.Height(18), s.Padding(0, 6), s.Radius(0), s.FontSize(9),
+		s.Background(s.Transparent), s.BorderWidth(1), s.BorderColor(cBorder),
+		s.TextColor(cText),
+		s.Hover(s.Background(cHover), s.BorderColor(cFaint)),
+		s.Pressed(s.Background(cTrack)),
+	)
 	cardStyle = s.Of(
 		s.Width(s.Fill), s.Padding(0),
 		s.BorderWidth(1), s.BorderColor(cBorder),

@@ -350,13 +350,13 @@ impl Hub {
                 .iter()
                 .find(|(id, _)| *id == acc.region)
                 .map(|(_, g)| &g.store);
-            let extras: Vec<Option<&Store>> = extra_ids
+            let extras: Vec<(i64, &Store)> = extra_ids
                 .iter()
-                .map(|id| {
+                .filter_map(|id| {
                     guards
                         .iter()
                         .find(|(rid, _)| rid == id)
-                        .map(|(_, g)| &g.store)
+                        .map(|(rid, g)| (*rid, &g.store))
                 })
                 .collect();
             let region_name = names.get(&acc.region).cloned().unwrap_or_default();

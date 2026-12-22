@@ -70,7 +70,7 @@ func actionLabel(t int) string {
 	return locales.ActionOther()
 }
 
-func passiveCraft(c bitcraft.PassiveCraft) {
+func passiveCraft(c bitcraft.PassiveCraft, showCity bool) {
 	ui.Column().Style(s.Gap(2)).Children(func() {
 		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 			ui.Text(recipeNameOr(c.Name, c.RecipeID)).Style(s.Grow(1), s.SingleLine(true))
@@ -87,9 +87,25 @@ func passiveCraft(c bitcraft.PassiveCraft) {
 				return s.Of(monoStyle, s.TextColor(cMuted))
 			}))
 		})
-		if c.Building != "" {
-			ui.Text(c.Building).Style(faintStyle, s.SingleLine(true))
+		city := ""
+		if showCity {
+			city = passiveCityText(c.CityID, c.City, c.Region)
 		}
+		if city == "" && c.Building == "" {
+			return
+		}
+		ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+			if city != "" {
+				label := city
+				if c.Building != "" {
+					label += " ·"
+				}
+				ui.Text(label).Style(s.FontSize(9), s.TextColor(cFaint), s.NoWrap(true))
+			}
+			if c.Building != "" {
+				ui.Text(c.Building).Style(faintStyle, s.SingleLine(true), s.Grow(1))
+			}
+		})
 	})
 }
 
