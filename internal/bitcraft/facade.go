@@ -419,6 +419,8 @@ func fromBackendView(v backend.AccountView) AccountView {
 		Health:       v.Health,
 		MaxHealth:    v.MaxHealth,
 		Attacking:    v.Attacking,
+		Stunned:      v.Stunned,
+		KnockedOut:   v.KnockedOut,
 	}
 	if v.Current != nil {
 		out.Current = &CurrentAction{

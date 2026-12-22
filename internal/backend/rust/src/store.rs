@@ -1,6 +1,7 @@
 //! Local cache of subscribed rows and the sticky/idle/completion memory ported
 //! from the Go backend.
 
+use crate::game::StaticData;
 use crate::model::*;
 use crate::value::{row_key, timestamp_micros, Row};
 use std::collections::{HashMap, HashSet};
@@ -65,6 +66,8 @@ pub struct Store {
     stamina_low: HashMap<u64, f64>,
     sticky: HashMap<u64, StickyWork>,
     last_active: HashMap<u64, i64>,
+    last_stamina_change: HashMap<u64, i64>,
+    last_health_change: HashMap<u64, i64>,
 }
 
 impl Store {
@@ -72,7 +75,12 @@ impl Store {
         Self::default()
     }
 
+    #[cfg(test)]
     pub fn Replace(&mut self, b: &Batch) {
+        self.replace_with(b, None);
+    }
+
+    pub fn replace_with(&mut self, b: &Batch, static_data: Option<&StaticData>) {
         let at = if b.at_micros == 0 {
             now_micros()
         } else {
@@ -91,15 +99,22 @@ impl Store {
             }
             next.insert(t.table.clone(), rows);
         }
-        self.apply_idle_snapshot_locked(&next, at);
+        self.apply_idle_snapshot_locked(&next, at, static_data);
         let old_projects = self.craft_project.clone();
         self.tables = next;
         self.craft_project = HashMap::new();
         self.apply_sticky_snapshot_locked(&old_projects);
     }
 
-    fn apply_idle_snapshot_locked(&mut self, next: &HashMap<String, HashMap<u64, Row>>, at: i64) {
+    fn apply_idle_snapshot_locked(
+        &mut self,
+        next: &HashMap<String, HashMap<u64, Row>>,
+        at: i64,
+        static_data: Option<&StaticData>,
+    ) {
         let mut ids: HashSet<u64> = self.last_active.keys().copied().collect();
+        ids.extend(self.last_stamina_change.keys().copied());
+        ids.extend(self.last_health_change.keys().copied());
         if let Some(old) = self.tables.get("player_state") {
             ids.extend(old.keys().copied());
         }
@@ -111,18 +126,52 @@ impl Store {
             let new_p = next.get("player_state").and_then(|m| m.get(&id));
             if !signed_in(new_p) {
                 self.last_active.remove(&id);
+                self.last_stamina_change.remove(&id);
+                self.last_health_change.remove(&id);
                 continue;
             }
-            if !self.last_active.contains_key(&id)
+            let fresh = !self.last_active.contains_key(&id)
                 || !signed_in(old_p)
-                || idle_activity_changed(&self.tables, next, id)
-            {
+                || !self.last_stamina_change.contains_key(&id)
+                || !self.last_health_change.contains_key(&id);
+            if fresh {
                 self.last_active.insert(id, at);
+                self.last_stamina_change.insert(id, at);
+                self.last_health_change.insert(id, at);
+                continue;
+            }
+            if core_activity_changed(&self.tables, next, id) {
+                self.last_active.insert(id, at);
+            }
+            let new_buffs = next.get("active_buff_state").and_then(|m| m.get(&id));
+            let old_health = health_value(self.tables.get("health_state").and_then(|m| m.get(&id)));
+            let new_health_row = next.get("health_state").and_then(|m| m.get(&id));
+            let new_health = health_value(new_health_row);
+            if revived(old_health, new_health) {
+                self.last_active.insert(id, at);
+            } else if row_changed(
+                self.tables.get("health_state").and_then(|m| m.get(&id)),
+                new_health_row,
+            ) && has_active_effect_buff(new_buffs, static_data, at, &HEALTH_BUFF_STATS)
+            {
+                self.last_health_change.insert(id, at);
+            }
+            let old_stamina = self.tables.get("stamina_state").and_then(|m| m.get(&id));
+            let new_stamina = next.get("stamina_state").and_then(|m| m.get(&id));
+            if row_changed(old_stamina, new_stamina)
+                && has_active_effect_buff(new_buffs, static_data, at, &STAMINA_BUFF_STATS)
+            {
+                self.last_stamina_change.insert(id, at);
             }
         }
     }
 
+    #[cfg(test)]
     pub fn Apply(&mut self, b: &Batch) -> Vec<Change> {
+        self.apply_with(b, None)
+    }
+
+    pub fn apply_with(&mut self, b: &Batch, static_data: Option<&StaticData>) -> Vec<Change> {
         let at = if b.at_micros == 0 {
             now_micros()
         } else {
@@ -185,16 +234,50 @@ impl Store {
         }
         self.note_craft_project(&changes);
         self.apply_sticky_changes_locked(&changes);
-        self.note_idle_activity_locked(&changes, at);
+        self.note_idle_activity_locked(&changes, at, static_data);
         changes
     }
 
     #[allow(clippy::collapsible_match)]
-    fn note_idle_activity_locked(&mut self, changes: &[Change], at: i64) {
+    fn note_idle_activity_locked(
+        &mut self,
+        changes: &[Change],
+        at: i64,
+        static_data: Option<&StaticData>,
+    ) {
         for ch in changes {
+            if ch.before == ch.after {
+                continue;
+            }
             match ch.table.as_str() {
-                "mobile_entity_state" | "stamina_state" | "health_state" => {
-                    self.note_active_locked(ch.key, at)
+                "mobile_entity_state" => self.note_active_locked(ch.key, at),
+                "stamina_state" => {
+                    if has_active_effect_buff(
+                        self.tables
+                            .get("active_buff_state")
+                            .and_then(|m| m.get(&ch.key)),
+                        static_data,
+                        at,
+                        &STAMINA_BUFF_STATS,
+                    ) {
+                        note_time_locked(&mut self.last_stamina_change, ch.key, at);
+                    }
+                }
+                "health_state" => {
+                    let old_health = health_value(ch.before.as_ref());
+                    let new_health = health_value(ch.after.as_ref());
+                    if revived(old_health, new_health) {
+                        self.note_active_locked(ch.key, at);
+                    } else if has_active_effect_buff(
+                        self.tables
+                            .get("active_buff_state")
+                            .and_then(|m| m.get(&ch.key)),
+                        static_data,
+                        at,
+                        &HEALTH_BUFF_STATS,
+                    ) {
+                        note_time_locked(&mut self.last_health_change, ch.key, at);
+                    }
                 }
                 "player_action_state" => {
                     if let Some(id) = ch.after.as_ref().and_then(|r| row_u64(r, "entity_id")) {
@@ -218,10 +301,7 @@ impl Store {
     }
 
     fn note_active_locked(&mut self, account: u64, at: i64) {
-        let prev = self.last_active.get(&account).copied();
-        if prev.map(|p| at > p).unwrap_or(true) {
-            self.last_active.insert(account, at);
-        }
+        note_time_locked(&mut self.last_active, account, at);
     }
 
     fn apply_sticky_changes_locked(&mut self, changes: &[Change]) {
@@ -660,12 +740,26 @@ impl Store {
         self.last_active.get(&account).copied()
     }
 
+    pub fn last_stamina_change(&self, account: u64) -> Option<i64> {
+        self.last_stamina_change.get(&account).copied()
+    }
+
+    pub fn last_health_change(&self, account: u64) -> Option<i64> {
+        self.last_health_change.get(&account).copied()
+    }
+
     pub fn rebase_idle(&mut self, at_micros: i64) {
         if at_micros == 0 {
             return;
         }
-        for v in self.last_active.values_mut() {
-            *v = at_micros;
+        for map in [
+            &mut self.last_active,
+            &mut self.last_stamina_change,
+            &mut self.last_health_change,
+        ] {
+            for v in map.values_mut() {
+                *v = at_micros;
+            }
         }
     }
 
@@ -753,17 +847,61 @@ fn signed_in(row: Option<&Row>) -> bool {
         .unwrap_or(false)
 }
 
-fn idle_activity_changed(
+fn note_time_locked(map: &mut HashMap<u64, i64>, account: u64, at: i64) {
+    let prev = map.get(&account).copied();
+    if prev.map(|p| at > p).unwrap_or(true) {
+        map.insert(account, at);
+    }
+}
+
+fn row_changed(old: Option<&Row>, new: Option<&Row>) -> bool {
+    old != new
+}
+
+fn health_value(row: Option<&Row>) -> Option<f64> {
+    row.and_then(|r| row_f64(r, "health"))
+}
+
+fn revived(before: Option<f64>, after: Option<f64>) -> bool {
+    matches!((before, after), (Some(b), Some(a)) if b <= 0.0 && a > 0.0)
+}
+
+fn has_active_effect_buff(
+    row: Option<&Row>,
+    static_data: Option<&StaticData>,
+    now: i64,
+    stats: &[i64],
+) -> bool {
+    let Some(static_data) = static_data else {
+        return false;
+    };
+    let Some(row) = row else {
+        return false;
+    };
+    for entry in active_buff_rows(row) {
+        if let Some(end) = buff_end_micros(entry.start, entry.duration) {
+            if now >= end {
+                continue;
+            }
+        }
+        if let Some(desc) = static_data.buff(entry.id) {
+            if desc.stats.iter().any(|s| stats.contains(&s.r#type)) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+fn core_activity_changed(
     old: &HashMap<String, HashMap<u64, Row>>,
     next: &HashMap<String, HashMap<u64, Row>>,
     id: u64,
 ) -> bool {
-    for table in ["mobile_entity_state", "stamina_state", "health_state"] {
-        let a = old.get(table).and_then(|m| m.get(&id));
-        let b = next.get(table).and_then(|m| m.get(&id));
-        if a != b {
-            return true;
-        }
+    let a = old.get("mobile_entity_state").and_then(|m| m.get(&id));
+    let b = next.get("mobile_entity_state").and_then(|m| m.get(&id));
+    if a != b {
+        return true;
     }
     action_rows_by_layer(old.get("player_action_state"), id)
         != action_rows_by_layer(next.get("player_action_state"), id)

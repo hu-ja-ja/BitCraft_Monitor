@@ -488,13 +488,14 @@ impl RegionShared {
             .iter()
             .map(|t| (t.table.clone(), t.inserts.len()))
             .collect();
+        let static_view = hub.static_view();
         let batch = Batch {
             tables,
             at_micros: hub.server_now(),
         };
         {
             let mut inner = self.inner.lock().unwrap();
-            inner.store.Replace(&batch);
+            inner.store.replace_with(&batch, static_view.as_deref());
             if let Some(live_ids) = inner.live_ids.clone() {
                 for id in inner.store.sticky_accounts() {
                     if !live_ids.contains(&id) {
@@ -525,12 +526,13 @@ impl RegionShared {
         if tables.is_empty() {
             return touched;
         }
+        let static_view = hub.static_view();
         let batch = Batch {
             tables,
             at_micros: hub.server_now(),
         };
         let mut inner = self.inner.lock().unwrap();
-        inner.store.Apply(&batch);
+        inner.store.apply_with(&batch, static_view.as_deref());
         touched
     }
 
@@ -571,10 +573,13 @@ impl RegionShared {
         let needs_replan = {
             let mut inner = self.inner.lock().unwrap();
             let sticky_before = inner.store.sticky_count();
-            let changes = inner.store.Apply(&Batch {
-                tables,
-                at_micros: at,
-            });
+            let changes = inner.store.apply_with(
+                &Batch {
+                    tables,
+                    at_micros: at,
+                },
+                static_view.as_deref(),
+            );
             events.extend(detect_spawns(&changes, static_view.as_deref(), &tracked));
             if inner.synced {
                 events.extend(detect_events(

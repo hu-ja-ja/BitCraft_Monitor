@@ -1086,6 +1086,35 @@ func TestOverlayIdleStatusUsesServerTime(t *testing.T) {
 	}
 }
 
+func TestOverlayShowsStunKnockoutAndWalkingStatus(t *testing.T) {
+	i18n.SetLocaleFunc(func() string { return "en" })
+	t.Cleanup(func() { i18n.SetLocaleFunc(nil) })
+	a := newOverlayTestApp(t)
+	now := time.Now()
+	a.snap = ui.NewSignalFunc(bitcraft.Snapshot{Static: int(bitcraft.StaticReady), Now: now}, nil)
+	a.visible.Set([]bitcraft.AccountView{
+		{EntityID: 1, Username: "A", HasData: true, Online: true, Connected: true, Stunned: true},
+		{EntityID: 2, Username: "B", HasData: true, Online: true, Connected: true, KnockedOut: true, IdleSince: now.Add(-time.Minute)},
+		{EntityID: 3, Username: "C", HasData: true, Online: true, Connected: true, Travel: &bitcraft.Travel{Walking: true}},
+	})
+	tt := ui.NewTester(func() {
+		ui.Current().SetTheme(appTheme())
+		a.overlayView()
+	}, overlayWidth, 900)
+	t.Cleanup(tt.Close)
+	tt.SetLocale("en")
+	tt.Frame()
+	tt.Frame()
+	for _, want := range []string{locales.StunnedLabel(), locales.KnockedOutLabel(), locales.WalkingLabel()} {
+		if !tt.HasText(want) {
+			t.Fatalf("missing %q in %q", want, tt.Texts())
+		}
+	}
+	if tt.HasText(locales.Idle()) {
+		t.Fatalf("knocked out should not show idle: %q", tt.Texts())
+	}
+}
+
 func TestOverlayShowsOfflineWithCurrentAction(t *testing.T) {
 	i18n.SetLocaleFunc(func() string { return "en" })
 	t.Cleanup(func() { i18n.SetLocaleFunc(nil) })

@@ -7,7 +7,7 @@ use crate::mygo::{
     Placeable, SpawnRef, SpawnType, Travel,
 };
 use crate::store::{Change, Store};
-use crate::value::{option_value, timestamp_micros, to_f64, to_i64, to_u64, Row, Val};
+use crate::value::{option_value, timestamp_micros, to_f64, to_i64, to_u64, Row};
 use std::collections::{HashMap, HashSet};
 
 pub const TRAVEL_GRACE_MS: i64 = 3000;
@@ -88,13 +88,70 @@ fn fill_vitals(v: &mut AccountView, st: &Store, static_data: Option<&StaticData>
     v.attacking = attacking(st, v.entity_id);
     v.current = current_action(st, static_data, v.entity_id);
     v.buffs = active_buffs(st, static_data, v.entity_id, now);
-    v.idle_since_micros = idle_since(st, v, now);
+    let health_low = st
+        .row("health_state", v.entity_id)
+        .and_then(|r| row_f64(r, "health"))
+        .map(|h| h <= 0.0)
+        .unwrap_or(false);
+    let death = death_state(st, v.entity_id, now, health_low);
+    v.stunned = death.stunned;
+    v.knocked_out = death.knocked_out;
+    v.idle_since_micros = idle_since(st, v, now, &death);
 }
 
-fn idle_since(st: &Store, v: &AccountView, now: i64) -> i64 {
+#[derive(Default)]
+struct DeathState {
+    stunned: bool,
+    knocked_out: bool,
+    knocked_out_since: Option<i64>,
+    suppress_idle: bool,
+}
+
+fn death_state(st: &Store, id: u64, now: i64, health_low: bool) -> DeathState {
+    let death_row = st
+        .iter_rows_where("player_action_state", "entity_id", id)
+        .find(|row| enum_tag(row.get("action_type")) == ACTION_DEATH);
+    if let Some(row) = death_row {
+        let Some(end_ms) = action_end_ms(row) else {
+            return DeathState {
+                knocked_out: true,
+                suppress_idle: true,
+                ..Default::default()
+            };
+        };
+        let end = end_ms.saturating_mul(1000);
+        if now < end {
+            return DeathState {
+                stunned: true,
+                suppress_idle: true,
+                ..Default::default()
+            };
+        }
+        return DeathState {
+            knocked_out: true,
+            knocked_out_since: Some(end),
+            ..Default::default()
+        };
+    }
+    if health_low {
+        return DeathState {
+            suppress_idle: true,
+            ..Default::default()
+        };
+    }
+    DeathState::default()
+}
+
+fn idle_since(st: &Store, v: &AccountView, now: i64, death: &DeathState) -> i64 {
+    if !v.online || death.suppress_idle {
+        return 0;
+    }
+    if let Some(at) = death.knocked_out_since {
+        return if at > now { now } else { at };
+    }
     let working = v.current.as_ref().map(|c| !c.paused).unwrap_or(false);
     let walking = v.travel.as_ref().map(|t| t.walking).unwrap_or(false);
-    if !v.online || working || v.attacking || walking {
+    if working || v.attacking || walking {
         return 0;
     }
     if has_active_action(st, v.entity_id, now) {
@@ -105,6 +162,17 @@ fn idle_since(st: &Store, v: &AccountView, now: i64) -> i64 {
     };
     if at == 0 {
         return 0;
+    }
+    for t in [
+        st.last_stamina_change(v.entity_id),
+        st.last_health_change(v.entity_id),
+    ]
+    .into_iter()
+    .flatten()
+    {
+        if t > at {
+            at = t;
+        }
     }
     if let Some(end) = last_move_end(st, v.entity_id) {
         if end > at {
@@ -120,7 +188,7 @@ fn idle_since(st: &Store, v: &AccountView, now: i64) -> i64 {
 fn has_active_action(st: &Store, id: u64, now: i64) -> bool {
     for row in st.iter_rows_where("player_action_state", "entity_id", id) {
         let atype = enum_tag(row.get("action_type"));
-        if atype == ACTION_NONE {
+        if atype == ACTION_NONE || atype == ACTION_DEATH {
             continue;
         }
         if atype == ACTION_PLAYER_MOVE || atype == ACTION_DEPLOYABLE_MOVE {
@@ -651,47 +719,13 @@ fn active_buffs(
     let Some(row) = st.row("active_buff_state", id) else {
         return Vec::new();
     };
-    let Some(list) = row.get("active_buffs").and_then(|v| v.as_array()) else {
-        return Vec::new();
-    };
     let mut buffs = Vec::new();
-    for raw in list {
-        let (buff_id, start, duration, values_val) = if let Some(obj) = raw.as_object() {
-            (
-                to_i64(obj.get("buff_id")),
-                buff_timestamp(obj.get("buff_start_timestamp")),
-                to_i64(obj.get("buff_duration")),
-                obj.get("values"),
-            )
-        } else if let Some(fields) = raw.as_array() {
-            if fields.len() < 3 {
-                continue;
-            }
-            (
-                to_i64(fields.first()),
-                buff_timestamp(fields.get(1)),
-                to_i64(fields.get(2)),
-                fields.get(3),
-            )
-        } else {
-            continue;
-        };
-        let Some(buff_id) = buff_id else {
-            continue;
-        };
+    for entry in active_buff_rows(row) {
+        let buff_id = entry.id;
         if buff_id == 11 {
             // Carrying Cargo has no meaningful badge content.
             continue;
         }
-        let Some(start) = start else {
-            continue;
-        };
-        if start <= 0 {
-            continue;
-        }
-        let Some(duration) = duration else {
-            continue;
-        };
         let Some(desc) = static_data.and_then(|s| s.buff(buff_id)) else {
             continue;
         };
@@ -702,7 +736,7 @@ fn active_buffs(
             continue;
         }
         let mut values: Vec<f64> = Vec::new();
-        if let Some(arr) = values_val.and_then(|v| v.as_array()) {
+        if let Some(arr) = entry.values.and_then(|v| v.as_array()) {
             for raw in arr {
                 if let Some(v) = to_f64(Some(raw)) {
                     values.push(v);
@@ -737,14 +771,13 @@ fn active_buffs(
                 percent: stat.percent,
             });
         }
-        if duration < 0 {
-            b.persistent = true;
-        } else {
-            let end = start * 1_000_000 + duration * 1_000_000;
+        if let Some(end) = buff_end_micros(entry.start, entry.duration) {
             if now >= end {
                 continue;
             }
             b.remaining_ms = (end - now) / 1000;
+        } else {
+            b.persistent = true;
         }
         buffs.push(b);
     }
@@ -756,14 +789,6 @@ fn active_buffs(
             .then_with(|| a.name.cmp(&b.name))
     });
     buffs
-}
-
-fn buff_timestamp(v: Option<&Val>) -> Option<i64> {
-    match v? {
-        Val::Array(a) => a.first().and_then(|x| to_i64(Some(x))),
-        Val::Object(m) => m.get("value").and_then(|x| to_i64(Some(x))),
-        other => to_i64(Some(other)),
-    }
 }
 
 // ---- travel ----
@@ -1682,6 +1707,7 @@ fn tracked_extract_actor(changes: &[Change], tracked: &HashSet<u64>) -> u64 {
 mod tests {
     use super::*;
     use crate::store::{Batch, TableUpdate};
+    use crate::value::Val;
     use std::collections::HashMap;
 
     fn obj(pairs: &[(&str, Val)]) -> Val {
@@ -2043,6 +2069,7 @@ mod tests {
 mod event_tests {
     use super::*;
     use crate::store::{Batch, TableUpdate};
+    use crate::value::Val;
     use std::collections::HashMap;
 
     fn obj(pairs: &[(&str, Val)]) -> Val {
@@ -2319,5 +2346,405 @@ mod event_tests {
             .find(|e| e.spawn.id == 1829010548)
             .expect("mud hole");
         assert_eq!(mud.spawn.group, "mud_hole");
+    }
+
+    fn idle_f(n: f64) -> Val {
+        Val::Float(n)
+    }
+
+    fn idle_account() -> crate::mygo::Account {
+        crate::mygo::Account {
+            entity_id: 1,
+            username: "X".into(),
+            region: 12,
+            asset_regions: Vec::new(),
+            window_key: String::new(),
+        }
+    }
+
+    fn idle_view(st: &Store, static_data: &StaticData, now: i64) -> AccountView {
+        build_account_view(&idle_account(), Some(st), Some(static_data), "", now, &[])
+    }
+
+    fn idle_snapshot(at: i64) -> Batch {
+        snapshot(
+            vec![
+                (
+                    "player_state",
+                    vec![obj(&[("entity_id", u(1)), ("signed_in", Val::Bool(true))])],
+                ),
+                (
+                    "mobile_entity_state",
+                    vec![obj(&[
+                        ("entity_id", u(1)),
+                        ("location_x", idle_f(100.0)),
+                        ("location_z", idle_f(200.0)),
+                        ("dimension", i(0)),
+                    ])],
+                ),
+                (
+                    "stamina_state",
+                    vec![obj(&[("entity_id", u(1)), ("stamina", idle_f(50.0))])],
+                ),
+                (
+                    "health_state",
+                    vec![obj(&[("entity_id", u(1)), ("health", idle_f(50.0))])],
+                ),
+            ],
+            at,
+        )
+    }
+
+    fn buff_stat(buff_type: i64) -> BuffStat {
+        BuffStat {
+            r#type: buff_type,
+            ..Default::default()
+        }
+    }
+
+    fn active_buff_row(entries: &[(i64, i64, i64)]) -> Val {
+        let list = entries
+            .iter()
+            .map(|(id, start_sec, dur_sec)| {
+                Val::Array(vec![
+                    i(*id),
+                    Val::Array(vec![u(*start_sec as u64)]),
+                    i(*dur_sec),
+                    Val::Array(vec![]),
+                ])
+            })
+            .collect();
+        obj(&[("entity_id", u(1)), ("active_buffs", Val::Array(list))])
+    }
+
+    #[test]
+    fn idle_ignores_recovery_without_buffs() {
+        let mut static_data = StaticData::new();
+        static_data.buffs.insert(
+            100,
+            BuffInfo {
+                name: "Stamina".into(),
+                stats: vec![buff_stat(48)],
+                ..Default::default()
+            },
+        );
+        static_data.buffs.insert(
+            200,
+            BuffInfo {
+                name: "Health".into(),
+                stats: vec![buff_stat(2)],
+                ..Default::default()
+            },
+        );
+        let t0 = 1_700_000_000_000_000i64;
+        let mut st = Store::new();
+        st.replace_with(&idle_snapshot(t0), Some(&static_data));
+        let t1 = t0 + 10_000_000;
+        let b = update(
+            "stamina_state",
+            vec![obj(&[("entity_id", u(1)), ("stamina", idle_f(60.0))])],
+            vec![obj(&[("entity_id", u(1))])],
+            t1,
+        );
+        st.apply_with(&b, Some(&static_data));
+        let v = idle_view(&st, &static_data, t1 + 5_000_000);
+        if v.idle_since_micros != t0 {
+            panic!("stamina without buff moved idle: {}", v.idle_since_micros);
+        }
+        let t2 = t0 + 20_000_000;
+        let b = update(
+            "health_state",
+            vec![obj(&[("entity_id", u(1)), ("health", idle_f(60.0))])],
+            vec![obj(&[("entity_id", u(1))])],
+            t2,
+        );
+        st.apply_with(&b, Some(&static_data));
+        let v = idle_view(&st, &static_data, t2 + 5_000_000);
+        if v.idle_since_micros != t0 {
+            panic!("health without buff moved idle: {}", v.idle_since_micros);
+        }
+        let t3 = t0 + 30_000_000;
+        let b = update(
+            "mobile_entity_state",
+            vec![obj(&[
+                ("entity_id", u(1)),
+                ("location_x", idle_f(301.0)),
+                ("location_z", idle_f(200.0)),
+                ("dimension", i(0)),
+            ])],
+            vec![obj(&[("entity_id", u(1))])],
+            t3,
+        );
+        st.apply_with(&b, Some(&static_data));
+        let v = idle_view(&st, &static_data, t3 + 5_000_000);
+        if v.idle_since_micros != t3 {
+            panic!("movement did not move idle: {}", v.idle_since_micros);
+        }
+    }
+
+    #[test]
+    fn idle_counts_recovery_while_buffs_active() {
+        let mut static_data = StaticData::new();
+        static_data.buffs.insert(
+            100,
+            BuffInfo {
+                name: "Stamina".into(),
+                stats: vec![buff_stat(48)],
+                ..Default::default()
+            },
+        );
+        static_data.buffs.insert(
+            200,
+            BuffInfo {
+                name: "Health".into(),
+                stats: vec![buff_stat(2)],
+                ..Default::default()
+            },
+        );
+        let t0 = 1_700_000_000_000_000i64;
+        let start_sec = t0 / 1_000_000;
+        let mut snap = idle_snapshot(t0);
+        snap.tables.push(TableUpdate {
+            table: "active_buff_state".into(),
+            inserts: vec![std::sync::Arc::new(active_buff_row(&[
+                (100, start_sec, 60),
+                (200, start_sec, 60),
+            ]))],
+            deletes: vec![],
+            events: vec![],
+        });
+        let mut st = Store::new();
+        st.replace_with(&snap, Some(&static_data));
+        let t1 = t0 + 10_000_000;
+        let b = update(
+            "stamina_state",
+            vec![obj(&[("entity_id", u(1)), ("stamina", idle_f(60.0))])],
+            vec![obj(&[("entity_id", u(1))])],
+            t1,
+        );
+        st.apply_with(&b, Some(&static_data));
+        let v = idle_view(&st, &static_data, t1 + 5_000_000);
+        if v.idle_since_micros != t1 {
+            panic!("stamina buff did not move idle: {}", v.idle_since_micros);
+        }
+        let t2 = t0 + 20_000_000;
+        let b = update(
+            "health_state",
+            vec![obj(&[("entity_id", u(1)), ("health", idle_f(60.0))])],
+            vec![obj(&[("entity_id", u(1))])],
+            t2,
+        );
+        st.apply_with(&b, Some(&static_data));
+        let v = idle_view(&st, &static_data, t2 + 5_000_000);
+        if v.idle_since_micros != t2 {
+            panic!("health buff did not move idle: {}", v.idle_since_micros);
+        }
+        // After both buffs expire, further recovery ticks must not move idle.
+        let t3 = t0 + 70_000_000;
+        let b = update(
+            "stamina_state",
+            vec![obj(&[("entity_id", u(1)), ("stamina", idle_f(70.0))])],
+            vec![obj(&[("entity_id", u(1))])],
+            t3,
+        );
+        st.apply_with(&b, Some(&static_data));
+        let v = idle_view(&st, &static_data, t3 + 5_000_000);
+        if v.idle_since_micros != t2 {
+            panic!("expired buff still moved idle: {}", v.idle_since_micros);
+        }
+    }
+
+    #[test]
+    fn idle_snapshot_counts_buffed_recovery_and_rebases_clocks() {
+        let mut static_data = StaticData::new();
+        static_data.buffs.insert(
+            100,
+            BuffInfo {
+                name: "Stamina".into(),
+                stats: vec![buff_stat(48)],
+                ..Default::default()
+            },
+        );
+        static_data.buffs.insert(
+            200,
+            BuffInfo {
+                name: "Health".into(),
+                stats: vec![buff_stat(2)],
+                ..Default::default()
+            },
+        );
+        let t0 = 1_700_000_000_000_000i64;
+        let start_sec = t0 / 1_000_000;
+        let mut snap0 = idle_snapshot(t0);
+        snap0.tables.push(TableUpdate {
+            table: "active_buff_state".into(),
+            inserts: vec![std::sync::Arc::new(active_buff_row(&[
+                (100, start_sec, 60),
+                (200, start_sec, 60),
+            ]))],
+            deletes: vec![],
+            events: vec![],
+        });
+        let mut st = Store::new();
+        st.replace_with(&snap0, Some(&static_data));
+
+        let t1 = t0 + 10_000_000;
+        let mut snap1 = idle_snapshot(t1);
+        for t in &mut snap1.tables {
+            match t.table.as_str() {
+                "stamina_state" => {
+                    t.inserts = vec![std::sync::Arc::new(obj(&[
+                        ("entity_id", u(1)),
+                        ("stamina", idle_f(60.0)),
+                    ]))];
+                }
+                "health_state" => {
+                    t.inserts = vec![std::sync::Arc::new(obj(&[
+                        ("entity_id", u(1)),
+                        ("health", idle_f(60.0)),
+                    ]))];
+                }
+                _ => {}
+            }
+        }
+        snap1.tables.push(TableUpdate {
+            table: "active_buff_state".into(),
+            inserts: vec![std::sync::Arc::new(active_buff_row(&[
+                (100, start_sec, 60),
+                (200, start_sec, 60),
+            ]))],
+            deletes: vec![],
+            events: vec![],
+        });
+        st.replace_with(&snap1, Some(&static_data));
+        let v = idle_view(&st, &static_data, t1 + 5_000_000);
+        if v.idle_since_micros != t1 {
+            panic!("snapshot buffed recovery idle = {}", v.idle_since_micros);
+        }
+
+        let t2 = t1 + 100_000_000;
+        st.rebase_idle(t2);
+        assert_eq!(st.last_active(1), Some(t2));
+        assert_eq!(st.last_stamina_change(1), Some(t2));
+        assert_eq!(st.last_health_change(1), Some(t2));
+    }
+
+    fn death_action_row(auto_id: u64, start_ms: i64, duration_ms: i64) -> Val {
+        obj(&[
+            ("auto_id", u(auto_id)),
+            ("entity_id", u(1)),
+            ("action_type", enum_v(ACTION_DEATH)),
+            ("layer", enum_v(0)),
+            ("start_time", u(start_ms as u64)),
+            ("duration", u(duration_ms as u64)),
+            ("client_cancel", Val::Bool(false)),
+            ("last_action_result", enum_v(0)),
+        ])
+    }
+
+    #[test]
+    fn idle_stun_then_knocked_out_timeline() {
+        let static_data = StaticData::new();
+        let t0 = 1_700_000_000_000_000i64;
+        let start_ms = t0 / 1000;
+        let stun_end_ms = start_ms + 15_000;
+        let mut snap = idle_snapshot(t0);
+        snap.tables.push(TableUpdate {
+            table: "health_state".into(),
+            inserts: vec![std::sync::Arc::new(obj(&[
+                ("entity_id", u(1)),
+                ("health", idle_f(0.0)),
+            ]))],
+            deletes: vec![],
+            events: vec![],
+        });
+        snap.tables.push(TableUpdate {
+            table: "player_action_state".into(),
+            inserts: vec![std::sync::Arc::new(death_action_row(1, start_ms, 15_000))],
+            deletes: vec![],
+            events: vec![],
+        });
+        let mut st = Store::new();
+        st.replace_with(&snap, Some(&static_data));
+
+        let stunned = idle_view(&st, &static_data, t0 + 5_000_000);
+        if !stunned.stunned || stunned.knocked_out || stunned.idle_since_micros != 0 {
+            panic!(
+                "stun state = stunned {} knocked {} idle {}",
+                stunned.stunned, stunned.knocked_out, stunned.idle_since_micros
+            );
+        }
+        let knocked = idle_view(&st, &static_data, (stun_end_ms + 2_000) * 1000);
+        if knocked.stunned
+            || !knocked.knocked_out
+            || knocked.idle_since_micros != stun_end_ms * 1000
+        {
+            panic!(
+                "knocked state = stunned {} knocked {} idle {}",
+                knocked.stunned, knocked.knocked_out, knocked.idle_since_micros
+            );
+        }
+        // Reviving clears the death row and starts a fresh idle clock.
+        let revive = (stun_end_ms + 20_000) * 1000;
+        let b = Batch {
+            tables: vec![
+                TableUpdate {
+                    table: "player_action_state".into(),
+                    inserts: vec![std::sync::Arc::new(obj(&[
+                        ("auto_id", u(1)),
+                        ("entity_id", u(1)),
+                        ("action_type", enum_v(0)),
+                        ("layer", enum_v(0)),
+                        ("client_cancel", Val::Bool(false)),
+                        ("last_action_result", enum_v(0)),
+                    ]))],
+                    deletes: vec![row(&[("auto_id", u(1))])],
+                    events: vec![],
+                },
+                TableUpdate {
+                    table: "health_state".into(),
+                    inserts: vec![std::sync::Arc::new(obj(&[
+                        ("entity_id", u(1)),
+                        ("health", idle_f(10.0)),
+                    ]))],
+                    deletes: vec![],
+                    events: vec![],
+                },
+            ],
+            at_micros: revive,
+        };
+        st.apply_with(&b, Some(&static_data));
+        let alive = idle_view(&st, &static_data, revive + 5_000_000);
+        if alive.stunned || alive.knocked_out || alive.idle_since_micros != revive {
+            panic!(
+                "alive state = stunned {} knocked {} idle {}",
+                alive.stunned, alive.knocked_out, alive.idle_since_micros
+            );
+        }
+    }
+
+    #[test]
+    fn idle_suppressed_while_health_zero_before_death_action() {
+        let static_data = StaticData::new();
+        let t0 = 1_700_000_000_000_000i64;
+        let mut snap = idle_snapshot(t0);
+        snap.tables.push(TableUpdate {
+            table: "health_state".into(),
+            inserts: vec![std::sync::Arc::new(obj(&[
+                ("entity_id", u(1)),
+                ("health", idle_f(0.0)),
+            ]))],
+            deletes: vec![],
+            events: vec![],
+        });
+        let mut st = Store::new();
+        st.replace_with(&snap, Some(&static_data));
+        let v = idle_view(&st, &static_data, t0 + 5_000_000);
+        if v.stunned || v.knocked_out || v.idle_since_micros != 0 {
+            panic!(
+                "health zero state = stunned {} knocked {} idle {}",
+                v.stunned, v.knocked_out, v.idle_since_micros
+            );
+        }
     }
 }

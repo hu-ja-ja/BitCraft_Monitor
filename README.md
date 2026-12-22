@@ -76,9 +76,10 @@ the data is available, the overlay displays IDs instead of names.
 - Get notified when building or terraforming finishes.
 - Get notified when a gathering node is depleted.
 - Get notified when travel ends.
-- Get notified when an account stays idle with no movement, work, stamina
-  recovery or other activity for a set time. Idle notifications are off by
-  default.
+- Get notified when an account stays idle with no movement, work or other
+  activity for a set time. Natural stamina and HP recovery count only while
+  the matching buff is active, and knocked-out time counts from when the
+  account is knocked out. Idle notifications are off by default.
 - Get notified when one of your accounts spawns a Geode, Magnetic Rock,
   Trophy Fish, Gypsite Pit, Mud Hole or another extraction spawn. A shared
   spawn filter lets you choose which spawns alert you. Spawn alerts are off
@@ -169,8 +170,8 @@ BitCraftSync is community-operated, so availability depends on the relay.
   or column structures may break parts of the display until the app is
   updated.
 - The overlay shows current crafting, gathering, building and terraforming
-  details. Attacking is shown as a status like walking and idle; other player
-  actions are not currently displayed.
+  details. Attacking, stunned and knocked out are shown as a status like
+  walking and idle; other player actions are not currently displayed.
 - Buffs use generic Lucide icons matched to the game's icon codes rather than
   the game's original artwork.
 - English names are used when a game translation is unavailable or the mirror

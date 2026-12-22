@@ -466,6 +466,30 @@ func (msgs Messages) AttackingLabel() string {
 	return Catalog.Format(msgs.locale, "attackingLabel", nil)
 }
 
+// StunnedLabel says "STUNNED"
+// in the language the app shows.
+func StunnedLabel() string {
+	return Catalog.Say("stunnedLabel", nil)
+}
+
+// StunnedLabel says "STUNNED"
+// in the language of msgs.
+func (msgs Messages) StunnedLabel() string {
+	return Catalog.Format(msgs.locale, "stunnedLabel", nil)
+}
+
+// KnockedOutLabel says "KNOCKED OUT"
+// in the language the app shows.
+func KnockedOutLabel() string {
+	return Catalog.Say("knockedOutLabel", nil)
+}
+
+// KnockedOutLabel says "KNOCKED OUT"
+// in the language of msgs.
+func (msgs Messages) KnockedOutLabel() string {
+	return Catalog.Format(msgs.locale, "knockedOutLabel", nil)
+}
+
 // WalkingLabel says "WALKING"
 // in the language the app shows.
 func WalkingLabel() string {
@@ -2170,13 +2194,13 @@ func (msgs Messages) NotifyIdleSeconds() string {
 	return Catalog.Format(msgs.locale, "notifyIdleSeconds", nil)
 }
 
-// NotifyIdleSecondsHint says "Notify once after this many seconds without movement, work, stamina recovery or other activity. Resets when activity …"
+// NotifyIdleSecondsHint says "Notify once after this many seconds without movement, work or other activity. Natural stamina and HP recovery count o…"
 // in the language the app shows.
 func NotifyIdleSecondsHint() string {
 	return Catalog.Say("notifyIdleSecondsHint", nil)
 }
 
-// NotifyIdleSecondsHint says "Notify once after this many seconds without movement, work, stamina recovery or other activity. Resets when activity …"
+// NotifyIdleSecondsHint says "Notify once after this many seconds without movement, work or other activity. Natural stamina and HP recovery count o…"
 // in the language of msgs.
 func (msgs Messages) NotifyIdleSecondsHint() string {
 	return Catalog.Format(msgs.locale, "notifyIdleSecondsHint", nil)

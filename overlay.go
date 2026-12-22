@@ -264,6 +264,10 @@ func (a *App) accountCard(v bitcraft.AccountView) {
 						ui.Text(locales.Offline).Style(faintStyle)
 					case v.Attacking:
 						ui.Text(locales.AttackingLabel).Style(labelStyle)
+					case v.Stunned:
+						ui.Text(locales.StunnedLabel).Style(labelStyle)
+					case v.KnockedOut:
+						ui.Text(locales.KnockedOutLabel).Style(labelStyle)
 					case v.Travel != nil && v.Travel.Walking:
 						ui.Text(locales.WalkingLabel).Style(labelStyle)
 					default:

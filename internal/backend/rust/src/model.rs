@@ -7,9 +7,14 @@ pub const ACTION_ATTACK: i64 = 1;
 pub const ACTION_EXTRACT: i64 = 4;
 pub const ACTION_BUILD: i64 = 7;
 pub const ACTION_TERRAFORM: i64 = 12;
+pub const ACTION_DEATH: i64 = 17;
 pub const ACTION_CRAFT: i64 = 20;
 pub const ACTION_PLAYER_MOVE: i64 = 22;
 pub const ACTION_DEPLOYABLE_MOVE: i64 = 23;
+
+// Buff stat ids that make stamina or health changes count as idle activity.
+pub const STAMINA_BUFF_STATS: [i64; 3] = [1, 3, 48];
+pub const HEALTH_BUFF_STATS: [i64; 3] = [0, 2, 47];
 
 pub const PASSIVE_QUEUED: i64 = 0;
 pub const PASSIVE_PROCESSING: i64 = 1;
@@ -124,12 +129,85 @@ pub fn schedule_at_micros(v: Option<&Val>) -> Option<i64> {
     crate::value::timestamp_micros(arr.get(1))
 }
 
-/// moveEnd returns when a move action row's leg ends, in Unix milliseconds.
-pub fn move_end_micros(row: &Row) -> Option<i64> {
+/// actionEndMs returns when a timed action row ends, in Unix milliseconds.
+pub fn action_end_ms(row: &Row) -> Option<i64> {
     let start = row_u64(row, "start_time")? as i64;
     let duration = row_i64(row, "duration")?;
     if duration < 0 {
         return None;
     }
     Some(start + duration)
+}
+
+/// moveEnd returns when a move action row's leg ends, in Unix milliseconds.
+pub fn move_end_micros(row: &Row) -> Option<i64> {
+    action_end_ms(row)
+}
+
+pub struct ActiveBuffRow<'a> {
+    pub id: i64,
+    pub start: i64,
+    pub duration: i64,
+    pub values: Option<&'a Val>,
+}
+
+/// activeBuffRows reads the active buff entries of an active_buff_state row.
+/// Entries without a real start timestamp are inactive placeholders.
+pub fn active_buff_rows(row: &Row) -> Vec<ActiveBuffRow<'_>> {
+    let Some(list) = row.get("active_buffs").and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for raw in list {
+        let (id, start, duration, values) = if let Some(obj) = raw.as_object() {
+            (
+                to_i64(obj.get("buff_id")),
+                buff_timestamp(obj.get("buff_start_timestamp")),
+                to_i64(obj.get("buff_duration")),
+                obj.get("values"),
+            )
+        } else if let Some(fields) = raw.as_array() {
+            if fields.len() < 3 {
+                continue;
+            }
+            (
+                to_i64(fields.first()),
+                buff_timestamp(fields.get(1)),
+                to_i64(fields.get(2)),
+                fields.get(3),
+            )
+        } else {
+            continue;
+        };
+        let (Some(id), Some(start), Some(duration)) = (id, start, duration) else {
+            continue;
+        };
+        if start <= 0 {
+            continue;
+        }
+        out.push(ActiveBuffRow {
+            id,
+            start,
+            duration,
+            values,
+        });
+    }
+    out
+}
+
+/// buffEndMicros returns when a buff expires, or None for a persistent buff.
+pub fn buff_end_micros(start: i64, duration: i64) -> Option<i64> {
+    if duration < 0 {
+        None
+    } else {
+        Some(start * 1_000_000 + duration * 1_000_000)
+    }
+}
+
+fn buff_timestamp(v: Option<&Val>) -> Option<i64> {
+    match v? {
+        Val::Array(a) => a.first().and_then(|x| to_i64(Some(x))),
+        Val::Object(m) => m.get("value").and_then(|x| to_i64(Some(x))),
+        other => to_i64(Some(other)),
+    }
 }

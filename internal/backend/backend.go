@@ -192,6 +192,8 @@ type AccountView struct {
 	Buffs           []ActiveBuff
 	Travel          *Travel
 	Attacking       bool
+	Stunned         bool
+	KnockedOut      bool
 	IdleSinceMicros int64
 }
 
