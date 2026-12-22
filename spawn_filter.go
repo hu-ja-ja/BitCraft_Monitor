@@ -3,7 +3,6 @@ package main
 import (
 	"slices"
 	"strconv"
-	"strings"
 
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
@@ -90,180 +89,53 @@ func (a *App) spawnFilterSettingRow() {
 		ui.Text(func() string { return a.spawnFilterSummaryText() }).Style(mutedStyle, s.NoWrap(true))
 		ui.Button(locales.SpawnFilterOpen).Style(textButtonStyle).OnClick(a.openSpawnFilter)
 	})
-	ui.Text(locales.SpawnFilterSharedHint).Style(mutedStyle)
 }
 
-func (a *App) openSpawnFilter() {
-	if a.spawnFilterWin != nil {
-		a.spawnFilterWin.Show()
-		a.spawnFilterWin.Focus()
-		return
+func (a *App) spawnFilterModel() filterWindowModel[bitcraft.SpawnItem] {
+	return filterWindowModel[bitcraft.SpawnItem]{
+		window:            func() *mygo.Window { return a.spawnFilterWin },
+		setWindow:         func(w *mygo.Window) { a.spawnFilterWin = w },
+		stateKey:          "spawn-filter",
+		windowTitle:       locales.SpawnFilterWindowTitle,
+		title:             locales.SpawnFilter,
+		summary:           a.spawnFilterSummaryText,
+		searchPlaceholder: locales.SpawnFilterSearchPlaceholder,
+		hint:              locales.SpawnFilterHint,
+		empty:             locales.SpawnFilterEmpty,
+		alertAll:          locales.SpawnFilterAlertAll,
+		silenceAll:        locales.SpawnFilterSilenceAll,
+		alerting:          locales.SpawnFilterAlerting,
+		silenced:          locales.SpawnFilterSilenced,
+		groupCount:        locales.SpawnFilterGroupCount,
+		query:             a.spawnFilterQuery,
+		items:             a.spawnFilterItems,
+		silencedList:      a.spawnSilencedPeek,
+		setSilenced:       a.setSpawnSilenced,
+		itemName:          func(it bitcraft.SpawnItem) string { return it.Name },
+		itemGroupName:     func(it bitcraft.SpawnItem) string { return it.GroupName },
+		itemTier:          func(it bitcraft.SpawnItem) int { return it.Tier },
+		itemGroup:         func(it bitcraft.SpawnItem) string { return it.Ref.Group },
 	}
-	win := mygo.NewWindow(mygo.WindowOptions{
-		Title:           locales.SpawnFilterWindowTitle(),
-		Width:           520,
-		Height:          680,
-		MinWidth:        420,
-		MinHeight:       420,
-		StateKey:        "spawn-filter",
-		BackgroundColor: "#0B0F14",
-		Content:         ui.View(a.spawnFilterView),
-	})
-	a.spawnFilterWin = win
-	win.OnClosed(func() {
-		if a.spawnFilterWin == win {
-			a.spawnFilterWin = nil
-		}
-		a.spawnFilterQuery.Set("")
-	})
-	win.Show()
-	win.Focus()
 }
 
-type spawnFilterRow struct {
-	key       string
-	header    bool
-	group     string
-	groupName string
-	alerting  int
-	total     int
-	item      bitcraft.SpawnItem
-	silenced  bool
-}
+func (a *App) openSpawnFilter() { openFilterWindow(a.spawnFilterModel()) }
+
+type spawnFilterRow = filterWindowRow[bitcraft.SpawnItem]
 
 func spawnFilterMatch(item bitcraft.SpawnItem, query string) bool {
-	if query == "" {
-		return true
-	}
-	if strings.Contains(strings.ToLower(item.Name), query) ||
-		strings.Contains(strings.ToLower(item.GroupName), query) {
-		return true
-	}
-	return item.Tier > 0 && strings.EqualFold("t"+strconv.Itoa(item.Tier), query)
+	return filterItemMatch(item.Name, item.GroupName, item.Tier, query)
 }
 
 func (a *App) spawnFilterRows() []spawnFilterRow {
-	items := a.spawnFilterItems()
-	if len(items) == 0 {
-		return nil
-	}
-	list := a.spawnSilenced.Get()
-	query := strings.ToLower(strings.TrimSpace(a.spawnFilterQuery.Get()))
-	var rows []spawnFilterRow
-	for i := 0; i < len(items); {
-		group := items[i].Ref.Group
-		j := i
-		for j < len(items) && items[j].Ref.Group == group {
-			j++
-		}
-		groupItems := items[i:j]
-		alerting, total := spawnFilterCounts(list, groupItems)
-		var matched []spawnFilterRow
-		for _, item := range groupItems {
-			if !spawnFilterMatch(item, query) {
-				continue
-			}
-			matched = append(matched, spawnFilterRow{
-				key:      item.Key(),
-				group:    group,
-				item:     item,
-				silenced: spawnFilterSilenced(list, item.Ref),
-			})
-		}
-		if len(matched) > 0 {
-			rows = append(rows, spawnFilterRow{
-				key:       "group:" + group,
-				header:    true,
-				group:     group,
-				groupName: groupItems[0].GroupName,
-				alerting:  alerting,
-				total:     total,
-			})
-			rows = append(rows, matched...)
-		}
-		i = j
-	}
-	return rows
+	return buildFilterWindowRows(a.spawnFilterModel())
 }
 
 func (a *App) spawnFilterView() {
-	ui.Current().SetTheme(appTheme())
-	ui.Current().SetTooltipStyle(tooltipStyle)
-	ui.Current().Root().Style(s.Background(cDark))
-	ui.Column().Style(
-		s.Width(s.Fill), s.Height(s.Fill),
-		s.Background(cDark), s.Font(fontUI), s.FontSize(12), s.TextColor(cText),
-	).Children(func() {
-		ui.Column().Style(
-			s.Gap(10), s.Padding(14),
-			s.BorderWidth(0, 0, 1, 0), s.BorderColor(cBorder),
-		).Children(func() {
-			ui.Row().Style(s.Align(s.Center), s.Gap(10)).Children(func() {
-				ui.Text(locales.SpawnFilter).Style(s.FontSize(14), s.FontWeight(s.Bold))
-				ui.Spacer()
-				ui.Text(func() string { return a.spawnFilterSummaryText() }).Style(monoStyle, s.NoWrap(true))
-			})
-			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-				ui.SearchField(a.spawnFilterQuery).
-					Placeholder(locales.SpawnFilterSearchPlaceholder()).
-					Label(locales.SpawnFilter()).
-					Style(s.Grow(1), s.Radius(0))
-				ui.Button(locales.SpawnFilterAlertAll).Style(textButtonStyle).OnClick(func() {
-					a.setSpawnSilenced(setAllSpawnsSilenced(a.spawnSilencedPeek(), a.spawnFilterItems(), false))
-				})
-				ui.Button(locales.SpawnFilterSilenceAll).Style(textButtonStyle).OnClick(func() {
-					a.setSpawnSilenced(setAllSpawnsSilenced(a.spawnSilencedPeek(), a.spawnFilterItems(), true))
-				})
-			})
-			ui.Text(locales.SpawnFilterHint).Style(mutedStyle)
-		})
-		ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.Padding(12)).Children(func() {
-			ui.Show(func() bool { return len(a.spawnFilterRows()) == 0 }, func() {
-				ui.Text(locales.SpawnFilterEmpty).Style(faintStyle)
-			})
-			ui.For(func() []spawnFilterRow { return a.spawnFilterRows() },
-				func(r spawnFilterRow) string { return r.key },
-				func(r spawnFilterRow) { a.spawnFilterRow(r) })
-		})
-	})
+	filterWindowView(a.spawnFilterModel())
 }
 
 func (a *App) spawnFilterRow(r spawnFilterRow) {
-	if r.header {
-		group := r.group
-		ui.Row().Style(
-			s.Width(s.Fill), s.Gap(8), s.Align(s.Center),
-			s.PaddingTop(12), s.PaddingBottom(4), s.BorderWidth(0, 0, 1, 0), s.BorderColor(cBorder),
-		).Children(func() {
-			ui.Text(r.groupName).Style(s.FontWeight(s.Bold), s.TextColor(cAccent), s.Grow(1))
-			ui.Text(locales.SpawnFilterGroupCount(strconv.Itoa(r.alerting), strconv.Itoa(r.total))).Style(mutedStyle, s.NoWrap(true))
-			ui.Button(locales.SpawnFilterAlertAll).Style(textButtonStyle).OnClick(func() {
-				a.setSpawnSilenced(setSpawnGroupSilenced(a.spawnSilencedPeek(), a.spawnFilterItems(), group, false))
-			})
-			ui.Button(locales.SpawnFilterSilenceAll).Style(textButtonStyle).OnClick(func() {
-				a.setSpawnSilenced(setSpawnGroupSilenced(a.spawnSilencedPeek(), a.spawnFilterItems(), group, true))
-			})
-		})
-		return
-	}
-	item := r.item
-	silenced := r.silenced
-	ui.Row().Style(
-		s.Width(s.Fill), s.MinHeight(30), s.Gap(8), s.Align(s.Center),
-		s.Padding(2, 6), s.Cursor(s.CursorPointer), s.Hover(s.Background(cHover)),
-	).OnClick(func() {
-		a.setSpawnSilenced(setSpawnItemSilenced(a.spawnSilencedPeek(), a.spawnFilterItems(), item, !silenced))
-	}).Children(func() {
-		spawnTierBadge(item.Tier)
-		ui.Text(item.Name).Style(s.Grow(1), s.SingleLine(true))
-		ui.Text(func() string {
-			if silenced {
-				return locales.SpawnFilterSilenced()
-			}
-			return locales.SpawnFilterAlerting()
-		}).Style(mutedStyle, s.NoWrap(true))
-		filterSwitch(!silenced)
-	})
+	filterWindowRowUI(a.spawnFilterModel(), r)
 }
 
 // spawnTierColors are Brico's dark-mode tier background colors (tier 0 is

@@ -594,6 +594,15 @@ func buildStatic(c *backend.Catalog) *Static {
 	for _, e := range c.SpawnGroupLabels {
 		s.SpawnGroupLabels[e.Key] = e.Name
 	}
+	for _, e := range c.PlaceableGroupLabels {
+		s.PlaceableGroupLabels[e.Key] = e.Name
+	}
+	for _, id := range c.PlaceableFinal {
+		s.PlaceableFinal[id] = true
+	}
+	for _, e := range c.PlaceableCare {
+		s.PlaceableCare[int(e.ID)] = int(e.Value)
+	}
 	return s
 }
 

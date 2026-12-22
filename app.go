@@ -59,25 +59,28 @@ type App struct {
 	buffFadeSeq        int
 	buffTipAlpha       float64
 
-	notifyStamina       *ui.Signal[bool]
-	notifyStaminaMinUse *ui.Signal[float64]
-	notifyHealth        *ui.Signal[bool]
-	notifyHealthMinLoss *ui.Signal[float64]
-	notifySatiation     *ui.Signal[bool]
-	notifySatiationMin  *ui.Signal[float64]
-	notifyPassive       *ui.Signal[bool]
-	notifyPlaceable     *ui.Signal[bool]
-	notifyActive        *ui.Signal[bool]
-	notifyTravel        *ui.Signal[bool]
-	notifyBuffs         *ui.Signal[bool]
-	buffSilenced        *ui.Signal[[]string]
-	buffFilterQuery     *ui.Signal[string]
-	notifyIdle          *ui.Signal[bool]
-	notifyIdleSeconds   *ui.Signal[int]
-	notifySpawns        *ui.Signal[bool]
-	spawnSilenced       *ui.Signal[[]string]
-	spawnFilterQuery    *ui.Signal[string]
-	notifyFocus         *ui.Signal[bool]
+	notifyStamina        *ui.Signal[bool]
+	notifyStaminaMinUse  *ui.Signal[float64]
+	notifyHealth         *ui.Signal[bool]
+	notifyHealthMinLoss  *ui.Signal[float64]
+	notifySatiation      *ui.Signal[bool]
+	notifySatiationMin   *ui.Signal[float64]
+	notifyPassive        *ui.Signal[bool]
+	notifyPlaceable      *ui.Signal[bool]
+	placeableSilenced    *ui.Signal[[]string]
+	placeableFilterQuery *ui.Signal[string]
+	notifyActive         *ui.Signal[bool]
+	notifyTravel         *ui.Signal[bool]
+	notifyBuffs          *ui.Signal[bool]
+	buffSilenced         *ui.Signal[[]string]
+	buffFilterQuery      *ui.Signal[string]
+	notifyIdle           *ui.Signal[bool]
+	notifyIdleSeconds    *ui.Signal[int]
+	notifyCooldown       *ui.Signal[int]
+	notifySpawns         *ui.Signal[bool]
+	spawnSilenced        *ui.Signal[[]string]
+	spawnFilterQuery     *ui.Signal[string]
+	notifyFocus          *ui.Signal[bool]
 
 	windowKeys    map[uint64]*ui.Signal[string]
 	accountPrefs  map[uint64]*accountSignals
@@ -92,13 +95,14 @@ type App struct {
 	searched      *ui.Signal[bool]
 	searchSeq     atomic.Int64
 
-	overlay          *mygo.Window
-	settingsWin      *mygo.Window
-	licensesWin      *mygo.Window
-	notifyHistoryWin *mygo.Window
-	spawnFilterWin   *mygo.Window
-	buffFilterWin    *mygo.Window
-	tray             *mygo.Tray
+	overlay            *mygo.Window
+	settingsWin        *mygo.Window
+	licensesWin        *mygo.Window
+	notifyHistoryWin   *mygo.Window
+	spawnFilterWin     *mygo.Window
+	buffFilterWin      *mygo.Window
+	placeableFilterWin *mygo.Window
+	tray               *mygo.Tray
 
 	overlayCtx       *ui.Context
 	menuWin          *mygo.Window
@@ -126,6 +130,7 @@ type App struct {
 	satiationAlerted map[uint64]bool
 	notifyMu         sync.Mutex
 	notifySeq        uint64
+	notifyLast       map[string]time.Time
 	recentNotify     map[uint64][]recentNotify
 	badgeOn          map[uint64]bool
 	notifyTick       *ui.Signal[int]
@@ -134,8 +139,9 @@ type App struct {
 	historyHeight    int
 	historyStatic    *ui.Signal[*bitcraft.Static]
 
-	deferredMu     sync.Mutex
-	deferredSpawns []deferredSpawn
+	deferredMu         sync.Mutex
+	deferredSpawns     []deferredSpawn
+	deferredPlaceables []deferredSpawn
 }
 
 func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
@@ -184,29 +190,32 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 		gameLocale:         ui.NewSignal(c.GameLocale),
 		buffTip:            ui.NewSignalFunc(buffTip{}, nil),
 
-		notifyStamina:       ui.NewSignal(c.Notifications.Stamina),
-		notifyStaminaMinUse: ui.NewSignal(c.Notifications.StaminaMinUse),
-		notifyHealth:        ui.NewSignal(c.Notifications.Health),
-		notifyHealthMinLoss: ui.NewSignal(c.Notifications.HealthMinLoss),
-		notifySatiation:     ui.NewSignal(c.Notifications.Satiation),
-		notifySatiationMin:  ui.NewSignal(c.Notifications.SatiationThreshold),
-		notifyPassive:       ui.NewSignal(c.Notifications.Passive),
-		notifyPlaceable:     ui.NewSignal(c.Notifications.Placeable),
-		notifyActive:        ui.NewSignal(c.Notifications.Active),
-		notifyTravel:        ui.NewSignal(c.Notifications.Travel),
-		notifyBuffs:         ui.NewSignal(c.Notifications.Buffs),
-		buffSilenced:        ui.NewSignalFunc(append([]string(nil), c.Notifications.SilencedBuffs...), nil),
-		buffFilterQuery:     ui.NewSignal(""),
-		notifyIdle:          ui.NewSignal(c.Notifications.Idle),
-		notifyIdleSeconds:   ui.NewSignal(c.Notifications.IdleSeconds),
-		notifySpawns:        ui.NewSignal(c.Notifications.Spawns),
-		spawnSilenced:       ui.NewSignalFunc(append([]string(nil), c.Notifications.SilencedSpawns...), nil),
-		spawnFilterQuery:    ui.NewSignal(""),
-		notifyFocus:         ui.NewSignal(c.Notifications.FocusGame),
-		windowKeys:          map[uint64]*ui.Signal[string]{},
-		accountPrefs:        map[uint64]*accountSignals{},
-		accountDrag:         ui.NewSignal(accountDragState{}),
-		accountRowEls:       map[uint64]ui.Element{},
+		notifyStamina:        ui.NewSignal(c.Notifications.Stamina),
+		notifyStaminaMinUse:  ui.NewSignal(c.Notifications.StaminaMinUse),
+		notifyHealth:         ui.NewSignal(c.Notifications.Health),
+		notifyHealthMinLoss:  ui.NewSignal(c.Notifications.HealthMinLoss),
+		notifySatiation:      ui.NewSignal(c.Notifications.Satiation),
+		notifySatiationMin:   ui.NewSignal(c.Notifications.SatiationThreshold),
+		notifyPassive:        ui.NewSignal(c.Notifications.Passive),
+		notifyPlaceable:      ui.NewSignal(c.Notifications.Placeable),
+		placeableSilenced:    ui.NewSignalFunc(append([]string(nil), c.Notifications.SilencedPlaceables...), nil),
+		placeableFilterQuery: ui.NewSignal(""),
+		notifyActive:         ui.NewSignal(c.Notifications.Active),
+		notifyTravel:         ui.NewSignal(c.Notifications.Travel),
+		notifyBuffs:          ui.NewSignal(c.Notifications.Buffs),
+		buffSilenced:         ui.NewSignalFunc(append([]string(nil), c.Notifications.SilencedBuffs...), nil),
+		buffFilterQuery:      ui.NewSignal(""),
+		notifyIdle:           ui.NewSignal(c.Notifications.Idle),
+		notifyIdleSeconds:    ui.NewSignal(c.Notifications.IdleSeconds),
+		notifyCooldown:       ui.NewSignal(c.Notifications.NotifyCooldownSeconds),
+		notifySpawns:         ui.NewSignal(c.Notifications.Spawns),
+		spawnSilenced:        ui.NewSignalFunc(append([]string(nil), c.Notifications.SilencedSpawns...), nil),
+		spawnFilterQuery:     ui.NewSignal(""),
+		notifyFocus:          ui.NewSignal(c.Notifications.FocusGame),
+		windowKeys:           map[uint64]*ui.Signal[string]{},
+		accountPrefs:         map[uint64]*accountSignals{},
+		accountDrag:          ui.NewSignal(accountDragState{}),
+		accountRowEls:        map[uint64]ui.Element{},
 
 		searchQuery:      ui.NewSignal(""),
 		searchResults:    ui.NewSignalFunc([]bitcraft.Player(nil), nil),
@@ -426,6 +435,9 @@ func (a *App) updateTitles() {
 	}
 	if a.buffFilterWin != nil {
 		a.buffFilterWin.SetTitle(locales.BuffFilterWindowTitle())
+	}
+	if a.placeableFilterWin != nil {
+		a.placeableFilterWin.SetTitle(locales.PlaceableFilterWindowTitle())
 	}
 	if a.tray != nil {
 		a.tray.SetToolTip(locales.AppTitle())

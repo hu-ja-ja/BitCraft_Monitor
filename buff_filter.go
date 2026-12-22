@@ -209,7 +209,6 @@ func (a *App) buffFilterSettingRow() {
 		ui.Text(func() string { return a.buffFilterSummaryText() }).Style(mutedStyle, s.NoWrap(true))
 		ui.Button(locales.BuffFilterOpen).Style(textButtonStyle).OnClick(a.openBuffFilter)
 	})
-	ui.Text(locales.BuffFilterSharedHint).Style(mutedStyle)
 }
 
 func (a *App) openBuffFilter() {

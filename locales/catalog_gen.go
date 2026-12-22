@@ -778,6 +778,42 @@ func (msgs Messages) NotifyPlaceableGoneBodyMany(name string, placeable string, 
 	return Catalog.Format(msgs.locale, "notifyPlaceableGoneBodyMany", map[string]any{"name": name, "placeable": placeable, "count": count})
 }
 
+// NotifyTameableCareTitle says "Animal needs care"
+// in the language the app shows.
+func NotifyTameableCareTitle() string {
+	return Catalog.Say("notifyTameableCareTitle", nil)
+}
+
+// NotifyTameableCareTitle says "Animal needs care"
+// in the language of msgs.
+func (msgs Messages) NotifyTameableCareTitle() string {
+	return Catalog.Format(msgs.locale, "notifyTameableCareTitle", nil)
+}
+
+// NotifyTameableCareBodyOne says "{name}: {placeable} needs care"
+// in the language the app shows.
+func NotifyTameableCareBodyOne(name string, placeable string) string {
+	return Catalog.Say("notifyTameableCareBodyOne", map[string]any{"name": name, "placeable": placeable})
+}
+
+// NotifyTameableCareBodyOne says "{name}: {placeable} needs care"
+// in the language of msgs.
+func (msgs Messages) NotifyTameableCareBodyOne(name string, placeable string) string {
+	return Catalog.Format(msgs.locale, "notifyTameableCareBodyOne", map[string]any{"name": name, "placeable": placeable})
+}
+
+// NotifyTameableCareBodyMany says "{name}: {placeable} needs care, {count, plural, one {# animal} other {# animals}}"
+// in the language the app shows.
+func NotifyTameableCareBodyMany(name string, placeable string, count int) string {
+	return Catalog.Say("notifyTameableCareBodyMany", map[string]any{"name": name, "placeable": placeable, "count": count})
+}
+
+// NotifyTameableCareBodyMany says "{name}: {placeable} needs care, {count, plural, one {# animal} other {# animals}}"
+// in the language of msgs.
+func (msgs Messages) NotifyTameableCareBodyMany(name string, placeable string, count int) string {
+	return Catalog.Format(msgs.locale, "notifyTameableCareBodyMany", map[string]any{"name": name, "placeable": placeable, "count": count})
+}
+
 // NotifyActiveTitle says "Action finished"
 // in the language the app shows.
 func NotifyActiveTitle() string {
@@ -1462,16 +1498,196 @@ func (msgs Messages) NotifyPassive() string {
 	return Catalog.Format(msgs.locale, "notifyPassive", nil)
 }
 
-// NotifyPlaceable says "Placeables finished or expired"
+// NotifyPlaceable says "Finished, expired or changed"
 // in the language the app shows.
 func NotifyPlaceable() string {
 	return Catalog.Say("notifyPlaceable", nil)
 }
 
-// NotifyPlaceable says "Placeables finished or expired"
+// NotifyPlaceable says "Finished, expired or changed"
 // in the language of msgs.
 func (msgs Messages) NotifyPlaceable() string {
 	return Catalog.Format(msgs.locale, "notifyPlaceable", nil)
+}
+
+// NotifyFiltersSection says "Notification filters"
+// in the language the app shows.
+func NotifyFiltersSection() string {
+	return Catalog.Say("notifyFiltersSection", nil)
+}
+
+// NotifyFiltersSection says "Notification filters"
+// in the language of msgs.
+func (msgs Messages) NotifyFiltersSection() string {
+	return Catalog.Format(msgs.locale, "notifyFiltersSection", nil)
+}
+
+// NotifyFiltersSharedHint says "Notification filters are shared by all accounts."
+// in the language the app shows.
+func NotifyFiltersSharedHint() string {
+	return Catalog.Say("notifyFiltersSharedHint", nil)
+}
+
+// NotifyFiltersSharedHint says "Notification filters are shared by all accounts."
+// in the language of msgs.
+func (msgs Messages) NotifyFiltersSharedHint() string {
+	return Catalog.Format(msgs.locale, "notifyFiltersSharedHint", nil)
+}
+
+// NotifyPlaceablesSection says "Placeables"
+// in the language the app shows.
+func NotifyPlaceablesSection() string {
+	return Catalog.Say("notifyPlaceablesSection", nil)
+}
+
+// NotifyPlaceablesSection says "Placeables"
+// in the language of msgs.
+func (msgs Messages) NotifyPlaceablesSection() string {
+	return Catalog.Format(msgs.locale, "notifyPlaceablesSection", nil)
+}
+
+// PlaceableFilter says "Placeable filter"
+// in the language the app shows.
+func PlaceableFilter() string {
+	return Catalog.Say("placeableFilter", nil)
+}
+
+// PlaceableFilter says "Placeable filter"
+// in the language of msgs.
+func (msgs Messages) PlaceableFilter() string {
+	return Catalog.Format(msgs.locale, "placeableFilter", nil)
+}
+
+// PlaceableFilterOpen says "Open"
+// in the language the app shows.
+func PlaceableFilterOpen() string {
+	return Catalog.Say("placeableFilterOpen", nil)
+}
+
+// PlaceableFilterOpen says "Open"
+// in the language of msgs.
+func (msgs Messages) PlaceableFilterOpen() string {
+	return Catalog.Format(msgs.locale, "placeableFilterOpen", nil)
+}
+
+// PlaceableFilterSummary says "{alerting} / {total} alerting"
+// in the language the app shows.
+func PlaceableFilterSummary(alerting string, total string) string {
+	return Catalog.Say("placeableFilterSummary", map[string]any{"alerting": alerting, "total": total})
+}
+
+// PlaceableFilterSummary says "{alerting} / {total} alerting"
+// in the language of msgs.
+func (msgs Messages) PlaceableFilterSummary(alerting string, total string) string {
+	return Catalog.Format(msgs.locale, "placeableFilterSummary", map[string]any{"alerting": alerting, "total": total})
+}
+
+// PlaceableFilterGroupCount says "{alerting} / {total} alerting"
+// in the language the app shows.
+func PlaceableFilterGroupCount(alerting string, total string) string {
+	return Catalog.Say("placeableFilterGroupCount", map[string]any{"alerting": alerting, "total": total})
+}
+
+// PlaceableFilterGroupCount says "{alerting} / {total} alerting"
+// in the language of msgs.
+func (msgs Messages) PlaceableFilterGroupCount(alerting string, total string) string {
+	return Catalog.Format(msgs.locale, "placeableFilterGroupCount", map[string]any{"alerting": alerting, "total": total})
+}
+
+// PlaceableFilterWindowTitle says "Placeable filter - BitCraft Monitor"
+// in the language the app shows.
+func PlaceableFilterWindowTitle() string {
+	return Catalog.Say("placeableFilterWindowTitle", nil)
+}
+
+// PlaceableFilterWindowTitle says "Placeable filter - BitCraft Monitor"
+// in the language of msgs.
+func (msgs Messages) PlaceableFilterWindowTitle() string {
+	return Catalog.Format(msgs.locale, "placeableFilterWindowTitle", nil)
+}
+
+// PlaceableFilterSearchPlaceholder says "Search placeables"
+// in the language the app shows.
+func PlaceableFilterSearchPlaceholder() string {
+	return Catalog.Say("placeableFilterSearchPlaceholder", nil)
+}
+
+// PlaceableFilterSearchPlaceholder says "Search placeables"
+// in the language of msgs.
+func (msgs Messages) PlaceableFilterSearchPlaceholder() string {
+	return Catalog.Format(msgs.locale, "placeableFilterSearchPlaceholder", nil)
+}
+
+// PlaceableFilterHint says "Click a row to toggle its notification."
+// in the language the app shows.
+func PlaceableFilterHint() string {
+	return Catalog.Say("placeableFilterHint", nil)
+}
+
+// PlaceableFilterHint says "Click a row to toggle its notification."
+// in the language of msgs.
+func (msgs Messages) PlaceableFilterHint() string {
+	return Catalog.Format(msgs.locale, "placeableFilterHint", nil)
+}
+
+// PlaceableFilterEmpty says "No placeables match."
+// in the language the app shows.
+func PlaceableFilterEmpty() string {
+	return Catalog.Say("placeableFilterEmpty", nil)
+}
+
+// PlaceableFilterEmpty says "No placeables match."
+// in the language of msgs.
+func (msgs Messages) PlaceableFilterEmpty() string {
+	return Catalog.Format(msgs.locale, "placeableFilterEmpty", nil)
+}
+
+// PlaceableFilterAlertAll says "Alert all"
+// in the language the app shows.
+func PlaceableFilterAlertAll() string {
+	return Catalog.Say("placeableFilterAlertAll", nil)
+}
+
+// PlaceableFilterAlertAll says "Alert all"
+// in the language of msgs.
+func (msgs Messages) PlaceableFilterAlertAll() string {
+	return Catalog.Format(msgs.locale, "placeableFilterAlertAll", nil)
+}
+
+// PlaceableFilterSilenceAll says "Silence all"
+// in the language the app shows.
+func PlaceableFilterSilenceAll() string {
+	return Catalog.Say("placeableFilterSilenceAll", nil)
+}
+
+// PlaceableFilterSilenceAll says "Silence all"
+// in the language of msgs.
+func (msgs Messages) PlaceableFilterSilenceAll() string {
+	return Catalog.Format(msgs.locale, "placeableFilterSilenceAll", nil)
+}
+
+// PlaceableFilterAlerting says "Alerting"
+// in the language the app shows.
+func PlaceableFilterAlerting() string {
+	return Catalog.Say("placeableFilterAlerting", nil)
+}
+
+// PlaceableFilterAlerting says "Alerting"
+// in the language of msgs.
+func (msgs Messages) PlaceableFilterAlerting() string {
+	return Catalog.Format(msgs.locale, "placeableFilterAlerting", nil)
+}
+
+// PlaceableFilterSilenced says "Silenced"
+// in the language the app shows.
+func PlaceableFilterSilenced() string {
+	return Catalog.Say("placeableFilterSilenced", nil)
+}
+
+// PlaceableFilterSilenced says "Silenced"
+// in the language of msgs.
+func (msgs Messages) PlaceableFilterSilenced() string {
+	return Catalog.Format(msgs.locale, "placeableFilterSilenced", nil)
 }
 
 // NotifyActive says "Action finished"
@@ -1652,18 +1868,6 @@ func BuffFilterGroupCount(alerting string, total string) string {
 // in the language of msgs.
 func (msgs Messages) BuffFilterGroupCount(alerting string, total string) string {
 	return Catalog.Format(msgs.locale, "buffFilterGroupCount", map[string]any{"alerting": alerting, "total": total})
-}
-
-// BuffFilterSharedHint says "The buff filter is shared by all accounts."
-// in the language the app shows.
-func BuffFilterSharedHint() string {
-	return Catalog.Say("buffFilterSharedHint", nil)
-}
-
-// BuffFilterSharedHint says "The buff filter is shared by all accounts."
-// in the language of msgs.
-func (msgs Messages) BuffFilterSharedHint() string {
-	return Catalog.Format(msgs.locale, "buffFilterSharedHint", nil)
 }
 
 // BuffFilterWindowTitle says "Buff filter - BitCraft Monitor"
@@ -2278,18 +2482,6 @@ func (msgs Messages) SpawnFilterGroupCount(alerting string, total string) string
 	return Catalog.Format(msgs.locale, "spawnFilterGroupCount", map[string]any{"alerting": alerting, "total": total})
 }
 
-// SpawnFilterSharedHint says "The spawn filter is shared by all accounts."
-// in the language the app shows.
-func SpawnFilterSharedHint() string {
-	return Catalog.Say("spawnFilterSharedHint", nil)
-}
-
-// SpawnFilterSharedHint says "The spawn filter is shared by all accounts."
-// in the language of msgs.
-func (msgs Messages) SpawnFilterSharedHint() string {
-	return Catalog.Format(msgs.locale, "spawnFilterSharedHint", nil)
-}
-
 // SpawnFilterWindowTitle says "Spawn filter - BitCraft Monitor"
 // in the language the app shows.
 func SpawnFilterWindowTitle() string {
@@ -2396,6 +2588,42 @@ func SpawnFilterSilenced() string {
 // in the language of msgs.
 func (msgs Messages) SpawnFilterSilenced() string {
 	return Catalog.Format(msgs.locale, "spawnFilterSilenced", nil)
+}
+
+// NotifyCooldown says "Repeat notification suppression"
+// in the language the app shows.
+func NotifyCooldown() string {
+	return Catalog.Say("notifyCooldown", nil)
+}
+
+// NotifyCooldown says "Repeat notification suppression"
+// in the language of msgs.
+func (msgs Messages) NotifyCooldown() string {
+	return Catalog.Format(msgs.locale, "notifyCooldown", nil)
+}
+
+// NotifyCooldownSeconds says "Suppression time"
+// in the language the app shows.
+func NotifyCooldownSeconds() string {
+	return Catalog.Say("notifyCooldownSeconds", nil)
+}
+
+// NotifyCooldownSeconds says "Suppression time"
+// in the language of msgs.
+func (msgs Messages) NotifyCooldownSeconds() string {
+	return Catalog.Format(msgs.locale, "notifyCooldownSeconds", nil)
+}
+
+// NotifyCooldownHint says "The same notification is not shown again within this many seconds. 0 disables suppression."
+// in the language the app shows.
+func NotifyCooldownHint() string {
+	return Catalog.Say("notifyCooldownHint", nil)
+}
+
+// NotifyCooldownHint says "The same notification is not shown again within this many seconds. 0 disables suppression."
+// in the language of msgs.
+func (msgs Messages) NotifyCooldownHint() string {
+	return Catalog.Format(msgs.locale, "notifyCooldownHint", nil)
 }
 
 // SecondsUnit says "s"

@@ -268,8 +268,8 @@ func compareSpawnItems(a, b SpawnItem) int {
 // spawnGroupOrder lays out the filter by related gathering sources:
 // mining, forestry, foraging/world spawns, fishing and taming.
 var spawnGroupOrder = []string{
-	"Geode", "Magnetic Rock", "Ore",
-	"Tree Stash", "Tree Seed", "Rare Tree Drop",
+	"Geode", "Magnetic Rock",
+	"Tree Stash", "Tree Seed",
 	spawnGroupGypsite, spawnGroupMudHole,
 	"Trophy Fish", "Ocean Fishing Fish",
 }
@@ -279,10 +279,12 @@ var spawnGroupOrder = []string{
 // Uncharted Islands (Beach Sand forageables and treasure) that no longer
 // spawn in the live game.
 var retiredSpawnGroups = map[string]bool{
-	"Summer Shell": true,
-	"Forageable":   true,
-	"Treasure":     true,
-	"Wild Equous":  true,
+	"Summer Shell":   true,
+	"Forageable":     true,
+	"Treasure":       true,
+	"Wild Equous":    true,
+	"Ore":            true,
+	"Rare Tree Drop": true,
 }
 
 // spawnPlaceable reports whether id is a live, alertable extraction spawn.

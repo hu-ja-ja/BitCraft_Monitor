@@ -820,6 +820,8 @@ impl Hub {
             dst.fetched_at = now_micros();
             dst.schema_sig = sig.to_string();
             dst.part_sigs.insert(part.name.to_string(), sig.to_string());
+            dst.part_versions
+                .insert(part.name.to_string(), part.version);
             dst.parts.insert(part.name.to_string(), dst.fetched_at);
         }
         let complete = static_complete(&base);
@@ -1403,6 +1405,7 @@ mod tests {
         s.placeable_tags.insert(1, "T".into());
         s.placeable_tiers.insert(1, 1);
         s.placeable_growth.insert(1, true);
+        s.placeable_placed.insert(1);
         s
     }
 
@@ -1460,6 +1463,8 @@ mod tests {
         assert_eq!(cached.items.get(&1).map(String::as_str), Some("A"));
         assert_eq!(cached.buildings.get(&1).map(String::as_str), Some("B"));
         assert!(cached.parts.contains_key("places"));
+        let places = STATIC_PARTS.iter().find(|p| p.name == "places").unwrap();
+        assert_eq!(cached.part_versions.get("places"), Some(&places.version));
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

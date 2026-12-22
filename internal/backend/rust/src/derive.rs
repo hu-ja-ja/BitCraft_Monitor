@@ -839,6 +839,18 @@ pub fn detect_events(
     now: i64,
 ) -> Vec<Event> {
     let placeable_rows = placeable_rows_of(changes);
+    let mut inserted_placeables: Vec<InsertedPlaceable> = changes
+        .iter()
+        .filter(|ch| ch.table == "placeable_state" && ch.before.is_none())
+        .filter_map(|ch| {
+            let row = ch.after.as_ref()?;
+            Some(InsertedPlaceable {
+                owner: row_u64(row, "owner_entity_id").unwrap_or(0),
+                placeable_id: row_i64(row, "placeable_id").unwrap_or(0),
+                used: false,
+            })
+        })
+        .collect();
     let mut passive: HashMap<(u64, i64), PassiveCandidate> = HashMap::new();
     let mut placeables: HashMap<(u64, i64), i64> = HashMap::new();
     let mut grown: HashSet<u64> = HashSet::new();
@@ -849,6 +861,7 @@ pub fn detect_events(
         now,
         changes,
         placeable_rows: &placeable_rows,
+        inserted_placeables: &mut inserted_placeables,
         events: Vec::new(),
     };
     for ch in changes {
@@ -902,6 +915,12 @@ struct PassiveCandidate {
     recipe: i64,
 }
 
+struct InsertedPlaceable {
+    owner: u64,
+    placeable_id: i64,
+    used: bool,
+}
+
 struct EventCtx<'a> {
     st: &'a mut Store,
     static_data: Option<&'a StaticData>,
@@ -909,6 +928,7 @@ struct EventCtx<'a> {
     now: i64,
     changes: &'a [Change],
     placeable_rows: &'a HashMap<u64, Row>,
+    inserted_placeables: &'a mut Vec<InsertedPlaceable>,
     events: Vec<Event>,
 }
 
@@ -1100,8 +1120,28 @@ impl<'a> EventCtx<'a> {
             return;
         }
         grown.insert(entity_id);
-        let placeable_id = row_i64(row, "placeable_id").unwrap_or(0);
+        let source_id = row_i64(row, "placeable_id").unwrap_or(0);
+        let placeable_id = self.growth_outcome_id(owner, source_id);
         *placeables.entry((owner, placeable_id)).or_insert(0) += 1;
+    }
+
+    // growth_outcome_id finds the placeable spawned as this growth timer's
+    // outcome in the same transaction. Expiry outcomes keep the old id.
+    fn growth_outcome_id(&mut self, owner: u64, source_id: i64) -> i64 {
+        let Some(targets) = self
+            .static_data
+            .and_then(|s| s.placeable_growth_transforms.get(&source_id))
+        else {
+            return source_id;
+        };
+        for inserted in self.inserted_placeables.iter_mut() {
+            if !inserted.used && inserted.owner == owner && targets.contains(&inserted.placeable_id)
+            {
+                inserted.used = true;
+                return inserted.placeable_id;
+            }
+        }
+        source_id
     }
 
     fn progressive(&mut self, ch: &Change) {
@@ -2346,6 +2386,80 @@ mod event_tests {
             .find(|e| e.spawn.id == 1829010548)
             .expect("mud hole");
         assert_eq!(mud.spawn.group, "mud_hole");
+    }
+
+    #[test]
+    fn placeable_growth_reports_spawned_outcome() {
+        let mut static_data = StaticData::new();
+        static_data
+            .placeable_growth_transforms
+            .insert(700, vec![701]);
+        let mut st = Store::new();
+        st.Replace(&snapshot(
+            vec![
+                (
+                    "placeable_state",
+                    vec![obj(&[
+                        ("entity_id", u(80)),
+                        ("owner_entity_id", u(1)),
+                        ("placeable_id", i(700)),
+                    ])],
+                ),
+                (
+                    "placeable_growth_timer",
+                    vec![obj(&[
+                        ("scheduled_id", u(81)),
+                        ("entity_id", u(80)),
+                        ("scheduled_at", Val::Array(vec![i(1), ts(1_000_000)])),
+                    ])],
+                ),
+            ],
+            500_000,
+        ));
+        let batch = Batch {
+            tables: vec![
+                TableUpdate {
+                    table: "placeable_state".into(),
+                    inserts: vec![std::sync::Arc::new(obj(&[
+                        ("entity_id", u(90)),
+                        ("owner_entity_id", u(1)),
+                        ("placeable_id", i(701)),
+                    ]))],
+                    deletes: vec![std::sync::Arc::new(obj(&[
+                        ("entity_id", u(80)),
+                        ("owner_entity_id", u(1)),
+                        ("placeable_id", i(700)),
+                    ]))],
+                    events: vec![],
+                },
+                TableUpdate {
+                    table: "placeable_growth_timer".into(),
+                    inserts: vec![],
+                    deletes: vec![std::sync::Arc::new(obj(&[
+                        ("scheduled_id", u(81)),
+                        ("entity_id", u(80)),
+                        ("scheduled_at", Val::Array(vec![i(1), ts(1_000_000)])),
+                    ]))],
+                    events: vec![],
+                },
+            ],
+            at_micros: 2_000_000,
+        };
+        let changes = st.Apply(&batch);
+        let events = detect_events(
+            &changes,
+            &mut st,
+            Some(&static_data),
+            &tracked(&[1]),
+            2_000_000,
+        );
+        let grown = events
+            .iter()
+            .find(|e| e.kind == EventKind::EventPlaceableGrown)
+            .expect("grown");
+        assert_eq!(grown.account_id, 1);
+        assert_eq!(grown.placeable_id, 701);
+        assert_eq!(grown.count, 1);
     }
 
     fn idle_f(n: f64) -> Val {

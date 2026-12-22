@@ -294,22 +294,30 @@ type StringName struct {
 // Catalog is the localized game-data view the UI uses for names, filters and
 // history rendering.
 type Catalog struct {
-	Recipes          []Recipe
-	Items            []IDName
-	Cargo            []IDName
-	Buildings        []IDName
-	Placeables       []IDName
-	PlaceableTags    []IDName
-	PlaceableTiers   []IDInt
-	SpawnPlaceables  []int
-	PlaceableGrowth  []IDBool
-	Resources        []Resource
-	Buffs            []Buff
-	StatNames        []IDName
-	Constructions    []Construction
-	Terraforms       []IDInt
-	BuffGroupNames   []StringName
-	SpawnGroupLabels []StringName
+	Recipes         []Recipe
+	Items           []IDName
+	Cargo           []IDName
+	Buildings       []IDName
+	Placeables      []IDName
+	PlaceableTags   []IDName
+	PlaceableTiers  []IDInt
+	SpawnPlaceables []int
+	PlaceableGrowth []IDBool
+	// PlaceableFinal lists the completed placeable descriptors; intermediate
+	// forms that turn into another placeable when grown or interacted with
+	// are left out.
+	PlaceableFinal []int
+	// PlaceableCare lists tameable-animal care states with their lifecycle
+	// rank (1=hungry, 2=thirsty, 3=sick).
+	PlaceableCare        []IDInt
+	Resources            []Resource
+	Buffs                []Buff
+	StatNames            []IDName
+	Constructions        []Construction
+	Terraforms           []IDInt
+	BuffGroupNames       []StringName
+	SpawnGroupLabels     []StringName
+	PlaceableGroupLabels []StringName
 }
 
 // Backend is the monitor backend.

@@ -86,6 +86,7 @@ pub struct StaticData {
     pub schema_sig: String,
     pub parts: HashMap<String, i64>,
     pub part_sigs: HashMap<String, String>,
+    pub part_versions: HashMap<String, u32>,
     pub recipes: HashMap<i64, Recipe>,
     pub items: HashMap<i64, String>,
     pub cargo: HashMap<i64, String>,
@@ -93,6 +94,7 @@ pub struct StaticData {
     pub placeables: HashMap<i64, String>,
     pub placeable_tags: HashMap<i64, String>,
     pub placeable_tiers: HashMap<i64, i64>,
+    pub placeable_placed: HashSet<i64>,
     pub spawn_placeables: HashSet<i64>,
     pub placeable_growth: HashMap<i64, bool>,
     pub resources: HashMap<i64, ResourceInfo>,
@@ -103,6 +105,13 @@ pub struct StaticData {
     pub terraforms: HashMap<i64, i64>,
     pub buff_group_names: HashMap<String, String>,
     pub spawn_group_labels: HashMap<String, String>,
+    pub placeable_group_labels: HashMap<String, String>,
+    // placeable_growth_transforms and placeable_interaction_transforms map a
+    // placeable descriptor to the other placeables it can become when it
+    // finishes growing or is interacted with.
+    pub placeable_growth_transforms: HashMap<i64, Vec<i64>>,
+    pub placeable_interaction_transforms: HashMap<i64, Vec<i64>>,
+    pub placeable_interaction_verbs: HashMap<i64, String>,
 }
 
 pub const BUFF_CATEGORIES: [&str; 7] = [
@@ -436,13 +445,138 @@ pub fn spawn_label_sources(group: &str) -> Option<&'static str> {
 pub fn retired_spawn_group(group: &str) -> bool {
     matches!(
         group,
-        "Summer Shell" | "Forageable" | "Treasure" | "Wild Equous"
+        "Summer Shell" | "Forageable" | "Treasure" | "Wild Equous" | "Ore" | "Rare Tree Drop"
     )
 }
 
 impl StaticData {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    // record_placeable_transition remembers that source turns into another
+    // placeable descriptor; self and zero targets do not count.
+    pub fn record_placeable_transition(
+        map: &mut HashMap<i64, Vec<i64>>,
+        source: i64,
+        targets: &[i64],
+    ) {
+        let mut valid: Vec<i64> = targets
+            .iter()
+            .copied()
+            .filter(|&target| target != 0 && target != source)
+            .collect();
+        if valid.is_empty() {
+            return;
+        }
+        let list = map.entry(source).or_default();
+        for target in valid.drain(..) {
+            if !list.contains(&target) {
+                list.push(target);
+            }
+        }
+    }
+
+    // final_placeable_ids returns the descriptors that are completed forms.
+    // Sources of a transition are intermediate states, so only terminal
+    // descriptors stay. Repeatable placeables cycle back on interaction and
+    // never reach a terminal; their completed form is the growth outcome.
+    pub fn final_placeable_ids(&self) -> HashSet<i64> {
+        let mut outgoing: HashMap<i64, Vec<i64>> = HashMap::new();
+        for (source, targets) in self
+            .placeable_growth_transforms
+            .iter()
+            .chain(self.placeable_interaction_transforms.iter())
+        {
+            outgoing
+                .entry(*source)
+                .or_default()
+                .extend(targets.iter().copied());
+        }
+        let mut reverse: HashMap<i64, Vec<i64>> = HashMap::new();
+        let mut incoming: HashSet<i64> = HashSet::new();
+        for (source, targets) in &outgoing {
+            for target in targets {
+                reverse.entry(*target).or_default().push(*source);
+                incoming.insert(*target);
+            }
+        }
+        let reachable = |id: &i64| {
+            self.placeable_placed.contains(id)
+                || self.spawn_placeables.contains(id)
+                || self.placeable_growth_transforms.contains_key(id)
+                || incoming.contains(id)
+        };
+        let mut reaches_terminal: HashSet<i64> = self
+            .placeables
+            .keys()
+            .copied()
+            .filter(|id| outgoing.get(id).is_none_or(|list| list.is_empty()))
+            .collect();
+        let mut queue: Vec<i64> = reaches_terminal.iter().copied().collect();
+        while let Some(id) = queue.pop() {
+            if let Some(prev) = reverse.get(&id) {
+                for &source in prev {
+                    if self.placeables.contains_key(&source) && reaches_terminal.insert(source) {
+                        queue.push(source);
+                    }
+                }
+            }
+        }
+        let growth_targets: HashSet<i64> = self
+            .placeable_growth_transforms
+            .values()
+            .flatten()
+            .copied()
+            .collect();
+        self.placeables
+            .keys()
+            .copied()
+            .filter(|id| {
+                if !reachable(id) {
+                    return false;
+                }
+                let terminal = outgoing.get(id).is_none_or(|list| list.is_empty());
+                if terminal {
+                    return true;
+                }
+                if reaches_terminal.contains(id) {
+                    return false;
+                }
+                growth_targets.contains(id)
+            })
+            .collect()
+    }
+
+    // care_placeable_ranks returns the tameable-animal states that need care
+    // (hungry, thirsty or sick) in lifecycle order. Higher ranks mean later
+    // states; normal completed animals sort after care states.
+    pub fn care_placeable_ranks(&self) -> Vec<(i64, i64)> {
+        let mut out: Vec<(i64, i64)> = self
+            .placeables
+            .keys()
+            .copied()
+            .filter(|id| {
+                self.placeable_tags.get(id).map(String::as_str) == Some("Tameable Animal")
+                    && self.placeable_interaction_transforms.contains_key(id)
+            })
+            .map(|id| {
+                let rank = match self
+                    .placeable_interaction_verbs
+                    .get(&id)
+                    .map(String::as_str)
+                    .unwrap_or("")
+                {
+                    "Feed" => 1,
+                    "Give Water" => 2,
+                    "Give Medicine" => 3,
+                    _ => 4,
+                };
+                (id, rank)
+            })
+            .collect();
+        out.sort_unstable();
+        out
     }
 
     pub fn recipe(&self, id: i64) -> Option<&Recipe> {
@@ -577,6 +711,11 @@ impl StaticData {
     pub fn localized(&self, tr: &dyn Fn(&str) -> String) -> StaticData {
         let mut out = self.clone();
         out.spawn_group_labels = self.localized_spawn_labels(tr);
+        out.placeable_group_labels = self
+            .placeable_tags
+            .values()
+            .map(|tag| (tag.clone(), tr(tag)))
+            .collect();
         for r in out.recipes.values_mut() {
             r.name = tr(&r.name);
         }
@@ -972,13 +1111,89 @@ pub fn parse_spawned_placeables(v: Option<&Val>) -> Vec<i64> {
     out
 }
 
-pub fn growth_replaces(v: Option<&Val>) -> bool {
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn care_placeable_ranks_follow_lifecycle_order() {
+        let mut s = StaticData::new();
+        s.placeables.insert(1, "Hungry Sagi Bird".into());
+        s.placeables.insert(2, "Thirsty Sagi Bird".into());
+        s.placeables.insert(3, "Sick Sagi Bird".into());
+        s.placeables.insert(4, "Growing Sagi Bird".into());
+        s.placeables.insert(5, "Trapped Nubi Goat".into());
+        for id in [1, 2, 3, 4] {
+            s.placeable_tags.insert(id, "Tameable Animal".into());
+        }
+        s.placeable_tags.insert(5, "Traps".into());
+        s.placeable_interaction_transforms.insert(1, vec![4]);
+        s.placeable_interaction_transforms.insert(2, vec![4]);
+        s.placeable_interaction_transforms.insert(3, vec![4]);
+        s.placeable_interaction_transforms.insert(5, vec![4]);
+        s.placeable_interaction_verbs.insert(1, "Feed".into());
+        s.placeable_interaction_verbs.insert(2, "Give Water".into());
+        s.placeable_interaction_verbs
+            .insert(3, "Give Medicine".into());
+        assert_eq!(s.care_placeable_ranks(), vec![(1, 1), (2, 2), (3, 3)]);
+    }
+
+    #[test]
+    fn final_placeable_ids_require_a_reachable_final_form() {
+        let mut s = StaticData::new();
+        for id in [10, 11, 12, 13] {
+            s.placeables.insert(id, format!("P{id}"));
+        }
+        s.placeable_growth_transforms.insert(10, vec![11]);
+        s.placeable_placed.insert(10);
+        // 11 is the terminal growth target; 12 is unreachable; 13 is a
+        // non-terminal intermediate state.
+        s.placeable_interaction_transforms.insert(13, vec![11]);
+        let finals = s.final_placeable_ids();
+        assert!(finals.contains(&11));
+        assert!(!finals.contains(&10));
+        assert!(!finals.contains(&12));
+        assert!(!finals.contains(&13));
+    }
+
+    #[test]
+    fn localized_placeable_group_labels_follow_translation() {
+        let mut s = StaticData::new();
+        s.placeable_tags.insert(1, "Farmed Crop".into());
+        s.placeable_tags.insert(2, "Forageable".into());
+        let tr = |text: &str| match text {
+            "Farmed Crop" => "栽培作物".to_string(),
+            "Forageable" => "採集物".to_string(),
+            other => other.to_string(),
+        };
+        let out = s.localized(&tr);
+        assert_eq!(
+            out.placeable_group_labels
+                .get("Farmed Crop")
+                .map(String::as_str),
+            Some("栽培作物")
+        );
+        assert_eq!(
+            out.placeable_group_labels
+                .get("Forageable")
+                .map(String::as_str),
+            Some("採集物")
+        );
+        assert_eq!(
+            out.placeable_tags.get(&1).map(String::as_str),
+            Some("Farmed Crop")
+        );
+    }
+}
+
+pub fn outcome_placeable_ids(v: Option<&Val>) -> Vec<i64> {
     let Some(payload) = option_value(v) else {
-        return false;
+        return Vec::new();
     };
     let Some(outcomes) = payload.as_array() else {
-        return false;
+        return Vec::new();
     };
+    let mut out = Vec::new();
     for raw in outcomes {
         let id = if let Some(obj) = raw.as_object() {
             to_i64(obj.get("placeable_id"))
@@ -992,9 +1207,9 @@ pub fn growth_replaces(v: Option<&Val>) -> bool {
         };
         if let Some(id) = id {
             if id != 0 {
-                return true;
+                out.push(id);
             }
         }
     }
-    false
+    out
 }

@@ -151,8 +151,11 @@ func TestSettingsFocusGameDefaultsAndRoundTrip(t *testing.T) {
 	if !c.Notifications.FocusGame {
 		t.Fatalf("focus_game missing from old config = false, want default true")
 	}
-	if !c.Notifications.Placeable {
-		t.Fatalf("placeable missing from old config = false, want default true")
+	if c.Notifications.Placeable {
+		t.Fatalf("placeable missing from old config = true, want default false")
+	}
+	if c.Notifications.Buffs || c.Notifications.Spawns {
+		t.Fatalf("buff or spawn master defaulted on: %+v", c.Notifications)
 	}
 	if len(c.Accounts) != 1 || c.Accounts[0].WindowKey != "" {
 		t.Fatalf("accounts = %+v", c.Accounts)
@@ -219,6 +222,52 @@ func TestSettingsBuffDefaultsAndRoundTrip(t *testing.T) {
 	s.Update(func(c *Config) { c.Notifications.SilencedBuffs = nil })
 	if got := loadSettings(path, testLogger()).Get().Notifications.SilencedBuffs; len(got) != 0 {
 		t.Fatalf("empty filter after restart = %v", got)
+	}
+}
+
+func TestSettingsPlaceableDefaultsAndRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	load := func(raw string) Config {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(raw), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return loadSettings(path, testLogger()).Get()
+	}
+	wantDefault := defaultSilencedPlaceables()
+	if !slices.Contains(wantDefault, "group:Farmed Crop") || !slices.Contains(wantDefault, "group:Starlight Tailoring") {
+		t.Fatalf("default placeable filter = %v", wantDefault)
+	}
+	for _, keep := range []string{"group:Animal Lure", "group:Snap Trap", "group:Traps", "group:Tameable Animal"} {
+		if slices.Contains(wantDefault, keep) {
+			t.Fatalf("default placeable filter silenced top group %s: %v", keep, wantDefault)
+		}
+	}
+	// Old and fresh configs start with the groups below Tameable Animal off.
+	c := load(`{"version":6,"notifications":{"stamina":true}}`)
+	if !slices.Equal(c.Notifications.SilencedPlaceables, wantDefault) {
+		t.Fatalf("old config placeable defaults = %v, want %v", c.Notifications.SilencedPlaceables, wantDefault)
+	}
+	if fresh := loadSettings(filepath.Join(t.TempDir(), "fresh.json"), testLogger()).Get(); !slices.Equal(fresh.Notifications.SilencedPlaceables, wantDefault) {
+		t.Fatalf("fresh placeable defaults = %v, want %v", fresh.Notifications.SilencedPlaceables, wantDefault)
+	}
+	// An explicit empty filter keeps every placeable enabled after a restart.
+	if got := load(`{"version":6,"notifications":{"silenced_placeables":[]}}`).Notifications.SilencedPlaceables; len(got) != 0 {
+		t.Fatalf("explicit empty filter = %v", got)
+	}
+	c = load(`{"version":6,"notifications":{"silenced_placeables":["group:Geode","placeable:3"]}}`)
+	if !slices.Equal(c.Notifications.SilencedPlaceables, []string{"group:Geode", "placeable:3"}) {
+		t.Fatalf("placeable settings = %v", c.Notifications.SilencedPlaceables)
+	}
+	s := loadSettings(path, testLogger())
+	s.Update(func(c *Config) { c.Notifications.SilencedPlaceables = []string{"placeable:5"} })
+	reloaded := loadSettings(path, testLogger()).Get()
+	if !slices.Equal(reloaded.Notifications.SilencedPlaceables, []string{"placeable:5"}) {
+		t.Fatalf("placeable round trip = %v", reloaded.Notifications.SilencedPlaceables)
+	}
+	s.Update(func(c *Config) { c.Notifications.SilencedPlaceables = nil })
+	if got := loadSettings(path, testLogger()).Get().Notifications.SilencedPlaceables; len(got) != 0 {
+		t.Fatalf("cleared filter after restart = %v", got)
 	}
 }
 
@@ -384,13 +433,22 @@ func TestSettingsSpawnAlertsDefault(t *testing.T) {
 		}
 		return loadSettings(path, testLogger()).Get()
 	}
-	c := load(`{"version":4,"notifications":{"stamina":true}}`)
-	if c.Notifications.Spawns || len(c.Notifications.SilencedSpawns) != 0 {
-		t.Fatalf("old config spawn defaults = %+v, want off with empty filter", c.Notifications)
+	wantDefault := defaultSilencedSpawns()
+	if !slices.Equal(wantDefault, []string{"group:Tree Stash", "group:Tree Seed"}) {
+		t.Fatalf("default spawn filter = %v", wantDefault)
 	}
-	// A fresh config also defaults spawn alerts off.
-	if fresh := loadSettings(filepath.Join(t.TempDir(), "fresh.json"), testLogger()).Get(); fresh.Notifications.Spawns {
-		t.Fatalf("fresh spawn master = %+v, want off", fresh.Notifications)
+	c := load(`{"version":4,"notifications":{"stamina":true}}`)
+	if c.Notifications.Spawns || !slices.Equal(c.Notifications.SilencedSpawns, wantDefault) {
+		t.Fatalf("old config spawn defaults = %+v, want off with tree stashes and seeds silenced", c.Notifications)
+	}
+	// A fresh config also defaults spawn alerts off with the same filter.
+	fresh := loadSettings(filepath.Join(t.TempDir(), "fresh.json"), testLogger()).Get()
+	if fresh.Notifications.Spawns || !slices.Equal(fresh.Notifications.SilencedSpawns, wantDefault) {
+		t.Fatalf("fresh spawn defaults = %+v", fresh.Notifications)
+	}
+	// An explicit empty filter keeps every spawn enabled after a restart.
+	if got := load(`{"version":6,"notifications":{"silenced_spawns":[]}}`).Notifications.SilencedSpawns; len(got) != 0 {
+		t.Fatalf("explicit empty spawn filter = %v", got)
 	}
 
 	c = load(`{"version":4,"account_prefs":{"42":{"notifications":{"health":false},"display":{"health":false}}}}`)
@@ -406,6 +464,44 @@ func TestSettingsSpawnAlertsDefault(t *testing.T) {
 	if c.Notifications.Spawns || len(c.Notifications.SilencedSpawns) != 2 ||
 		c.Notifications.SilencedSpawns[0] != "group:Geode" || c.Notifications.SilencedSpawns[1] != "placeable:900127194" {
 		t.Fatalf("spawn settings = %+v", c.Notifications)
+	}
+}
+
+func TestSettingsNotifyCooldownDefaultsAndRoundTrip(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	load := func(raw string) Config {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(raw), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return loadSettings(path, testLogger()).Get()
+	}
+	// Old configs without the field get the 15 second default.
+	if got := load(`{"version":5,"notifications":{"stamina":true}}`).Notifications.NotifyCooldownSeconds; got != defaultNotifyCooldownSeconds {
+		t.Fatalf("old config cooldown = %d, want %d", got, defaultNotifyCooldownSeconds)
+	}
+	if fresh := loadSettings(filepath.Join(t.TempDir(), "fresh.json"), testLogger()).Get(); fresh.Notifications.NotifyCooldownSeconds != defaultNotifyCooldownSeconds {
+		t.Fatalf("fresh cooldown = %d, want %d", fresh.Notifications.NotifyCooldownSeconds, defaultNotifyCooldownSeconds)
+	}
+	if got := load(`{"version":6,"notifications":{"notify_cooldown_seconds":0}}`).Notifications.NotifyCooldownSeconds; got != 0 {
+		t.Fatalf("explicit zero cooldown = %d", got)
+	}
+	if got := load(`{"version":6,"notifications":{"notify_cooldown_seconds":30}}`).Notifications.NotifyCooldownSeconds; got != 30 {
+		t.Fatalf("saved cooldown = %d", got)
+	}
+	if got := load(`{"version":6,"notifications":{"notify_cooldown_seconds":-5}}`).Notifications.NotifyCooldownSeconds; got != 0 {
+		t.Fatalf("negative cooldown = %d, want 0", got)
+	}
+	s := loadSettings(path, testLogger())
+	s.Update(func(c *Config) { c.Notifications.NotifyCooldownSeconds = 45 })
+	if got := loadSettings(path, testLogger()).Get().Notifications.NotifyCooldownSeconds; got != 45 {
+		t.Fatalf("cooldown round trip = %d", got)
+	}
+	if got, ok := parseNotifyCooldownSeconds(" 20 "); !ok || got != 20 {
+		t.Fatalf("parse cooldown = %d, %v", got, ok)
+	}
+	if _, ok := parseNotifyCooldownSeconds("x"); ok {
+		t.Fatal("parse cooldown accepted text")
 	}
 }
 

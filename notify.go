@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -41,6 +42,7 @@ const (
 	notifyPassive
 	notifyPlaceable
 	notifyPlaceableGone
+	notifyTameableCare
 	notifyActive
 	notifyTravel
 	notifyIdle
@@ -111,6 +113,8 @@ func notifyTitle(kind notifyKind) string {
 		return locales.NotifyPlaceableTitle()
 	case notifyPlaceableGone:
 		return locales.NotifyPlaceableGoneTitle()
+	case notifyTameableCare:
+		return locales.NotifyTameableCareTitle()
 	case notifyActive:
 		return locales.NotifyActiveTitle()
 	case notifyTravel:
@@ -164,6 +168,12 @@ func (n notice) body(kind notifyKind, st *bitcraft.Static) string {
 		default:
 			return locales.NotifyPlaceableBodyOne(n.account, placeable)
 		}
+	case notifyTameableCare:
+		placeable := placeableName(st, n.placeableID)
+		if n.count > 1 {
+			return locales.NotifyTameableCareBodyMany(n.account, placeable, n.count)
+		}
+		return locales.NotifyTameableCareBodyOne(n.account, placeable)
 	case notifyActive:
 		return locales.NotifyActiveBody(n.account, n.actionText(st))
 	case notifyTravel:
@@ -455,9 +465,21 @@ func (a *App) dispatchEvents(events []bitcraft.Event, st *bitcraft.Static, now t
 			if !np.Placeable {
 				continue
 			}
-			kind, notice := placeableNotice(st, e, name)
-			id := "bc/placeable/" + strconv.FormatUint(e.AccountID, 10) + "/" + strconv.Itoa(e.PlaceableID)
-			a.notify(id, kind, notice, e.AccountID)
+			if st == nil {
+				a.deferPlaceable(e, now)
+				continue
+			}
+			silenced := cfg.Notifications.SilencedPlaceables
+			switch placeableEventRouteFor(np, silenced, st, e.PlaceableID) {
+			case placeableRouteCare:
+				a.notify("bc/placeable/"+strconv.FormatUint(e.AccountID, 10)+"/"+strconv.Itoa(e.PlaceableID),
+					notifyTameableCare,
+					notice{account: name, placeableID: e.PlaceableID, count: e.Count}, e.AccountID)
+			case placeableRouteNormal:
+				kind, notice := placeableNotice(st, e, name)
+				id := "bc/placeable/" + strconv.FormatUint(e.AccountID, 10) + "/" + strconv.Itoa(e.PlaceableID)
+				a.notify(id, kind, notice, e.AccountID)
+			}
 		case bitcraft.EventCraftDone:
 			if !np.Active {
 				continue
@@ -523,30 +545,49 @@ func (a *App) deferSpawn(e bitcraft.Event, at time.Time) {
 	a.deferredSpawns = append(a.deferredSpawns, deferredSpawn{event: e, at: at})
 }
 
+// deferPlaceable keeps a placeable notification until static data loads, so
+// its outcome and filter can be resolved.
+func (a *App) deferPlaceable(e bitcraft.Event, at time.Time) {
+	a.deferredMu.Lock()
+	defer a.deferredMu.Unlock()
+	if len(a.deferredPlaceables) >= deferredSpawnLimit {
+		a.deferredPlaceables = a.deferredPlaceables[1:]
+	}
+	a.deferredPlaceables = append(a.deferredPlaceables, deferredSpawn{event: e, at: at})
+}
+
 // flushDeferredSpawns runs on the main thread after the static data view is
-// refreshed, and dispatches queued spawns once the metadata is available.
+// refreshed, and dispatches queued spawns and placeable events once their
+// metadata is available.
 func (a *App) flushDeferredSpawns() {
 	now := time.Now()
 	st := a.staticData()
-	ready := st.SpawnDataReady()
+	spawnReady := st.SpawnDataReady()
+	placeableReady := st != nil
 	a.deferredMu.Lock()
-	if len(a.deferredSpawns) == 0 {
+	if len(a.deferredSpawns) == 0 && len(a.deferredPlaceables) == 0 {
 		a.deferredMu.Unlock()
 		return
 	}
-	var pending, run []deferredSpawn
-	for _, d := range a.deferredSpawns {
-		if now.Sub(d.at) > deferredSpawnTTL {
-			continue
+	keep := func(list []deferredSpawn, ready bool) (pending, run []deferredSpawn) {
+		for _, d := range list {
+			if now.Sub(d.at) > deferredSpawnTTL {
+				continue
+			}
+			if !ready {
+				pending = append(pending, d)
+				continue
+			}
+			run = append(run, d)
 		}
-		if !ready {
-			pending = append(pending, d)
-			continue
-		}
-		run = append(run, d)
+		return pending, run
 	}
-	a.deferredSpawns = pending
+	pendingSpawns, runSpawns := keep(a.deferredSpawns, spawnReady)
+	pendingPlaceables, runPlaceables := keep(a.deferredPlaceables, placeableReady)
+	a.deferredSpawns = pendingSpawns
+	a.deferredPlaceables = pendingPlaceables
 	a.deferredMu.Unlock()
+	run := append(runSpawns, runPlaceables...)
 	if len(run) == 0 {
 		return
 	}
@@ -607,7 +648,16 @@ func (a *App) satiationAlertDue(e bitcraft.Event, enabled bool, threshold float6
 }
 
 func (a *App) notify(id string, kind notifyKind, n notice, accountID uint64) {
-	now := time.Now()
+	a.notifyAt(id, kind, n, accountID, time.Now())
+}
+
+// notifyAt shows a notification unless the same id notified within the
+// configured cooldown. Suppressed notifications skip badges and history too.
+func (a *App) notifyAt(id string, kind notifyKind, n notice, accountID uint64, now time.Time) {
+	cooldown := time.Duration(a.cfg.Get().Notifications.NotifyCooldownSeconds) * time.Second
+	if !a.allowNotify(id, now, cooldown) {
+		return
+	}
 	if accountID != 0 {
 		a.rememberNotify(accountID, kind, now)
 	}
@@ -616,6 +666,35 @@ func (a *App) notify(id string, kind notifyKind, n notice, accountID uint64) {
 	a.rememberHistory(kind, n, accountID, now)
 	a.showSystemNotification(id, title, body, accountID)
 }
+
+// allowNotify reports whether id may notify now, recording the time when it
+// does. A zero cooldown disables suppression but still records the time.
+func (a *App) allowNotify(id string, now time.Time, cooldown time.Duration) bool {
+	a.notifyMu.Lock()
+	defer a.notifyMu.Unlock()
+	if a.notifyLast == nil {
+		a.notifyLast = map[string]time.Time{}
+	}
+	if cooldown > 0 {
+		if last, ok := a.notifyLast[id]; ok && now.Sub(last) < cooldown {
+			return false
+		}
+	}
+	a.notifyLast[id] = now
+	if len(a.notifyLast) > notifyLastPruneAt {
+		for key, at := range a.notifyLast {
+			if now.Sub(at) > notifyLastTTL {
+				delete(a.notifyLast, key)
+			}
+		}
+	}
+	return true
+}
+
+const (
+	notifyLastPruneAt = 512
+	notifyLastTTL     = 24 * time.Hour
+)
 
 // staticData returns the current game data, or nil while it is loading.
 func (a *App) staticData() *bitcraft.Static {
@@ -875,6 +954,18 @@ func buffEndNotices(cfg Config, prev, next bitcraft.Snapshot) []endedBuffNotice 
 	return out
 }
 
+// buffNotifyID keys a buff-end notification by the exact set of ended buffs,
+// so different buffs ending close together are not suppressed by cooldown.
+func buffNotifyID(accountID uint64, ids []int) string {
+	sorted := append([]int(nil), ids...)
+	slices.Sort(sorted)
+	parts := make([]string, len(sorted))
+	for i, id := range sorted {
+		parts[i] = strconv.Itoa(id)
+	}
+	return "bc/buff/" + strconv.FormatUint(accountID, 10) + "/" + strings.Join(parts, ",")
+}
+
 // notifyBuffsEnded reports buffs that ended between two overlay snapshots.
 func (a *App) notifyBuffsEnded(prev, next bitcraft.Snapshot) {
 	for _, e := range buffEndNotices(a.cfg.Get(), prev, next) {
@@ -882,7 +973,7 @@ func (a *App) notifyBuffsEnded(prev, next bitcraft.Snapshot) {
 		if name == "" {
 			name = strconv.FormatUint(e.AccountID, 10)
 		}
-		a.notify("bc/buff/"+strconv.FormatUint(e.AccountID, 10), notifyBuff,
+		a.notify(buffNotifyID(e.AccountID, e.IDs), notifyBuff,
 			notice{account: name, buffIDs: e.IDs, buffNames: e.Names}, e.AccountID)
 	}
 }

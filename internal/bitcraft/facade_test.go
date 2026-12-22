@@ -18,6 +18,8 @@ func TestBuildStaticFromCatalog(t *testing.T) {
 		Items:            []backend.IDName{{ID: 5, Name: "Rough Cloth"}},
 		BuffGroupNames:   []backend.StringName{{Key: "buff:food:tea", Name: "お茶"}},
 		SpawnGroupLabels: []backend.StringName{{Key: "Geode", Name: "宝石の洞窟"}},
+		PlaceableFinal:   []int{10},
+		PlaceableCare:    []backend.IDInt{{ID: 11, Value: 1}},
 	}
 	st := buildStatic(&cat)
 	if got := st.RecipeName(309001); got != "Weave Rough Cloth" {
@@ -31,6 +33,9 @@ func TestBuildStaticFromCatalog(t *testing.T) {
 	}
 	if st.SpawnGroupName("Geode") != "宝石の洞窟" {
 		t.Fatalf("spawn group name = %q", st.SpawnGroupName("Geode"))
+	}
+	if !st.PlaceableFinal[10] || st.PlaceableCare[11] != 1 {
+		t.Fatalf("placeable final = %v, care = %v", st.PlaceableFinal, st.PlaceableCare)
 	}
 }
 

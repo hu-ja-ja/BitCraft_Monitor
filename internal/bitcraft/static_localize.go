@@ -42,6 +42,12 @@ func (s *Static) Localized(tr func(string) string) *Static {
 			out.Placeables[id] = tr(name)
 		}
 	}
+	if s.PlaceableTags != nil {
+		out.PlaceableGroupLabels = make(map[string]string, len(s.PlaceableTags))
+		for _, tag := range s.PlaceableTags {
+			out.PlaceableGroupLabels[tag] = tr(tag)
+		}
+	}
 	if s.Resources != nil {
 		out.Resources = make(map[int]Resource, len(s.Resources))
 		for id, r := range s.Resources {

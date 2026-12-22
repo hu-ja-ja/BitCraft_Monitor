@@ -163,48 +163,54 @@ type Buff struct {
 // Static is the localized game-data view the UI uses for names, filters and
 // history rendering.
 type Static struct {
-	FetchedAt        time.Time            `json:"fetched_at"`
-	Recipes          map[int]Recipe       `json:"recipes"`
-	Items            map[int]string       `json:"items"`
-	Cargo            map[int]string       `json:"cargo"`
-	Buildings        map[int]string       `json:"buildings"`
-	Placeables       map[int]string       `json:"placeables"`
-	PlaceableTags    map[int]string       `json:"placeable_tags,omitempty"`
-	PlaceableTiers   map[int]int          `json:"placeable_tiers,omitempty"`
-	SpawnPlaceables  map[int]bool         `json:"spawn_placeables,omitempty"`
-	SpawnGroupLabels map[string]string    `json:"-"`
-	PlaceableGrowth  map[int]bool         `json:"placeable_growth"`
-	Resources        map[int]Resource     `json:"resources"`
-	Buffs            map[int]Buff         `json:"buffs"`
-	BuffOrigins      map[int][]BuffOrigin `json:"buff_origins,omitempty"`
-	BuffGroupNames   map[string]string    `json:"-"`
-	StatNames        map[int]string       `json:"stat_names"`
-	Constructions    map[int]Construction `json:"constructions"`
-	Terraforms       map[int]int          `json:"terraforms"`
-	Parts            map[string]time.Time `json:"parts,omitempty"`
+	FetchedAt            time.Time            `json:"fetched_at"`
+	Recipes              map[int]Recipe       `json:"recipes"`
+	Items                map[int]string       `json:"items"`
+	Cargo                map[int]string       `json:"cargo"`
+	Buildings            map[int]string       `json:"buildings"`
+	Placeables           map[int]string       `json:"placeables"`
+	PlaceableTags        map[int]string       `json:"placeable_tags,omitempty"`
+	PlaceableTiers       map[int]int          `json:"placeable_tiers,omitempty"`
+	SpawnPlaceables      map[int]bool         `json:"spawn_placeables,omitempty"`
+	SpawnGroupLabels     map[string]string    `json:"-"`
+	PlaceableGrowth      map[int]bool         `json:"placeable_growth"`
+	PlaceableFinal       map[int]bool         `json:"-"`
+	PlaceableCare        map[int]int          `json:"-"`
+	PlaceableGroupLabels map[string]string    `json:"-"`
+	Resources            map[int]Resource     `json:"resources"`
+	Buffs                map[int]Buff         `json:"buffs"`
+	BuffOrigins          map[int][]BuffOrigin `json:"buff_origins,omitempty"`
+	BuffGroupNames       map[string]string    `json:"-"`
+	StatNames            map[int]string       `json:"stat_names"`
+	Constructions        map[int]Construction `json:"constructions"`
+	Terraforms           map[int]int          `json:"terraforms"`
+	Parts                map[string]time.Time `json:"parts,omitempty"`
 }
 
 // newStatic returns a static cache with every map initialized.
 func newStatic() *Static {
 	return &Static{
-		Recipes:          map[int]Recipe{},
-		Items:            map[int]string{},
-		Cargo:            map[int]string{},
-		Buildings:        map[int]string{},
-		Placeables:       map[int]string{},
-		PlaceableTags:    map[int]string{},
-		PlaceableTiers:   map[int]int{},
-		SpawnPlaceables:  map[int]bool{},
-		PlaceableGrowth:  map[int]bool{},
-		Resources:        map[int]Resource{},
-		Buffs:            map[int]Buff{},
-		BuffOrigins:      map[int][]BuffOrigin{},
-		BuffGroupNames:   map[string]string{},
-		StatNames:        map[int]string{},
-		Constructions:    map[int]Construction{},
-		Terraforms:       map[int]int{},
-		SpawnGroupLabels: map[string]string{},
-		Parts:            map[string]time.Time{},
+		Recipes:              map[int]Recipe{},
+		Items:                map[int]string{},
+		Cargo:                map[int]string{},
+		Buildings:            map[int]string{},
+		Placeables:           map[int]string{},
+		PlaceableTags:        map[int]string{},
+		PlaceableTiers:       map[int]int{},
+		SpawnPlaceables:      map[int]bool{},
+		PlaceableGrowth:      map[int]bool{},
+		PlaceableFinal:       map[int]bool{},
+		PlaceableCare:        map[int]int{},
+		PlaceableGroupLabels: map[string]string{},
+		Resources:            map[int]Resource{},
+		Buffs:                map[int]Buff{},
+		BuffOrigins:          map[int][]BuffOrigin{},
+		BuffGroupNames:       map[string]string{},
+		StatNames:            map[int]string{},
+		Constructions:        map[int]Construction{},
+		Terraforms:           map[int]int{},
+		SpawnGroupLabels:     map[string]string{},
+		Parts:                map[string]time.Time{},
 	}
 }
 

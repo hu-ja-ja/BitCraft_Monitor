@@ -7,6 +7,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -17,10 +18,11 @@ import (
 )
 
 // configVersion is bumped when a saved config needs a one-time field fill.
-const configVersion = 5
+const configVersion = 7
 
 const defaultSatiationThreshold = 10
 const defaultIdleSeconds = 30
+const defaultNotifyCooldownSeconds = 15
 const defaultHistoryOpacity = 0.8
 
 // Config is the persisted user configuration.
@@ -87,13 +89,19 @@ type NotificationPrefs struct {
 	Idle               bool    `json:"idle"`
 	IdleSeconds        int     `json:"idle_seconds"`
 	Spawns             bool    `json:"spawns"`
+	// NotifyCooldownSeconds suppresses a repeat of the same notification
+	// within this many seconds. Zero disables suppression.
+	NotifyCooldownSeconds int `json:"notify_cooldown_seconds"`
 	// SilencedSpawns holds the global spawn filter as item and group keys
 	// (placeable:<id>, resource:<id>, building:<id>, group:<group>).
-	SilencedSpawns []string `json:"silenced_spawns,omitempty"`
+	SilencedSpawns []string `json:"silenced_spawns"`
 	// SilencedBuffs holds the global buff filter as family and category keys
 	// (buff:<category>:<slug>, category:<category>).
 	SilencedBuffs []string `json:"silenced_buffs"`
-	FocusGame     bool     `json:"focus_game"`
+	// SilencedPlaceables holds the global placeable filter as item and group
+	// keys (placeable:<id>, group:<tag>).
+	SilencedPlaceables []string `json:"silenced_placeables"`
+	FocusGame          bool     `json:"focus_game"`
 }
 
 // PanelPrefs is the overlay's and the notification history's appearance and
@@ -182,15 +190,39 @@ func defaultSilencedBuffs() []string {
 	return []string{"category:work", "category:combat", "category:debuff", "category:other"}
 }
 
+// defaultSilencedSpawns starts the spawn filter with tree stashes and seeds
+// silenced; the rest alert once spawn notifications are enabled.
+func defaultSilencedSpawns() []string {
+	return []string{"group:Tree Stash", "group:Tree Seed"}
+}
+
+// defaultSilencedPlaceables starts the placeable filter with the groups below
+// Tameable Animal silenced.
+func defaultSilencedPlaceables() []string {
+	i := slices.Index(bitcraft.PlaceableGroupOrder, "Tameable Animal")
+	if i < 0 {
+		return nil
+	}
+	groups := bitcraft.PlaceableGroupOrder[i+1:]
+	out := make([]string, 0, len(groups))
+	for _, group := range groups {
+		out = append(out, "group:"+group)
+	}
+	return out
+}
+
 func defaultConfig() Config {
 	return Config{
 		Version: configVersion,
 		Notifications: NotificationPrefs{
 			Stamina: true, Health: true, Satiation: true, SatiationThreshold: defaultSatiationThreshold,
-			Passive: true, Placeable: true, Active: true, Travel: true,
-			SilencedBuffs: defaultSilencedBuffs(),
-			IdleSeconds:   defaultIdleSeconds, FocusGame: true,
-			Spawns: false,
+			Passive: true, Placeable: false, Active: true, Travel: true, Buffs: false,
+			SilencedBuffs:      defaultSilencedBuffs(),
+			SilencedPlaceables: defaultSilencedPlaceables(),
+			IdleSeconds:        defaultIdleSeconds, FocusGame: true,
+			Spawns:                false,
+			SilencedSpawns:        defaultSilencedSpawns(),
+			NotifyCooldownSeconds: defaultNotifyCooldownSeconds,
 		},
 		Panel: PanelPrefs{
 			Opacity: 0.8, AlwaysOnTop: true, Satiation: true,
@@ -264,6 +296,14 @@ func loadSettings(path string, log *slog.Logger) *settingsStore {
 		if loadedVersion < 4 {
 			s.cfg.Panel.HistoryBottomUp = true
 		}
+		if loadedVersion < 6 {
+			s.cfg.Notifications.NotifyCooldownSeconds = defaultNotifyCooldownSeconds
+		}
+		if loadedVersion < 7 {
+			// The placeable master used to default on; keep the old default
+			// from persisting as an explicit choice.
+			s.cfg.Notifications.Placeable = false
+		}
 		for id, v := range s.cfg.AccountPrefs {
 			if loadedVersion < 1 {
 				v.Display.Satiation = true
@@ -293,6 +333,7 @@ func loadSettings(path string, log *slog.Logger) *settingsStore {
 	s.cfg.Notifications.HealthMinLoss = clampPercent(s.cfg.Notifications.HealthMinLoss)
 	s.cfg.Notifications.SatiationThreshold = clampPercent(s.cfg.Notifications.SatiationThreshold)
 	s.cfg.Notifications.IdleSeconds = clampIdleSeconds(s.cfg.Notifications.IdleSeconds)
+	s.cfg.Notifications.NotifyCooldownSeconds = clampNotifyCooldownSeconds(s.cfg.Notifications.NotifyCooldownSeconds)
 	for id, v := range s.cfg.AccountPrefs {
 		s.cfg.AccountPrefs[id] = clampAccountSettings(v)
 	}
@@ -309,6 +350,12 @@ func clampIdleSeconds(v int) int {
 	return min(max(v, 1), 86400)
 }
 
+// clampNotifyCooldownSeconds keeps the repeat suppression between off (0)
+// and one day.
+func clampNotifyCooldownSeconds(v int) int {
+	return min(max(v, 0), 86400)
+}
+
 // parseIdleSeconds reads a typed whole number of seconds. Non-numbers report false.
 func parseIdleSeconds(s string) (int, bool) {
 	v, err := strconv.Atoi(strings.TrimSpace(s))
@@ -316,6 +363,15 @@ func parseIdleSeconds(s string) (int, bool) {
 		return 0, false
 	}
 	return clampIdleSeconds(v), true
+}
+
+// parseNotifyCooldownSeconds reads a typed whole number of seconds. Non-numbers report false.
+func parseNotifyCooldownSeconds(s string) (int, bool) {
+	v, err := strconv.Atoi(strings.TrimSpace(s))
+	if err != nil {
+		return 0, false
+	}
+	return clampNotifyCooldownSeconds(v), true
 }
 
 // parsePercent reads a typed percentage. Non-numbers report false.

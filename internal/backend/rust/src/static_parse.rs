@@ -16,24 +16,32 @@ use std::time::Duration;
 
 pub struct StaticPart {
     pub name: &'static str,
+    // version changes when the parsed shape of this part changes, so cached
+    // snapshots written by older shapes are refetched.
+    pub version: u32,
     pub queries: &'static [&'static str],
 }
 
 pub const STATIC_PARTS: &[StaticPart] = &[
     StaticPart {
         name: "items",
+        version: 1,
         queries: &["SELECT * FROM item_desc", "SELECT * FROM cargo_desc"],
     },
     StaticPart {
         name: "places",
+        version: 3,
         queries: &[
             "SELECT * FROM building_desc",
             "SELECT * FROM placeable_desc",
             "SELECT * FROM placeable_growth_desc",
+            "SELECT * FROM placeable_interaction_desc",
+            "SELECT * FROM placeable_placement_desc",
         ],
     },
     StaticPart {
         name: "world",
+        version: 1,
         queries: &[
             "SELECT * FROM resource_desc",
             "SELECT * FROM buff_desc",
@@ -43,6 +51,7 @@ pub const STATIC_PARTS: &[StaticPart] = &[
     },
     StaticPart {
         name: "construction",
+        version: 1,
         queries: &[
             "SELECT * FROM construction_recipe_desc",
             "SELECT * FROM terraform_recipe_desc",
@@ -50,14 +59,17 @@ pub const STATIC_PARTS: &[StaticPart] = &[
     },
     StaticPart {
         name: "recipes",
+        version: 1,
         queries: &["SELECT * FROM crafting_recipe_desc"],
     },
     StaticPart {
         name: "spawns",
+        version: 1,
         queries: &["SELECT * FROM extraction_recipe_desc"],
     },
     StaticPart {
         name: "buff_origins",
+        version: 1,
         queries: &[
             "SELECT * FROM food_desc",
             "SELECT * FROM equipment_desc",
@@ -80,6 +92,7 @@ impl StaticPart {
                     && !s.placeable_growth.is_empty()
                     && !s.placeable_tags.is_empty()
                     && !s.placeable_tiers.is_empty()
+                    && !s.placeable_placed.is_empty()
             }
             "world" => {
                 !s.resources.is_empty()
@@ -108,6 +121,10 @@ impl StaticPart {
                 dst.placeable_tags = src.placeable_tags;
                 dst.placeable_tiers = src.placeable_tiers;
                 dst.placeable_growth = src.placeable_growth;
+                dst.placeable_growth_transforms = src.placeable_growth_transforms;
+                dst.placeable_interaction_transforms = src.placeable_interaction_transforms;
+                dst.placeable_interaction_verbs = src.placeable_interaction_verbs;
+                dst.placeable_placed = src.placeable_placed;
             }
             "world" => {
                 dst.resources = src.resources;
@@ -163,6 +180,10 @@ pub fn static_stale_parts(
             continue;
         };
         if !part.has(s) {
+            out.push(part);
+            continue;
+        }
+        if s.part_versions.get(part.name).copied().unwrap_or(0) != part.version {
             out.push(part);
             continue;
         }
@@ -267,8 +288,46 @@ pub fn parse_static(tables: &[TableRows]) -> StaticData {
                     let Some(placeable_id) = row_i64(row, "placeable_id") else {
                         continue;
                     };
-                    s.placeable_growth
-                        .insert(placeable_id, growth_replaces(row.get("outcomes_v_2")));
+                    let mut targets = outcome_placeable_ids(row.get("outcomes_v_2"));
+                    if targets.is_empty() {
+                        targets = outcome_placeable_ids(row.get("outcomes"));
+                    }
+                    s.placeable_growth.insert(placeable_id, !targets.is_empty());
+                    StaticData::record_placeable_transition(
+                        &mut s.placeable_growth_transforms,
+                        placeable_id,
+                        &targets,
+                    );
+                }
+                "placeable_placement_desc" => {
+                    if let Some(id) = row_i64(row, "placed_placeable_id") {
+                        if id != 0 {
+                            s.placeable_placed.insert(id);
+                        }
+                    }
+                }
+                "placeable_interaction_desc" => {
+                    let Some(placeable_id) = row_i64(row, "placeable_id") else {
+                        continue;
+                    };
+                    if let Some(verb) = row_str(row, "verb_phrase") {
+                        if !verb.is_empty() {
+                            s.placeable_interaction_verbs
+                                .insert(placeable_id, verb.to_string());
+                        }
+                    }
+                    let mut targets = Vec::new();
+                    if let Some(id) = row_i64(row, "on_destroy_spawned_placeable_id") {
+                        if id != 0 {
+                            targets.push(id);
+                        }
+                    }
+                    targets.extend(outcome_placeable_ids(row.get("on_destroy_outcomes")));
+                    StaticData::record_placeable_transition(
+                        &mut s.placeable_interaction_transforms,
+                        placeable_id,
+                        &targets,
+                    );
                 }
                 "resource_desc" => {
                     let Some(id) = row_i64(row, "id") else {
@@ -528,6 +587,7 @@ struct StaticCacheFile {
     #[serde(deserialize_with = "de_time_map")]
     parts: HashMap<String, i64>,
     part_sigs: HashMap<String, String>,
+    part_versions: HashMap<String, u32>,
     items: HashMap<i64, String>,
     cargo: HashMap<i64, String>,
     buildings: HashMap<i64, String>,
@@ -536,6 +596,10 @@ struct StaticCacheFile {
     placeable_tiers: HashMap<i64, i64>,
     placeable_growth: HashMap<i64, bool>,
     spawn_placeables: HashMap<i64, bool>,
+    placeable_growth_transforms: HashMap<i64, Vec<i64>>,
+    placeable_interaction_transforms: HashMap<i64, Vec<i64>>,
+    placeable_interaction_verbs: HashMap<i64, String>,
+    placeable_placed: HashSet<i64>,
     resources: HashMap<i64, ResourceInfo>,
     buffs: HashMap<i64, BuffInfo>,
     buff_origins: HashMap<i64, Vec<BuffOrigin>>,
@@ -585,6 +649,7 @@ struct StaticCacheOut<'a> {
     schema_sig: &'a str,
     parts: &'a HashMap<String, i64>,
     part_sigs: &'a HashMap<String, String>,
+    part_versions: &'a HashMap<String, u32>,
     items: &'a HashMap<i64, String>,
     cargo: &'a HashMap<i64, String>,
     buildings: &'a HashMap<i64, String>,
@@ -593,6 +658,10 @@ struct StaticCacheOut<'a> {
     placeable_tiers: &'a HashMap<i64, i64>,
     placeable_growth: &'a HashMap<i64, bool>,
     spawn_placeables: SpawnPlaceablesOut<'a>,
+    placeable_growth_transforms: &'a HashMap<i64, Vec<i64>>,
+    placeable_interaction_transforms: &'a HashMap<i64, Vec<i64>>,
+    placeable_interaction_verbs: &'a HashMap<i64, String>,
+    placeable_placed: &'a HashSet<i64>,
     resources: &'a HashMap<i64, ResourceInfo>,
     buffs: &'a HashMap<i64, BuffInfo>,
     buff_origins: &'a HashMap<i64, Vec<BuffOrigin>>,
@@ -608,6 +677,7 @@ pub fn save_static_cache(path: &Path, s: &StaticData) -> Result<(), String> {
         schema_sig: &s.schema_sig,
         parts: &s.parts,
         part_sigs: &s.part_sigs,
+        part_versions: &s.part_versions,
         items: &s.items,
         cargo: &s.cargo,
         buildings: &s.buildings,
@@ -616,6 +686,10 @@ pub fn save_static_cache(path: &Path, s: &StaticData) -> Result<(), String> {
         placeable_tiers: &s.placeable_tiers,
         placeable_growth: &s.placeable_growth,
         spawn_placeables: SpawnPlaceablesOut(&s.spawn_placeables),
+        placeable_growth_transforms: &s.placeable_growth_transforms,
+        placeable_interaction_transforms: &s.placeable_interaction_transforms,
+        placeable_interaction_verbs: &s.placeable_interaction_verbs,
+        placeable_placed: &s.placeable_placed,
         resources: &s.resources,
         buffs: &s.buffs,
         buff_origins: &s.buff_origins,
@@ -642,6 +716,7 @@ pub fn load_static_cache(path: &Path) -> Option<StaticData> {
     s.schema_sig = parsed.schema_sig;
     s.parts = parsed.parts;
     s.part_sigs = parsed.part_sigs;
+    s.part_versions = parsed.part_versions;
     s.items = parsed.items;
     s.cargo = parsed.cargo;
     s.buildings = parsed.buildings;
@@ -649,6 +724,10 @@ pub fn load_static_cache(path: &Path) -> Option<StaticData> {
     s.placeable_tags = parsed.placeable_tags;
     s.placeable_tiers = parsed.placeable_tiers;
     s.placeable_growth = parsed.placeable_growth;
+    s.placeable_growth_transforms = parsed.placeable_growth_transforms;
+    s.placeable_interaction_transforms = parsed.placeable_interaction_transforms;
+    s.placeable_interaction_verbs = parsed.placeable_interaction_verbs;
+    s.placeable_placed = parsed.placeable_placed;
     for (id, present) in parsed.spawn_placeables {
         if present {
             s.spawn_placeables.insert(id);
@@ -787,6 +866,14 @@ pub fn build_catalog(s: &StaticData) -> mygo::Catalog {
         .iter()
         .map(|(&id, &value)| IDBool { id, value })
         .collect();
+    let mut finals: Vec<i64> = s.final_placeable_ids().into_iter().collect();
+    finals.sort_unstable();
+    c.placeable_final = finals;
+    c.placeable_care = s
+        .care_placeable_ranks()
+        .into_iter()
+        .map(|(id, value)| IDInt { id, value })
+        .collect();
     c.resources = s
         .resources
         .iter()
@@ -867,6 +954,14 @@ pub fn build_catalog(s: &StaticData) -> mygo::Catalog {
             name: name.clone(),
         })
         .collect();
+    c.placeable_group_labels = s
+        .placeable_group_labels
+        .iter()
+        .map(|(key, name)| StringName {
+            key: key.clone(),
+            name: name.clone(),
+        })
+        .collect();
     c
 }
 
@@ -894,6 +989,11 @@ mod tests {
         s.placeable_tags.insert(1, "T".into());
         s.placeable_tiers.insert(1, 1);
         s.placeable_growth.insert(1, true);
+        s.placeable_growth_transforms.insert(1, vec![2]);
+        s.placeable_placed.insert(1);
+        for part in STATIC_PARTS {
+            s.part_versions.insert(part.name.into(), part.version);
+        }
         s.resources.insert(
             1,
             ResourceInfo {
@@ -944,6 +1044,22 @@ mod tests {
     fn stale_parts_use_per_part_schema_signatures() {
         let now = 1_000_001;
         let mut s = complete_static();
+        // A part whose cache format version is missing or old is refetched.
+        s.part_versions.remove("places");
+        let stale = static_stale_parts(Some(&s), now, None);
+        assert_eq!(
+            stale.iter().map(|p| p.name).collect::<Vec<_>>(),
+            vec!["places"]
+        );
+        let places = STATIC_PARTS.iter().find(|p| p.name == "places").unwrap();
+        s.part_versions.insert("places".into(), places.version - 1);
+        let stale = static_stale_parts(Some(&s), now, None);
+        assert_eq!(
+            stale.iter().map(|p| p.name).collect::<Vec<_>>(),
+            vec!["places"]
+        );
+        s.part_versions.insert("places".into(), places.version);
+
         s.schema_sig = "new".into();
         for part in STATIC_PARTS {
             s.part_sigs.insert(part.name.into(), "new".into());
@@ -1079,12 +1195,20 @@ mod tests {
             ),
             rows(
                 "placeable_desc",
-                vec![obj(&[
-                    ("id", i(600)),
-                    ("name", s("Rough Gem Geode")),
-                    ("tag", s("Geode")),
-                    ("tier", i(1)),
-                ])],
+                vec![
+                    obj(&[
+                        ("id", i(600)),
+                        ("name", s("Rough Gem Geode")),
+                        ("tag", s("Geode")),
+                        ("tier", i(1)),
+                    ]),
+                    obj(&[
+                        ("id", i(601)),
+                        ("name", s("Grown Gem Geode")),
+                        ("tag", s("Geode")),
+                        ("tier", i(1)),
+                    ]),
+                ],
             ),
             rows(
                 "placeable_growth_desc",
@@ -1100,6 +1224,26 @@ mod tests {
                         ])])),
                     ),
                 ])],
+            ),
+            rows(
+                "placeable_interaction_desc",
+                vec![obj(&[
+                    ("placeable_id", i(602)),
+                    ("on_destroy_spawned_placeable_id", i(0)),
+                    (
+                        "on_destroy_outcomes",
+                        some(Val::Array(vec![obj(&[
+                            ("probability", f(1.0)),
+                            ("placeable_id", i(603)),
+                            ("radius_min", i(0)),
+                            ("radius_max", i(0)),
+                        ])])),
+                    ),
+                ])],
+            ),
+            rows(
+                "placeable_placement_desc",
+                vec![obj(&[("id", i(1)), ("placed_placeable_id", i(601))])],
             ),
             rows(
                 "extraction_recipe_desc",
@@ -1136,8 +1280,15 @@ mod tests {
         assert_eq!(s.buff_origins[&42][0].kind, "food");
         assert!(s.spawn_placeables.contains(&600));
         assert!(s.placeable_growth.get(&600) == Some(&true));
+        assert_eq!(s.placeable_growth_transforms.get(&600), Some(&vec![601]));
+        assert_eq!(
+            s.placeable_interaction_transforms.get(&602),
+            Some(&vec![603])
+        );
+        assert!(s.placeable_placed.contains(&601));
         assert_eq!(s.personal_spawn_ref(600).unwrap().2, "Geode");
         let cat = build_catalog(&s);
+        assert!(cat.placeable_final.contains(&601));
         assert!(cat
             .recipes
             .iter()
@@ -1218,6 +1369,7 @@ mod tests {
         assert_eq!(loaded.fetched_at, expected);
         assert_eq!(loaded.parts.get("items"), Some(&expected));
         assert_eq!(loaded.schema_sig, "old");
+        assert!(loaded.part_versions.is_empty());
         assert_eq!(loaded.items.get(&5).map(String::as_str), Some("Plank"));
         assert!(loaded.spawn_placeables.contains(&600));
         assert!(!loaded.spawn_placeables.contains(&601));

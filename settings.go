@@ -46,6 +46,7 @@ type prefs struct {
 	buffs              bool
 	idle               bool
 	idleSeconds        int
+	cooldownSeconds    int
 	spawns             bool
 	focusGame          bool
 }
@@ -141,6 +142,7 @@ func (a *App) settingsView() {
 			buffs:              a.notifyBuffs.Get(),
 			idle:               a.notifyIdle.Get(),
 			idleSeconds:        a.notifyIdleSeconds.Get(),
+			cooldownSeconds:    a.notifyCooldown.Get(),
 			spawns:             a.notifySpawns.Get(),
 			focusGame:          a.notifyFocus.Get(),
 		}
@@ -607,22 +609,23 @@ func (a *App) accountSettingsPanel(st *accountSignals) {
 		})
 		ui.Show(st.custom, func() {
 			ui.Text(locales.NotificationsSection).Style(groupTitleStyle)
+			ui.Text(locales.NotifyFiltersSharedHint).Style(mutedStyle)
 			percentNotifyRow(locales.NotifySatiation(), locales.NotifySatiationThreshold(), st.notifySatiation, st.notifySatiationMin)
 			percentNotifyRow(locales.NotifyStamina(), locales.NotifyStaminaMinUse(), st.notifyStamina, st.notifyStaminaMin)
 			percentNotifyRow(locales.NotifyHealth(), locales.NotifyHealthMinLoss(), st.notifyHealth, st.notifyHealthMin)
 			switchRow(locales.NotifyActive, st.notifyActive)
 			switchRow(locales.NotifyPassive, st.notifyPassive)
-			switchRow(locales.NotifyPlaceable, st.notifyPlaceable)
 			switchRow(locales.NotifyTravel, st.notifyTravel)
 			secondsNotifyRow(locales.NotifyIdle(), locales.NotifyIdleSeconds(), st.notifyIdle, st.notifyIdleSeconds)
 			ui.Box().Style(separatorStyle)
 			ui.Text(locales.NotifyBuffsSection()).Style(groupTitleStyle)
 			switchRow(locales.NotifyBuffs, st.notifyBuffs)
-			ui.Text(locales.BuffFilterSharedHint).Style(mutedStyle)
 			ui.Box().Style(separatorStyle)
 			ui.Text(locales.NotifySpawnsSection()).Style(groupTitleStyle)
 			switchRow(locales.NotifySpawns, st.notifySpawns)
-			ui.Text(locales.SpawnFilterSharedHint).Style(mutedStyle)
+			ui.Box().Style(separatorStyle)
+			ui.Text(locales.NotifyPlaceablesSection()).Style(groupTitleStyle)
+			switchRow(locales.NotifyPlaceable, st.notifyPlaceable)
 			ui.Box().Style(separatorStyle)
 			ui.Text(locales.NotifyHistorySection).Style(groupTitleStyle)
 			switchRow(locales.NotifyHistoryShow, st.showHistory)
@@ -682,11 +685,13 @@ func (a *App) notificationsTab() {
 			ui.Text(locales.NotifyHealthMinLossHint).Style(mutedStyle)
 			switchRow(locales.NotifyActive, a.notifyActive)
 			switchRow(locales.NotifyPassive, a.notifyPassive)
-			switchRow(locales.NotifyPlaceable, a.notifyPlaceable)
 			switchRow(locales.NotifyTravel, a.notifyTravel)
 			secondsNotifyRow(locales.NotifyIdle(), locales.NotifyIdleSeconds(), a.notifyIdle, a.notifyIdleSeconds)
 			ui.Text(locales.NotifyIdleSecondsHint()).Style(mutedStyle)
-			ui.Box().Style(separatorStyle)
+		})
+
+		settingsGroup(locales.NotifyFiltersSection(), func() {
+			ui.Text(locales.NotifyFiltersSharedHint).Style(mutedStyle)
 			ui.Text(locales.NotifyBuffsSection()).Style(groupTitleStyle)
 			switchRow(locales.NotifyBuffs, a.notifyBuffs)
 			a.buffFilterSettingRow()
@@ -694,6 +699,15 @@ func (a *App) notificationsTab() {
 			ui.Text(locales.NotifySpawnsSection()).Style(groupTitleStyle)
 			switchRow(locales.NotifySpawns, a.notifySpawns)
 			a.spawnFilterSettingRow()
+			ui.Box().Style(separatorStyle)
+			ui.Text(locales.NotifyPlaceablesSection()).Style(groupTitleStyle)
+			switchRow(locales.NotifyPlaceable, a.notifyPlaceable)
+			a.placeableFilterSettingRow()
+		})
+
+		settingsGroup(locales.NotifyCooldown(), func() {
+			cooldownNotifyRow(locales.NotifyCooldownSeconds(), a.notifyCooldown)
+			ui.Text(locales.NotifyCooldownHint).Style(mutedStyle)
 		})
 
 		settingsGroup(locales.NotifyClickSection(), func() {
@@ -780,6 +794,16 @@ func stepperField[T ~int | ~float64](label string, value *ui.Signal[T], parse fu
 // percentField is a whole-percentage input bound to value.
 func percentField(label string, value *ui.Signal[float64]) ui.Element {
 	return stepperField(label, value, parsePercent, func(v float64) string { return strconv.Itoa(int(v)) })
+}
+
+func cooldownNotifyRow(label string, value *ui.Signal[int]) {
+	ui.Row().Style(settingRowStyle).Children(func() {
+		ui.Text(label).Style(s.Grow(1))
+		ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
+			stepperField(label, value, parseNotifyCooldownSeconds, strconv.Itoa)
+			ui.Text(locales.SecondsUnit()).Style(mutedStyle, s.NoWrap(true))
+		})
+	})
 }
 
 // secondsField is a whole-second input bound to value.
