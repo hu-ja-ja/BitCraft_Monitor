@@ -168,10 +168,13 @@ func TestNotificationsTabPlaceableFilterAndCooldown(t *testing.T) {
 	t.Cleanup(tt.Close)
 	tt.SetLocale("ja")
 	tt.Frame()
-	for _, want := range []string{"設置物", "設置物の完了・消滅・状態変化", "設置物フィルタ", "連続通知の抑制"} {
+	for _, want := range []string{"設置物", "設置物の完了・消滅・状態変化", "設置物フィルタ", "通知の頻度", "放置中はスヌーズ再通知", "抑制時間"} {
 		if !tt.HasText(want) {
 			t.Fatalf("notifications tab missing %q: %q", want, tt.Texts())
 		}
+	}
+	if tt.HasText("連続通知の抑制") {
+		t.Fatalf("old suppression section remains: %q", tt.Texts())
 	}
 	shared := 0
 	for _, text := range tt.Texts() {

@@ -62,6 +62,7 @@ type AccountNotificationPrefs struct {
 	Buffs              bool    `json:"buffs"`
 	Idle               bool    `json:"idle"`
 	IdleSeconds        int     `json:"idle_seconds"`
+	IdleSnooze         bool    `json:"idle_snooze"`
 	Spawns             bool    `json:"spawns"`
 }
 
@@ -88,6 +89,7 @@ type NotificationPrefs struct {
 	Buffs              bool    `json:"buffs"`
 	Idle               bool    `json:"idle"`
 	IdleSeconds        int     `json:"idle_seconds"`
+	IdleSnooze         bool    `json:"idle_snooze"`
 	Spawns             bool    `json:"spawns"`
 	// NotifyCooldownSeconds suppresses a repeat of the same notification
 	// within this many seconds. Zero disables suppression.
@@ -145,6 +147,7 @@ func (c Config) accountNotificationPrefs(id uint64) AccountNotificationPrefs {
 		Buffs:              g.Buffs,
 		Idle:               g.Idle,
 		IdleSeconds:        g.IdleSeconds,
+		IdleSnooze:         g.IdleSnooze,
 		Spawns:             g.Spawns,
 	}
 }

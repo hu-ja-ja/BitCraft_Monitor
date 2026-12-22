@@ -55,6 +55,7 @@ func (a *App) persistPrefs() {
 			Buffs:                 a.notifyBuffs.Peek(),
 			Idle:                  a.notifyIdle.Peek(),
 			IdleSeconds:           clampIdleSeconds(a.notifyIdleSeconds.Peek()),
+			IdleSnooze:            a.notifyIdleSnooze.Peek(),
 			NotifyCooldownSeconds: clampNotifyCooldownSeconds(a.notifyCooldown.Peek()),
 			Spawns:                a.notifySpawns.Peek(),
 			SilencedSpawns:        append([]string(nil), a.spawnSilenced.Peek()...),

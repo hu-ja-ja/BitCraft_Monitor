@@ -23,6 +23,7 @@ type accountSignals struct {
 	notifyBuffs        *ui.Signal[bool]
 	notifyIdle         *ui.Signal[bool]
 	notifyIdleSeconds  *ui.Signal[int]
+	notifyIdleSnooze   *ui.Signal[bool]
 	notifySpawns       *ui.Signal[bool]
 	showHealth         *ui.Signal[bool]
 	showSatiation      *ui.Signal[bool]
@@ -58,6 +59,7 @@ func newAccountSignals(custom bool, v AccountSettings) *accountSignals {
 		notifyBuffs:        ui.NewSignal(v.Notifications.Buffs),
 		notifyIdle:         ui.NewSignal(v.Notifications.Idle),
 		notifyIdleSeconds:  ui.NewSignal(v.Notifications.IdleSeconds),
+		notifyIdleSnooze:   ui.NewSignal(v.Notifications.IdleSnooze),
 		notifySpawns:       ui.NewSignal(v.Notifications.Spawns),
 		showHealth:         ui.NewSignal(v.Display.Health),
 		showSatiation:      ui.NewSignal(v.Display.Satiation),
@@ -87,6 +89,7 @@ func (s *accountSignals) state() accountSettingsState {
 				Buffs:              s.notifyBuffs.Get(),
 				Idle:               s.notifyIdle.Get(),
 				IdleSeconds:        s.notifyIdleSeconds.Get(),
+				IdleSnooze:         s.notifyIdleSnooze.Get(),
 				Spawns:             s.notifySpawns.Get(),
 			},
 			Display: AccountDisplayPrefs{
@@ -122,6 +125,7 @@ func (s *accountSignals) load(v AccountSettings) {
 	s.notifyBuffs.Set(v.Notifications.Buffs)
 	s.notifyIdle.Set(v.Notifications.Idle)
 	s.notifyIdleSeconds.Set(v.Notifications.IdleSeconds)
+	s.notifyIdleSnooze.Set(v.Notifications.IdleSnooze)
 	s.notifySpawns.Set(v.Notifications.Spawns)
 	s.showHealth.Set(v.Display.Health)
 	s.showSatiation.Set(v.Display.Satiation)
@@ -165,6 +169,7 @@ func (a *App) globalAccountSettingsPeek() AccountSettings {
 			Buffs:              a.notifyBuffs.Peek(),
 			Idle:               a.notifyIdle.Peek(),
 			IdleSeconds:        a.notifyIdleSeconds.Peek(),
+			IdleSnooze:         a.notifyIdleSnooze.Peek(),
 			Spawns:             a.notifySpawns.Peek(),
 		},
 		Display: AccountDisplayPrefs{

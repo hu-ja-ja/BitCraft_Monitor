@@ -107,6 +107,40 @@ func TestDeferredPlaceableWaitsForStaticData(t *testing.T) {
 	}
 }
 
+func TestIdleSnoozeRepeatSkipsBadges(t *testing.T) {
+	a := newSettingsTestApp(t)
+	a.cfg.Update(func(c *Config) {
+		c.Notifications.Idle = true
+		c.Notifications.IdleSeconds = 30
+		c.Notifications.IdleSnooze = true
+		c.Notifications.NotifyCooldownSeconds = 0
+	})
+	a.badgeOn = map[uint64]bool{7: true}
+	old := toastSink
+	var shown []string
+	toastSink = func(_ *App, id, title, body string, accountID uint64) {
+		shown = append(shown, id)
+	}
+	t.Cleanup(func() { toastSink = old })
+
+	now := time.Now()
+	view := bitcraft.AccountView{
+		EntityID: 7, Username: "Alice", Connected: true, HasData: true, Online: true,
+		IdleSince: now.Add(-31 * time.Second),
+	}
+	a.notifyIdleAccounts([]bitcraft.AccountView{view}, now)
+	a.notifyIdleAccounts([]bitcraft.AccountView{view}, now.Add(idleSnoozeInterval))
+	if len(shown) != 2 {
+		t.Fatalf("shown notifications = %v, want initial and snooze repeat", shown)
+	}
+	a.notifyMu.Lock()
+	seq := a.notifySeq
+	a.notifyMu.Unlock()
+	if seq != 1 {
+		t.Fatalf("badge records = %d, want only the initial notification", seq)
+	}
+}
+
 func TestParseToastLaunch(t *testing.T) {
 	cases := []struct {
 		raw  string

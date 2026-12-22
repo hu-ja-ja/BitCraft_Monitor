@@ -2398,16 +2398,52 @@ func (msgs Messages) NotifyIdleSeconds() string {
 	return Catalog.Format(msgs.locale, "notifyIdleSeconds", nil)
 }
 
-// NotifyIdleSecondsHint says "Notify once after this many seconds without movement, work or other activity. Natural stamina and HP recovery count o…"
+// NotifyIdleSecondsHint says "Get notified when movement or work stops for the set time. Natural recovery counts as activity only while the matchin…"
 // in the language the app shows.
 func NotifyIdleSecondsHint() string {
 	return Catalog.Say("notifyIdleSecondsHint", nil)
 }
 
-// NotifyIdleSecondsHint says "Notify once after this many seconds without movement, work or other activity. Natural stamina and HP recovery count o…"
+// NotifyIdleSecondsHint says "Get notified when movement or work stops for the set time. Natural recovery counts as activity only while the matchin…"
 // in the language of msgs.
 func (msgs Messages) NotifyIdleSecondsHint() string {
 	return Catalog.Format(msgs.locale, "notifyIdleSecondsHint", nil)
+}
+
+// NotifyIdleSnooze says "Snooze reminders while idle"
+// in the language the app shows.
+func NotifyIdleSnooze() string {
+	return Catalog.Say("notifyIdleSnooze", nil)
+}
+
+// NotifyIdleSnooze says "Snooze reminders while idle"
+// in the language of msgs.
+func (msgs Messages) NotifyIdleSnooze() string {
+	return Catalog.Format(msgs.locale, "notifyIdleSnooze", nil)
+}
+
+// NotifyIdleSnoozeHint says "If idle continues, a reminder is sent every 30 seconds, up to 10 times. Reminders stop when activity resumes; only th…"
+// in the language the app shows.
+func NotifyIdleSnoozeHint() string {
+	return Catalog.Say("notifyIdleSnoozeHint", nil)
+}
+
+// NotifyIdleSnoozeHint says "If idle continues, a reminder is sent every 30 seconds, up to 10 times. Reminders stop when activity resumes; only th…"
+// in the language of msgs.
+func (msgs Messages) NotifyIdleSnoozeHint() string {
+	return Catalog.Format(msgs.locale, "notifyIdleSnoozeHint", nil)
+}
+
+// NotifyFrequencySection says "Notification frequency"
+// in the language the app shows.
+func NotifyFrequencySection() string {
+	return Catalog.Say("notifyFrequencySection", nil)
+}
+
+// NotifyFrequencySection says "Notification frequency"
+// in the language of msgs.
+func (msgs Messages) NotifyFrequencySection() string {
+	return Catalog.Format(msgs.locale, "notifyFrequencySection", nil)
 }
 
 // NotifySpawnsSection says "Spawns"
@@ -2588,18 +2624,6 @@ func SpawnFilterSilenced() string {
 // in the language of msgs.
 func (msgs Messages) SpawnFilterSilenced() string {
 	return Catalog.Format(msgs.locale, "spawnFilterSilenced", nil)
-}
-
-// NotifyCooldown says "Repeat notification suppression"
-// in the language the app shows.
-func NotifyCooldown() string {
-	return Catalog.Say("notifyCooldown", nil)
-}
-
-// NotifyCooldown says "Repeat notification suppression"
-// in the language of msgs.
-func (msgs Messages) NotifyCooldown() string {
-	return Catalog.Format(msgs.locale, "notifyCooldown", nil)
 }
 
 // NotifyCooldownSeconds says "Suppression time"

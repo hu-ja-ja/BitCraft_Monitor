@@ -307,7 +307,7 @@ func TestSettingsAccountPrefs(t *testing.T) {
 	s := loadSettings(path, testLogger())
 	s.Update(func(c *Config) {
 		v := AccountSettings{
-			Notifications: AccountNotificationPrefs{Health: true, HealthMinLoss: 150, Stamina: false, StaminaMinUse: -5},
+			Notifications: AccountNotificationPrefs{Health: true, HealthMinLoss: 150, Stamina: false, StaminaMinUse: -5, IdleSnooze: true},
 			Display:       AccountDisplayPrefs{Health: false, Current: true, Passive: false, Placeables: true, NotifyBadges: false},
 		}
 		c.setAccountPrefs(42, &v)
@@ -324,8 +324,11 @@ func TestSettingsAccountPrefs(t *testing.T) {
 	if !ok || v.Notifications.HealthMinLoss != 100 || v.Notifications.StaminaMinUse != 0 {
 		t.Fatalf("account thresholds = %+v, ok = %v", v, ok)
 	}
-	if v.Notifications.Health != true || v.Notifications.Stamina || v.Display.Health || !v.Display.Current || !v.Display.Placeables || v.Display.NotifyBadges {
+	if v.Notifications.Health != true || v.Notifications.Stamina || !v.Notifications.IdleSnooze || v.Display.Health || !v.Display.Current || !v.Display.Placeables || v.Display.NotifyBadges {
 		t.Fatalf("account settings round trip = %+v", v)
+	}
+	if c.accountNotificationPrefs(42).IdleSnooze != true || c.accountNotificationPrefs(7).IdleSnooze {
+		t.Fatalf("idle snooze account fallback = %+v", c.accountNotificationPrefs(7))
 	}
 	if !c.Notifications.Health || c.Notifications.HealthMinLoss != 0 {
 		t.Fatalf("global notifications changed by account settings: %+v", c.Notifications)
@@ -404,8 +407,8 @@ func TestSettingsIdle(t *testing.T) {
 		return loadSettings(path, testLogger()).Get()
 	}
 	c := load(`{"notifications":{"stamina":true}}`)
-	if c.Notifications.Idle || c.Notifications.IdleSeconds != defaultIdleSeconds {
-		t.Fatalf("idle defaults = %+v, want off and %d seconds", c.Notifications, defaultIdleSeconds)
+	if c.Notifications.Idle || c.Notifications.IdleSeconds != defaultIdleSeconds || c.Notifications.IdleSnooze {
+		t.Fatalf("idle defaults = %+v, want off, %d seconds and snooze off", c.Notifications, defaultIdleSeconds)
 	}
 	if got := load(`{"notifications":{"idle_seconds":999999}}`).Notifications.IdleSeconds; got != 86400 {
 		t.Fatalf("high idle seconds = %d, want 86400", got)
@@ -417,9 +420,10 @@ func TestSettingsIdle(t *testing.T) {
 	s.Update(func(c *Config) {
 		c.Notifications.Idle = true
 		c.Notifications.IdleSeconds = 45
+		c.Notifications.IdleSnooze = true
 	})
 	c = loadSettings(path, testLogger()).Get()
-	if !c.Notifications.Idle || c.Notifications.IdleSeconds != 45 {
+	if !c.Notifications.Idle || c.Notifications.IdleSeconds != 45 || !c.Notifications.IdleSnooze {
 		t.Fatalf("round trip idle = %+v", c.Notifications)
 	}
 }
@@ -513,8 +517,8 @@ func TestSettingsIdleMigratesAccountPrefs(t *testing.T) {
 	}
 	c := loadSettings(path, testLogger()).Get()
 	v := c.AccountPrefs[42]
-	if v.Notifications.Idle || v.Notifications.IdleSeconds != defaultIdleSeconds {
-		t.Fatalf("migrated idle settings = %+v, want off and %d seconds", v.Notifications, defaultIdleSeconds)
+	if v.Notifications.Idle || v.Notifications.IdleSeconds != defaultIdleSeconds || v.Notifications.IdleSnooze {
+		t.Fatalf("migrated idle settings = %+v, want off, %d seconds and snooze off", v.Notifications, defaultIdleSeconds)
 	}
 	if v.Notifications.Satiation || v.Notifications.SatiationThreshold != 0 || v.Display.Satiation {
 		t.Fatalf("migration overwrote satiation settings: %+v", v)

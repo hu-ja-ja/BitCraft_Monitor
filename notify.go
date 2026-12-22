@@ -647,24 +647,32 @@ func (a *App) satiationAlertDue(e bitcraft.Event, enabled bool, threshold float6
 	return true
 }
 
+// toastSink sends a notification and is replaced in tests to avoid OS toasts.
+var toastSink = func(a *App, id, title, body string, accountID uint64) {
+	a.showSystemNotification(id, title, body, accountID)
+}
+
 func (a *App) notify(id string, kind notifyKind, n notice, accountID uint64) {
-	a.notifyAt(id, kind, n, accountID, time.Now())
+	a.notifyAt(id, kind, n, accountID, time.Now(), true)
 }
 
 // notifyAt shows a notification unless the same id notified within the
 // configured cooldown. Suppressed notifications skip badges and history too.
-func (a *App) notifyAt(id string, kind notifyKind, n notice, accountID uint64, now time.Time) {
+// record is false for snooze reminders, which show only the toast.
+func (a *App) notifyAt(id string, kind notifyKind, n notice, accountID uint64, now time.Time, record bool) {
 	cooldown := time.Duration(a.cfg.Get().Notifications.NotifyCooldownSeconds) * time.Second
 	if !a.allowNotify(id, now, cooldown) {
 		return
 	}
-	if accountID != 0 {
-		a.rememberNotify(accountID, kind, now)
+	if record {
+		if accountID != 0 {
+			a.rememberNotify(accountID, kind, now)
+		}
+		a.rememberHistory(kind, n, accountID, now)
 	}
 	title := notifyTitle(kind)
 	body := n.body(kind, a.staticData())
-	a.rememberHistory(kind, n, accountID, now)
-	a.showSystemNotification(id, title, body, accountID)
+	toastSink(a, id, title, body, accountID)
 }
 
 // allowNotify reports whether id may notify now, recording the time when it
@@ -707,6 +715,9 @@ func (a *App) staticData() *bitcraft.Static {
 // rememberHistory queues a record for the main thread, where the history
 // signal is owned. The time is the moment the notification fired.
 func (a *App) rememberHistory(kind notifyKind, n notice, accountID uint64, at time.Time) {
+	if a.notifyHistory == nil {
+		return
+	}
 	mygo.RunOnMain(func() {
 		a.appendHistoryRecord(kind, n, accountID, at)
 	})
@@ -768,17 +779,39 @@ func (a *App) notifyTravelDone(prev, next []bitcraft.AccountView, now time.Time)
 	}
 }
 
+const (
+	idleSnoozeInterval = 30 * time.Second
+	idleSnoozeLimit    = 10
+)
+
+type idleAlert struct {
+	since   time.Time
+	next    time.Time
+	repeats int
+}
+
+type idlePrefs struct {
+	Enabled bool
+	Seconds int
+	Snooze  bool
+}
+
+type idleNotification struct {
+	AccountID uint64
+	Repeat    bool
+}
+
 // notifyIdleAccounts reports accounts that have stood idle for their configured
 // threshold. The overlay loop is the only place that sees time pass without a
 // relay update, so idle detection runs here.
 func (a *App) notifyIdleAccounts(views []bitcraft.AccountView, now time.Time) {
 	if a.idleAlerted == nil {
-		a.idleAlerted = map[uint64]time.Time{}
+		a.idleAlerted = map[uint64]idleAlert{}
 	}
 	cfg := a.cfg.Get()
-	due := idleDue(views, now, a.idleAlerted, func(id uint64) (bool, int) {
+	due := idleDue(views, now, a.idleAlerted, func(id uint64) idlePrefs {
 		np := cfg.accountNotificationPrefs(id)
-		return np.Idle, np.IdleSeconds
+		return idlePrefs{Enabled: np.Idle, Seconds: np.IdleSeconds, Snooze: np.IdleSnooze}
 	})
 	if len(due) == 0 {
 		return
@@ -787,53 +820,92 @@ func (a *App) notifyIdleAccounts(views []bitcraft.AccountView, now time.Time) {
 	for _, v := range views {
 		names[v.EntityID] = v.Username
 	}
-	for _, id := range due {
+	for _, d := range due {
+		id := d.AccountID
 		name := names[id]
 		if name == "" {
 			name = strconv.FormatUint(id, 10)
 		}
 		seconds := cfg.accountNotificationPrefs(id).IdleSeconds
-		a.notify("bc/idle/"+strconv.FormatUint(id, 10), notifyIdle,
-			notice{account: name, seconds: seconds}, id)
+		n := notice{account: name, seconds: seconds}
+		key := "bc/idle/" + strconv.FormatUint(id, 10)
+		a.notifyAt(key, notifyIdle, n, id, time.Now(), !d.Repeat)
 	}
 }
 
 // idleDue updates the per-account idle alert state and returns the accounts
-// whose idle time just reached their enabled threshold. It records which
-// idle spell (its IdleSince) was notified: a new spell re-arms, while a
-// temporary disconnect keeps the record so reconnecting does not repeat it.
-func idleDue(views []bitcraft.AccountView, now time.Time, alerted map[uint64]time.Time, prefs func(uint64) (bool, int)) []uint64 {
-	var due []uint64
+// due for a notification: the first after the threshold, then snooze repeats
+// while the same idle spell continues. A new idle spell re-arms, while a
+// temporary disconnect keeps the state so reconnecting does not restart it.
+func idleDue(views []bitcraft.AccountView, now time.Time, alerts map[uint64]idleAlert, prefs func(uint64) idlePrefs) []idleNotification {
+	var due []idleNotification
 	idle := map[uint64]bool{}
 	for _, v := range views {
 		if !v.HasData || !v.Online || v.IdleSince.IsZero() {
-			delete(alerted, v.EntityID)
+			delete(alerts, v.EntityID)
 			continue
 		}
 		idle[v.EntityID] = true
-		if at, ok := alerted[v.EntityID]; ok && !at.Equal(v.IdleSince) {
-			delete(alerted, v.EntityID)
-		}
-		enabled, seconds := prefs(v.EntityID)
-		if !enabled || seconds <= 0 {
-			delete(alerted, v.EntityID)
+		p := prefs(v.EntityID)
+		if !p.Enabled || p.Seconds <= 0 {
+			delete(alerts, v.EntityID)
 			continue
+		}
+		alert, ok := alerts[v.EntityID]
+		if ok && !alert.since.Equal(v.IdleSince) {
+			delete(alerts, v.EntityID)
+			ok = false
 		}
 		if !v.Connected {
 			continue
 		}
-		if _, ok := alerted[v.EntityID]; ok {
+		if !ok {
+			if now.Sub(v.IdleSince) < time.Duration(p.Seconds)*time.Second {
+				continue
+			}
+			alert = idleAlert{since: v.IdleSince}
+			if p.Snooze {
+				alert.next = now.Add(idleSnoozeInterval)
+			}
+			alerts[v.EntityID] = alert
+			due = append(due, idleNotification{AccountID: v.EntityID})
 			continue
 		}
-		if now.Sub(v.IdleSince) < time.Duration(seconds)*time.Second {
+		if !p.Snooze {
+			if !alert.next.IsZero() {
+				alert.next = time.Time{}
+				alerts[v.EntityID] = alert
+			}
 			continue
 		}
-		alerted[v.EntityID] = v.IdleSince
-		due = append(due, v.EntityID)
+		if alert.next.IsZero() {
+			if alert.repeats >= idleSnoozeLimit {
+				continue
+			}
+			alert.next = now.Add(idleSnoozeInterval)
+			alerts[v.EntityID] = alert
+			continue
+		}
+		if now.Before(alert.next) {
+			continue
+		}
+		if alert.repeats >= idleSnoozeLimit {
+			alert.next = time.Time{}
+			alerts[v.EntityID] = alert
+			continue
+		}
+		alert.repeats++
+		if alert.repeats < idleSnoozeLimit {
+			alert.next = now.Add(idleSnoozeInterval)
+		} else {
+			alert.next = time.Time{}
+		}
+		alerts[v.EntityID] = alert
+		due = append(due, idleNotification{AccountID: v.EntityID, Repeat: true})
 	}
-	for id := range alerted {
+	for id := range alerts {
 		if !idle[id] {
-			delete(alerted, id)
+			delete(alerts, id)
 		}
 	}
 	return due

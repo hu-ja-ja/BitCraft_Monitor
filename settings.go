@@ -46,6 +46,7 @@ type prefs struct {
 	buffs              bool
 	idle               bool
 	idleSeconds        int
+	idleSnooze         bool
 	cooldownSeconds    int
 	spawns             bool
 	focusGame          bool
@@ -142,6 +143,7 @@ func (a *App) settingsView() {
 			buffs:              a.notifyBuffs.Get(),
 			idle:               a.notifyIdle.Get(),
 			idleSeconds:        a.notifyIdleSeconds.Get(),
+			idleSnooze:         a.notifyIdleSnooze.Get(),
 			cooldownSeconds:    a.notifyCooldown.Get(),
 			spawns:             a.notifySpawns.Get(),
 			focusGame:          a.notifyFocus.Get(),
@@ -617,6 +619,7 @@ func (a *App) accountSettingsPanel(st *accountSignals) {
 			switchRow(locales.NotifyPassive, st.notifyPassive)
 			switchRow(locales.NotifyTravel, st.notifyTravel)
 			secondsNotifyRow(locales.NotifyIdle(), locales.NotifyIdleSeconds(), st.notifyIdle, st.notifyIdleSeconds)
+			switchRow(locales.NotifyIdleSnooze, st.notifyIdleSnooze)
 			ui.Box().Style(separatorStyle)
 			ui.Text(locales.NotifyBuffsSection()).Style(groupTitleStyle)
 			switchRow(locales.NotifyBuffs, st.notifyBuffs)
@@ -705,7 +708,10 @@ func (a *App) notificationsTab() {
 			a.placeableFilterSettingRow()
 		})
 
-		settingsGroup(locales.NotifyCooldown(), func() {
+		settingsGroup(locales.NotifyFrequencySection(), func() {
+			switchRow(locales.NotifyIdleSnooze, a.notifyIdleSnooze)
+			ui.Text(locales.NotifyIdleSnoozeHint()).Style(mutedStyle)
+			ui.Box().Style(separatorStyle)
 			cooldownNotifyRow(locales.NotifyCooldownSeconds(), a.notifyCooldown)
 			ui.Text(locales.NotifyCooldownHint).Style(mutedStyle)
 		})

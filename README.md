@@ -79,7 +79,9 @@ the data is available, the overlay displays IDs instead of names.
 - Get notified when an account stays idle with no movement, work or other
   activity for a set time. Natural stamina and HP recovery count only while
   the matching buff is active, and knocked-out time counts from when the
-  account is knocked out. Idle notifications are off by default.
+  account is knocked out. Idle snooze reminders can repeat the notification
+  every 30 seconds up to 10 times while the same idle spell continues. Idle
+  notifications are off by default.
 - Get notified when one of your accounts spawns a Geode, Magnetic Rock,
   Trophy Fish, Gypsite Pit, Mud Hole or another extraction spawn. A shared
   spawn filter lets you choose which spawns alert you. Spawn alerts are off

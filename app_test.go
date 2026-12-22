@@ -131,6 +131,7 @@ func newSettingsTestApp(t *testing.T) *App {
 		buffFilterQuery:      ui.NewSignal(""),
 		notifyIdle:           ui.NewSignal(false),
 		notifyIdleSeconds:    ui.NewSignal(defaultIdleSeconds),
+		notifyIdleSnooze:     ui.NewSignal(false),
 		notifyCooldown:       ui.NewSignal(defaultNotifyCooldownSeconds),
 		notifySpawns:         ui.NewSignal(true),
 		spawnSilenced:        ui.NewSignalFunc([]string(nil), nil),
@@ -165,7 +166,7 @@ func TestAccountSettingsPanelPersists(t *testing.T) {
 	}
 	texts := tt.Texts()
 	last := -1
-	for _, label := range []string{"満腹度低下", "スタミナ回復", "HP減少", "作業完了", "パッシブクラフト完了", "移動完了", "放置", "バフ終了", "設置物の完了・消滅・状態変化", "満腹度を表示", "HPを表示", "現在の作業を表示", "パッシブクラフトを表示", "設置物を表示"} {
+	for _, label := range []string{"満腹度低下", "スタミナ回復", "HP減少", "作業完了", "パッシブクラフト完了", "移動完了", "放置", "放置中はスヌーズ再通知", "バフ終了", "設置物の完了・消滅・状態変化", "満腹度を表示", "HPを表示", "現在の作業を表示", "パッシブクラフトを表示", "設置物を表示"} {
 		i := indexOf(texts, label)
 		if i < 0 || i < last {
 			t.Fatalf("%q is missing or out of card order: %q", label, texts)
@@ -178,10 +179,11 @@ func TestAccountSettingsPanelPersists(t *testing.T) {
 	st.notifySatiationMin.Set(15)
 	st.notifyIdle.Set(true)
 	st.notifyIdleSeconds.Set(45)
+	st.notifyIdleSnooze.Set(true)
 	tt.Frame()
 	saved, ok := a.cfg.Get().AccountPrefs[42]
 	if !ok || saved.Display.Health || saved.Notifications.HealthMinLoss != 25 || saved.Display.Satiation || saved.Notifications.SatiationThreshold != 15 ||
-		!saved.Notifications.Idle || saved.Notifications.IdleSeconds != 45 {
+		!saved.Notifications.Idle || saved.Notifications.IdleSeconds != 45 || !saved.Notifications.IdleSnooze {
 		t.Fatalf("saved account settings = %+v, ok = %v", saved, ok)
 	}
 	st.custom.Set(false)
@@ -301,6 +303,7 @@ func TestAccountCardNotifyBadge(t *testing.T) {
 		buffFilterQuery:      ui.NewSignal(""),
 		notifyIdle:           ui.NewSignal(false),
 		notifyIdleSeconds:    ui.NewSignal(defaultIdleSeconds),
+		notifyIdleSnooze:     ui.NewSignal(false),
 		notifySpawns:         ui.NewSignal(true),
 		spawnSilenced:        ui.NewSignalFunc([]string(nil), nil),
 		spawnFilterQuery:     ui.NewSignal(""),
@@ -694,62 +697,64 @@ func TestTravelDue(t *testing.T) {
 
 func TestIdleDue(t *testing.T) {
 	now := time.Now()
-	prefs := func(enabled bool, seconds int) func(uint64) (bool, int) {
-		return func(uint64) (bool, int) { return enabled, seconds }
+	prefs := func(enabled bool, seconds int) func(uint64) idlePrefs {
+		return func(uint64) idlePrefs {
+			return idlePrefs{Enabled: enabled, Seconds: seconds}
+		}
 	}
 	idle := bitcraft.AccountView{
 		EntityID: 7, Connected: true, HasData: true, Online: true,
 		IdleSince: now.Add(-31 * time.Second),
 	}
 	start := idle.IdleSince
-	alerted := map[uint64]time.Time{}
-	if due := idleDue([]bitcraft.AccountView{idle}, now, alerted, prefs(true, 31)); len(due) != 1 || due[0] != 7 {
-		t.Fatalf("due at threshold = %v", due)
+	alerts := map[uint64]idleAlert{}
+	if due := idleDue([]bitcraft.AccountView{idle}, now, alerts, prefs(true, 31)); len(due) != 1 || due[0].AccountID != 7 || due[0].Repeat {
+		t.Fatalf("due at threshold = %+v", due)
 	}
-	if got, ok := alerted[7]; !ok || !got.Equal(start) {
-		t.Fatalf("alerted idle spell = %v, %v; want %v", got, ok, start)
+	if got, ok := alerts[7]; !ok || !got.since.Equal(start) {
+		t.Fatalf("alerted idle spell = %+v, %v; want %v", got, ok, start)
 	}
-	if due := idleDue([]bitcraft.AccountView{idle}, now, alerted, prefs(true, 30)); len(due) != 0 {
-		t.Fatalf("repeat notification = %v", due)
+	if due := idleDue([]bitcraft.AccountView{idle}, now, alerts, prefs(true, 30)); len(due) != 0 {
+		t.Fatalf("repeat notification = %+v", due)
 	}
 	// A new idle spell re-arms even though IdleSince never became zero.
 	next := idle
 	next.IdleSince = now.Add(-29 * time.Second)
-	if due := idleDue([]bitcraft.AccountView{next}, now, alerted, prefs(true, 30)); len(due) != 0 || len(alerted) != 0 {
-		t.Fatalf("new spell before threshold = %v alerted=%v", due, alerted)
+	if due := idleDue([]bitcraft.AccountView{next}, now, alerts, prefs(true, 30)); len(due) != 0 || len(alerts) != 0 {
+		t.Fatalf("new spell before threshold = %+v alerts=%v", due, alerts)
 	}
-	if due := idleDue([]bitcraft.AccountView{next}, now.Add(2*time.Second), alerted, prefs(true, 30)); len(due) != 1 {
-		t.Fatalf("new spell at threshold = %v", due)
+	if due := idleDue([]bitcraft.AccountView{next}, now.Add(2*time.Second), alerts, prefs(true, 30)); len(due) != 1 || due[0].AccountID != 7 {
+		t.Fatalf("new spell at threshold = %+v", due)
 	}
 	// Activity that ends idling clears the remembered spell.
 	active := idle
 	active.IdleSince = time.Time{}
-	alerted = map[uint64]time.Time{7: start}
-	if due := idleDue([]bitcraft.AccountView{active}, now, alerted, prefs(true, 30)); len(due) != 0 || len(alerted) != 0 {
-		t.Fatalf("activity = %v alerted=%v", due, alerted)
+	alerts = map[uint64]idleAlert{7: {since: start}}
+	if due := idleDue([]bitcraft.AccountView{active}, now, alerts, prefs(true, 30)); len(due) != 0 || len(alerts) != 0 {
+		t.Fatalf("activity = %+v alerts=%v", due, alerts)
 	}
 	// A temporary disconnect keeps the recorded spell so reconnect does not
 	// repeat the same notification.
-	alerted = map[uint64]time.Time{}
-	idleDue([]bitcraft.AccountView{idle}, now, alerted, prefs(true, 30))
+	alerts = map[uint64]idleAlert{}
+	idleDue([]bitcraft.AccountView{idle}, now, alerts, prefs(true, 30))
 	offline := idle
 	offline.Connected = false
-	if due := idleDue([]bitcraft.AccountView{offline}, now.Add(2*time.Second), alerted, prefs(true, 30)); len(due) != 0 || !alerted[7].Equal(start) {
-		t.Fatalf("disconnect = %v alerted=%v", due, alerted)
+	if due := idleDue([]bitcraft.AccountView{offline}, now.Add(2*time.Second), alerts, prefs(true, 30)); len(due) != 0 || !alerts[7].since.Equal(start) {
+		t.Fatalf("disconnect = %+v alerts=%v", due, alerts)
 	}
-	if due := idleDue([]bitcraft.AccountView{idle}, now.Add(3*time.Second), alerted, prefs(true, 30)); len(due) != 0 {
-		t.Fatalf("reconnect repeat = %v", due)
+	if due := idleDue([]bitcraft.AccountView{idle}, now.Add(3*time.Second), alerts, prefs(true, 30)); len(due) != 0 {
+		t.Fatalf("reconnect repeat = %+v", due)
 	}
 	// A different spell that began while disconnected re-arms on reconnect.
 	changed := idle
 	changed.IdleSince = idle.IdleSince.Add(5 * time.Second)
 	offlineChanged := offline
 	offlineChanged.IdleSince = changed.IdleSince
-	if due := idleDue([]bitcraft.AccountView{offlineChanged}, now.Add(4*time.Second), alerted, prefs(true, 30)); len(due) != 0 || len(alerted) != 0 {
-		t.Fatalf("new spell while offline = %v alerted=%v", due, alerted)
+	if due := idleDue([]bitcraft.AccountView{offlineChanged}, now.Add(4*time.Second), alerts, prefs(true, 30)); len(due) != 0 || len(alerts) != 0 {
+		t.Fatalf("new spell while offline = %+v alerts=%v", due, alerts)
 	}
-	if due := idleDue([]bitcraft.AccountView{changed}, now.Add(35*time.Second), alerted, prefs(true, 30)); len(due) != 1 {
-		t.Fatalf("changed spell after reconnect = %v", due)
+	if due := idleDue([]bitcraft.AccountView{changed}, now.Add(35*time.Second), alerts, prefs(true, 30)); len(due) != 1 || due[0].AccountID != 7 {
+		t.Fatalf("changed spell after reconnect = %+v", due)
 	}
 	// Missing connection, online state, data or idle start does not notify.
 	for _, v := range []bitcraft.AccountView{
@@ -757,27 +762,85 @@ func TestIdleDue(t *testing.T) {
 		{EntityID: 7, HasData: true, Online: false, Connected: true, IdleSince: idle.IdleSince},
 		{EntityID: 7, Online: true, Connected: true, IdleSince: time.Time{}},
 	} {
-		if due := idleDue([]bitcraft.AccountView{v}, now, map[uint64]time.Time{}, prefs(true, 30)); len(due) != 0 {
-			t.Fatalf("not idling %+v due = %v", v, due)
+		if due := idleDue([]bitcraft.AccountView{v}, now, map[uint64]idleAlert{}, prefs(true, 30)); len(due) != 0 {
+			t.Fatalf("not idling %+v due = %+v", v, due)
 		}
 	}
 	// Disabled and longer thresholds do not notify.
-	alerted = map[uint64]time.Time{}
-	if due := idleDue([]bitcraft.AccountView{idle}, now, alerted, prefs(false, 30)); len(due) != 0 || len(alerted) != 0 {
-		t.Fatalf("disabled = %v alerted=%v", due, alerted)
+	alerts = map[uint64]idleAlert{}
+	if due := idleDue([]bitcraft.AccountView{idle}, now, alerts, prefs(false, 30)); len(due) != 0 || len(alerts) != 0 {
+		t.Fatalf("disabled = %+v alerts=%v", due, alerts)
 	}
-	if due := idleDue([]bitcraft.AccountView{idle}, now, map[uint64]time.Time{}, prefs(true, 60)); len(due) != 0 {
-		t.Fatalf("threshold 60 = %v", due)
+	if due := idleDue([]bitcraft.AccountView{idle}, now, map[uint64]idleAlert{}, prefs(true, 60)); len(due) != 0 {
+		t.Fatalf("threshold 60 = %+v", due)
 	}
 	// Turning it off clears the alert, so turning it back on notifies once
 	// again for the same idle spell.
-	alerted = map[uint64]time.Time{}
-	idleDue([]bitcraft.AccountView{idle}, now, alerted, prefs(true, 30))
-	if due := idleDue([]bitcraft.AccountView{idle}, now, alerted, prefs(false, 30)); len(due) != 0 || len(alerted) != 0 {
-		t.Fatalf("disable re-arm = %v alerted=%v", due, alerted)
+	alerts = map[uint64]idleAlert{}
+	idleDue([]bitcraft.AccountView{idle}, now, alerts, prefs(true, 30))
+	if due := idleDue([]bitcraft.AccountView{idle}, now, alerts, prefs(false, 30)); len(due) != 0 || len(alerts) != 0 {
+		t.Fatalf("disable re-arm = %+v alerts=%v", due, alerts)
 	}
-	if due := idleDue([]bitcraft.AccountView{idle}, now, alerted, prefs(true, 30)); len(due) != 1 {
-		t.Fatalf("re-enable = %v", due)
+	if due := idleDue([]bitcraft.AccountView{idle}, now, alerts, prefs(true, 30)); len(due) != 1 || due[0].AccountID != 7 {
+		t.Fatalf("re-enable = %+v", due)
+	}
+}
+
+func TestIdleDueSnooze(t *testing.T) {
+	now := time.Now()
+	snooze := func(on bool) func(uint64) idlePrefs {
+		return func(uint64) idlePrefs {
+			return idlePrefs{Enabled: true, Seconds: 30, Snooze: on}
+		}
+	}
+	idle := bitcraft.AccountView{
+		EntityID: 7, Connected: true, HasData: true, Online: true,
+		IdleSince: now.Add(-31 * time.Second),
+	}
+	alerts := map[uint64]idleAlert{}
+	if due := idleDue([]bitcraft.AccountView{idle}, now, alerts, snooze(true)); len(due) != 1 || due[0].Repeat {
+		t.Fatalf("first alert = %+v", due)
+	}
+	if due := idleDue([]bitcraft.AccountView{idle}, now.Add(idleSnoozeInterval-time.Second), alerts, snooze(true)); len(due) != 0 {
+		t.Fatalf("repeat before snooze interval = %+v", due)
+	}
+	for i := 1; i <= idleSnoozeLimit; i++ {
+		at := now.Add(time.Duration(i) * idleSnoozeInterval)
+		if due := idleDue([]bitcraft.AccountView{idle}, at, alerts, snooze(true)); len(due) != 1 || due[0].AccountID != 7 || !due[0].Repeat {
+			t.Fatalf("snooze %d at %v = %+v", i, at, due)
+		}
+	}
+	if due := idleDue([]bitcraft.AccountView{idle}, now.Add(time.Duration(idleSnoozeLimit+1)*idleSnoozeInterval), alerts, snooze(true)); len(due) != 0 {
+		t.Fatalf("snooze past limit = %+v", due)
+	}
+	// The cap resets when activity ends the idle spell.
+	active := idle
+	active.IdleSince = time.Time{}
+	if due := idleDue([]bitcraft.AccountView{active}, now.Add(time.Second), alerts, snooze(true)); len(due) != 0 || len(alerts) != 0 {
+		t.Fatalf("activity after snooze = %+v alerts=%v", due, alerts)
+	}
+	// Turning snooze off stops reminders; turning it on again schedules a new one.
+	alerts = map[uint64]idleAlert{}
+	idleDue([]bitcraft.AccountView{idle}, now, alerts, snooze(true))
+	if due := idleDue([]bitcraft.AccountView{idle}, now.Add(idleSnoozeInterval), alerts, snooze(false)); len(due) != 0 || len(alerts) != 1 {
+		t.Fatalf("snooze off = %+v alerts=%v", due, alerts)
+	}
+	if due := idleDue([]bitcraft.AccountView{idle}, now.Add(2*idleSnoozeInterval), alerts, snooze(true)); len(due) != 0 {
+		t.Fatalf("snooze re-enabled too early = %+v", due)
+	}
+	if due := idleDue([]bitcraft.AccountView{idle}, now.Add(3*idleSnoozeInterval), alerts, snooze(true)); len(due) != 1 || !due[0].Repeat {
+		t.Fatalf("snooze re-enabled = %+v", due)
+	}
+	// Disconnects pause reminders and reconnect resumes the same idle spell.
+	alerts = map[uint64]idleAlert{}
+	idleDue([]bitcraft.AccountView{idle}, now, alerts, snooze(true))
+	offline := idle
+	offline.Connected = false
+	if due := idleDue([]bitcraft.AccountView{offline}, now.Add(idleSnoozeInterval), alerts, snooze(true)); len(due) != 0 {
+		t.Fatalf("snooze while offline = %+v", due)
+	}
+	if due := idleDue([]bitcraft.AccountView{idle}, now.Add(idleSnoozeInterval), alerts, snooze(true)); len(due) != 1 || !due[0].Repeat {
+		t.Fatalf("snooze after reconnect = %+v", due)
 	}
 }
 
