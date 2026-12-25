@@ -187,13 +187,22 @@ fields.
 ### Travel and movement
 
 - `travel_state` looks at `player_action_state` rows with
-  `ACTION_PLAYER_MOVE` (22) or `ACTION_DEPLOYABLE_MOVE` (23). Deployable
-  movement counts only when `mounting_state.deployable_slot == 0`. Base layer
-  (0) wins if present; otherwise the last scanned movement row.
-- End time is `start_time + duration` (milliseconds → microseconds). A travel
-  record is returned only while `now <= end + TRAVEL_GRACE_MS` where
-  `TRAVEL_GRACE_MS = 3000`; it contains `walking: true` and `ends_at_micros`.
-  This 3-second visibility grace is separate from Go's 2-second arrival
+  `ACTION_PLAYER_MOVE` (22) or `ACTION_DEPLOYABLE_MOVE` (23). Rows outside the
+  three-second visibility grace are ignored before selection; base layer (0)
+  wins among valid rows, otherwise the first valid row. Deployable movement
+  covers every mounted player, not only the driver.
+- End time is `start_time + duration` (milliseconds → microseconds);
+  `TRAVEL_GRACE_MS = 3000`, and `ends_at_micros` is the leg's end.
+- Without a valid move row, consecutive `mobile_entity_state` location changes
+  within 500 ms are stored as `last_moved` and yield walking with
+  `ends_at_micros` set to the last change time. This covers continuous and
+  mounted movement even when the move action row briefly clears; a single jump
+  such as mounting or teleporting is not movement. A stored location change
+  keeps walking for `MOBILE_MOTION_GRACE_MS = 500` before Go applies its
+  two-second arrival grace. `is_walking` is the roleplay-walk mode flag, not
+  movement.
+- The three-second visibility grace belongs to timed legs; stored location
+  changes use their own 500 ms grace, separate from Go's two-second arrival
   notification grace.
 
 ### Death, stun, and knocked out
@@ -334,7 +343,7 @@ instead of moving the anchor.
 
 ### Go: threshold, re-arm, and snooze
 
-`notifyIdleAccounts` runs on every one-second snapshot and passes
+`notifyIdleAccounts` runs on every snapshot and passes
 `snap.Accounts` and `snap.Now` (server-adjusted) to `idleDue`, with per-account
 prefs from the config. The state map is keyed by account ID and stores:
 
@@ -545,7 +554,7 @@ and the after state is absent or `<= 0`:
 
 ## Go Snapshot-Derived Checks
 
-The one-second overlay loop compares the previous and new snapshot on the main
+The 250 ms overlay loop compares the previous and new snapshot on the main
 thread. Order in the loop: flush deferred events, check travel, check buff end,
 check idle, then publish signals.
 

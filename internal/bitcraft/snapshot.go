@@ -34,8 +34,9 @@ type PassiveCraft struct {
 // Travel is the player's current movement.
 type Travel struct {
 	Walking bool
-	// EndsAt is the end of the last move leg. The server never sends an
-	// arrival row, so this is what tells a finished walk from a stopped one.
+	// EndsAt is the end of a timed move leg, or the last observed location
+	// update of continuous movement. Go uses it to tell a finished walk from
+	// a stopped one.
 	EndsAt time.Time
 }
 

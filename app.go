@@ -330,8 +330,10 @@ func (a *App) focusOverlay() {
 	a.overlay.Focus()
 }
 
+const overlayFrameInterval = 250 * time.Millisecond
+
 func (a *App) loop() {
-	t := time.NewTicker(time.Second)
+	t := time.NewTicker(overlayFrameInterval)
 	defer t.Stop()
 	badge := time.NewTicker(notifyBadgeTick)
 	defer badge.Stop()

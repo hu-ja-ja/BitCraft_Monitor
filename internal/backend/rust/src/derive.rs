@@ -11,6 +11,7 @@ use crate::value::{option_value, timestamp_micros, to_f64, to_i64, to_u64, Row};
 use std::collections::{HashMap, HashSet};
 
 pub const TRAVEL_GRACE_MS: i64 = 3000;
+pub const MOBILE_MOTION_GRACE_MS: i64 = 500;
 
 pub fn build_account_view(
     acc: &crate::mygo::Account,
@@ -832,39 +833,42 @@ fn active_buffs(
 // ---- travel ----
 
 fn travel_state(st: &Store, id: u64, now: i64) -> Option<Travel> {
-    let mut chosen: Option<&Row> = None;
-    for r in st.iter_rows_where("player_action_state", "entity_id", id) {
-        let atype = enum_tag(r.get("action_type"));
-        if atype != ACTION_PLAYER_MOVE && atype != ACTION_DEPLOYABLE_MOVE {
-            continue;
-        }
-        if atype == ACTION_DEPLOYABLE_MOVE && !is_deployable_driver(st, id) {
-            continue;
-        }
-        let layer = enum_tag(r.get("layer"));
-        if layer == 0 {
-            chosen = Some(r);
-            break;
-        }
-        chosen = Some(r);
-    }
-    let row = chosen?;
-    let end_ms = move_end_micros(row)?;
-    let end_micros = end_ms * 1000;
-    if now > end_micros + TRAVEL_GRACE_MS * 1000 {
-        return None;
-    }
+    let action_end = move_action_end_micros(st, id, now);
+    let end_micros = match action_end {
+        Some(end) => end,
+        None => st
+            .last_moved(id)
+            .filter(|&at| now >= at && now - at <= MOBILE_MOTION_GRACE_MS * 1000)?,
+    };
     Some(Travel {
         walking: true,
         ends_at_micros: end_micros,
     })
 }
 
-fn is_deployable_driver(st: &Store, id: u64) -> bool {
-    let Some(mounted) = st.row("mounting_state", id) else {
-        return false;
-    };
-    row_i64(mounted, "deployable_slot") == Some(0)
+fn move_action_end_micros(st: &Store, id: u64, now: i64) -> Option<i64> {
+    let mut chosen: Option<(bool, i64)> = None;
+    for r in st.iter_rows_where("player_action_state", "entity_id", id) {
+        let atype = enum_tag(r.get("action_type"));
+        if atype != ACTION_PLAYER_MOVE && atype != ACTION_DEPLOYABLE_MOVE {
+            continue;
+        }
+        let Some(end_ms) = move_end_micros(r) else {
+            continue;
+        };
+        let end_micros = end_ms * 1000;
+        if now > end_micros + TRAVEL_GRACE_MS * 1000 {
+            continue;
+        }
+        let base = enum_tag(r.get("layer")) == 0;
+        if base || chosen.is_none() {
+            chosen = Some((base, end_micros));
+            if base {
+                break;
+            }
+        }
+    }
+    chosen.map(|(_, end)| end)
 }
 
 // ---- event detection ----
@@ -2274,6 +2278,165 @@ mod tests {
             st.sticky_work_for(5).is_none(),
             "finished sticky is dropped"
         );
+    }
+
+    fn travel_mobile(location: (i64, i64), destination: (i64, i64), is_walking: bool) -> Val {
+        obj(&[
+            ("entity_id", u(1)),
+            ("location_x", i(location.0)),
+            ("location_z", i(location.1)),
+            ("destination_x", i(destination.0)),
+            ("destination_z", i(destination.1)),
+            ("dimension", i(0)),
+            ("is_walking", Val::Bool(is_walking)),
+        ])
+    }
+
+    fn travel_mobile_update(
+        at: i64,
+        location: (i64, i64),
+        destination: (i64, i64),
+        is_walking: bool,
+    ) -> Batch {
+        Batch {
+            tables: vec![TableUpdate {
+                table: "mobile_entity_state".into(),
+                inserts: vec![std::sync::Arc::new(travel_mobile(
+                    location,
+                    destination,
+                    is_walking,
+                ))],
+                deletes: vec![],
+                events: vec![],
+            }],
+            at_micros: at,
+        }
+    }
+
+    fn travel_action(
+        auto_id: u64,
+        action: i64,
+        layer: i64,
+        start_ms: i64,
+        duration_ms: i64,
+    ) -> Val {
+        obj(&[
+            ("auto_id", u(auto_id)),
+            ("entity_id", u(1)),
+            ("action_type", enum_v(action)),
+            ("layer", enum_v(layer)),
+            ("start_time", u(start_ms as u64)),
+            ("duration", u(duration_ms as u64)),
+        ])
+    }
+
+    fn travel_batch(mobile: Option<Val>, actions: Vec<Val>) -> Batch {
+        let mut tables = Vec::new();
+        if let Some(mobile) = mobile {
+            tables.push(("mobile_entity_state", vec![mobile]));
+        }
+        if !actions.is_empty() {
+            tables.push(("player_action_state", actions));
+        }
+        snapshot_batch(tables)
+    }
+
+    #[test]
+    fn travel_uses_move_rows_and_motion_history() {
+        let stationary = || travel_mobile((100, 200), (100, 200), false);
+        let mut st = Store::new();
+
+        // RP walking is a character mode, not movement.
+        st.Replace(&travel_batch(
+            Some(travel_mobile((100, 200), (100, 200), true)),
+            vec![],
+        ));
+        assert!(travel_state(&st, 1, 10_000_000).is_none());
+
+        // Timed move legs keep their own end time and 3-second grace.
+        let end_micros = 4_000_000i64;
+        let in_grace = end_micros + TRAVEL_GRACE_MS * 1000;
+        st.Replace(&travel_batch(
+            Some(stationary()),
+            vec![travel_action(1, ACTION_PLAYER_MOVE, 0, 1_000, 3_000)],
+        ));
+        let travel = travel_state(&st, 1, in_grace).expect("move leg grace");
+        assert_eq!(travel.ends_at_micros, end_micros);
+
+        // Deployable movement covers every passenger, without a driver slot.
+        st.Replace(&travel_batch(
+            Some(stationary()),
+            vec![travel_action(1, ACTION_DEPLOYABLE_MOVE, 0, 1_000, 3_000)],
+        ));
+        let travel = travel_state(&st, 1, in_grace).expect("deployable move leg");
+        assert_eq!(travel.ends_at_micros, end_micros);
+
+        // A stale base-layer row does not hide a valid upper-layer row.
+        st.Replace(&travel_batch(
+            Some(stationary()),
+            vec![
+                travel_action(1, ACTION_PLAYER_MOVE, 0, 1_000, 1_000),
+                travel_action(2, ACTION_DEPLOYABLE_MOVE, 1, 1_000, 3_000),
+            ],
+        ));
+        let travel = travel_state(&st, 1, in_grace).expect("valid upper move row");
+        assert_eq!(travel.ends_at_micros, end_micros);
+
+        // Expired rows and RP walking alone do not report walking.
+        st.Replace(&travel_batch(
+            Some(travel_mobile((100, 200), (100, 200), true)),
+            vec![travel_action(1, ACTION_PLAYER_MOVE, 0, 1_000, 3_000)],
+        ));
+        assert!(travel_state(&st, 1, in_grace + 1).is_none());
+
+        // A single location jump (mount or teleport) is not continuous movement.
+        let now = 10_000_000i64;
+        st.Replace(&travel_batch(Some(stationary()), vec![]));
+        st.Apply(&travel_mobile_update(now, (150, 200), (180, 200), false));
+        assert!(travel_state(&st, 1, now).is_none());
+
+        // Chained location changes within 500 ms report walking until grace ends.
+        let t2 = now + 100_000;
+        st.Apply(&travel_mobile_update(t2, (180, 200), (200, 200), false));
+        let travel = travel_state(&st, 1, t2).expect("continuous movement");
+        assert!(travel.walking);
+        assert_eq!(travel.ends_at_micros, t2);
+        assert!(travel_state(&st, 1, t2 + MOBILE_MOTION_GRACE_MS * 1000).is_some());
+        assert!(travel_state(&st, 1, t2 + MOBILE_MOTION_GRACE_MS * 1000 + 1).is_none());
+
+        // Mounted movement is tracked from location changes without a move row.
+        st.Replace(&travel_batch(Some(stationary()), vec![]));
+        st.Apply(&travel_mobile_update(now, (120, 200), (140, 200), false));
+        st.Apply(&travel_mobile_update(t2, (140, 200), (160, 200), false));
+        assert!(travel_state(&st, 1, t2).is_some());
+
+        // A mounting transition clears motion history from location updates.
+        st.Apply(&Batch {
+            tables: vec![TableUpdate {
+                table: "mounting_state".into(),
+                inserts: vec![std::sync::Arc::new(obj(&[
+                    ("entity_id", u(1)),
+                    ("deployable_entity_id", u(9)),
+                    ("deployable_slot", i(1)),
+                ]))],
+                deletes: vec![],
+                events: vec![],
+            }],
+            at_micros: t2 + 10_000,
+        });
+        assert!(travel_state(&st, 1, t2 + 10_000).is_none());
+
+        // Mounted movement still chains after the mount transition.
+        let m1 = t2 + 100_000;
+        let m2 = m1 + 100_000;
+        st.Apply(&travel_mobile_update(m1, (160, 200), (180, 200), false));
+        st.Apply(&travel_mobile_update(m2, (180, 200), (200, 200), false));
+        let travel = travel_state(&st, 1, m2).expect("mounted motion");
+        assert_eq!(travel.ends_at_micros, m2);
+
+        // A clock rebase discards motion history instead of making it current.
+        st.rebase_idle(m2 + 100_000);
+        assert!(travel_state(&st, 1, m2 + 100_000).is_none());
     }
 }
 

@@ -30,7 +30,7 @@ check it against `go.mod`, `mise.toml`, `mygo.json`, and
 
 | Item | Value |
 | --- | --- |
-| Code state | commit [`c926a563`](https://github.com/hu-ja-ja/BitCraft_Monitor/commit/c926a563ab24b6d5cc55ad538ee9449fcb6f2c2fafe2e7486e838c339da7e015), 2026-12-23 |
+| Code state | commit [`7e2235a6`](https://github.com/hu-ja-ja/BitCraft_Monitor/commit/7e2235a61bb01c7782894966b8b9730404c47e61374f01ca6a5133660f3a8b31), 2026-12-25 |
 | Application version | `0.4.0`, from `mygo.json` |
 | UI and process | Go `1.27.5`, MyGo `v1.0.0-beta.14` |
 | Backend | Rust `1.100.1`, `cdylib` crate `backend`, tokio 1 |
@@ -55,7 +55,7 @@ check it against `go.mod`, `mise.toml`, `mygo.json`, and
 - The Go, native-module, and Rust boundaries.
 - Relay connections, subscription planning, local row state, and derived
   account views.
-- The thread and callback model, including the one-second frame loop.
+- The thread and callback model, including the sub-second frame loop.
 - Static game data, localization, notification routing, and game-window
   matching.
 - Persistence, trust boundaries, updates, and test seams.
@@ -89,7 +89,7 @@ localized text, history, toasts, and window focus.
 
 There are deliberately two data channels, not one:
 
-- **Pull for frames:** Go calls `Snapshot()` once a second. The answer is a
+- **Pull for frames:** Go calls `Snapshot()` every 250 ms. The answer is a
   complete, consistent view for that frame. `Catalog()` is pulled only when
   the snapshot's `CatalogVersion` changes.
 - **Push for changes:** Rust calls `onEvents` with notification candidates,
@@ -381,7 +381,13 @@ not present as a current relay row:
 A batch produces before/after changes for `derive`. `build_account_view` then
 constructs a UI-ready view from the current rows and static data: online and
 connection state, vitals and maxima, current action and progress, placeables,
-active buffs, travel, attack/stun/knocked-out state, and `IdleSince`. Passive
+active buffs, travel, attack/stun/knocked-out state, and `IdleSince`. Travel
+is walking while a valid move action leg (`PlayerMove` or `DeployableMove`,
+including any deployable passenger) is within a three-second visibility grace,
+or `mobile_entity_state` locations changed in consecutive updates (including
+mounted movement); continuous movement reports the last location-update time
+as its end so stopping uses the same Go grace path. A single location jump
+such as mounting or teleporting is not movement. Passive
 crafts from the main and asset-region stores are merged by city, recipe, and
 status, and carry their city ID, city name, and region. City names come from
 the craft building's `claim_entity_id` and the subscribed `claim_state` row.
@@ -445,7 +451,7 @@ offset rebases idle clocks rather than creating a false idle spell.
 | Executor | Owns | Never does |
 | --- | --- | --- |
 | MyGo main thread | Windows, tray, views and `ui.Signal` state, settings application, history, notification badges, Go-side travel/idle/buff-end detection, and game-window focus. | Relay WebSocket/HTTP work, BSATN decoding, blocking player search. |
-| Go overlay-loop goroutine | One-second snapshot ticker and 50 ms badge ticker; native `Snapshot()` calls guarded against panics. | Mutate main-thread UI state directly. |
+| Go overlay-loop goroutine | 250 ms snapshot ticker and 50 ms badge ticker; native `Snapshot()` calls guarded against panics. | Mutate main-thread UI state directly. |
 | Go search goroutine | One blocking native search with a 25-second context timeout. | Touch search signals until `mygo.RunOnMain`. |
 | Rust tokio multi-thread runtime | Hub tasks, region/global connections, static refresh, HTTP calls, stores, and event detection. | Call Win32/MyGo directly; persistence and notification policy stay in Go callbacks. |
 | Toast worker goroutine, locked to one OS thread | WinRT COM-apartment toast sending from a bounded queue. | Relay work or UI rendering. |
@@ -556,7 +562,7 @@ sequenceDiagram
   S-->>R: SubscribeApplied rows
   R->>R: Merge owned rows and replace Store when base is complete
   R->>H: Mark live and request clock sync
-  loop every second
+  loop every 250 ms
     G->>H: Snapshot()
     H->>R: Derive views from main + asset-region stores
     H-->>G: Snapshot and CatalogVersion
@@ -582,8 +588,8 @@ Rust supplies candidates from row transitions. Go additionally derives three
 kinds from consecutive snapshots because no single row transition expresses
 them:
 
-- **Travel done:** the last walking leg ended, followed by a two-second grace
-  period so a new leg does not produce a false arrival.
+- **Travel done:** the walking state ends, followed by a two-second grace
+  period so resumed movement does not produce a false arrival.
 - **Idle:** `IdleSince` crosses the account's configured duration while the
   account remains online and connected. With idle snooze enabled, the same
   spell repeats every 30 seconds up to 10 times; resumed activity re-arms it,

@@ -7,6 +7,7 @@ use crate::value::{row_key, timestamp_micros, Row};
 use std::collections::{HashMap, HashSet};
 
 pub const MOVE_TOLERANCE: f64 = 500.0;
+const MOBILE_MOTION_CHAIN_MICROS: i64 = 500_000;
 
 #[derive(Clone, Debug, Default)]
 pub struct TableUpdate {
@@ -68,6 +69,8 @@ pub struct Store {
     last_active: HashMap<u64, i64>,
     last_stamina_change: HashMap<u64, i64>,
     last_health_change: HashMap<u64, i64>,
+    last_moved: HashMap<u64, i64>,
+    last_pos_change: HashMap<u64, i64>,
 }
 
 impl Store {
@@ -235,6 +238,12 @@ impl Store {
         self.note_craft_project(&changes);
         self.apply_sticky_changes_locked(&changes);
         self.note_idle_activity_locked(&changes, at, static_data);
+        for ch in &changes {
+            if ch.table == "mounting_state" {
+                self.last_moved.remove(&ch.key);
+                self.last_pos_change.remove(&ch.key);
+            }
+        }
         changes
     }
 
@@ -250,7 +259,15 @@ impl Store {
                 continue;
             }
             match ch.table.as_str() {
-                "mobile_entity_state" => self.note_active_locked(ch.key, at),
+                "mobile_entity_state" => {
+                    self.note_mobile_motion_locked(
+                        ch.key,
+                        ch.before.as_ref(),
+                        ch.after.as_ref(),
+                        at,
+                    );
+                    self.note_active_locked(ch.key, at);
+                }
                 "stamina_state" => {
                     if has_active_effect_buff(
                         self.tables
@@ -302,6 +319,31 @@ impl Store {
 
     fn note_active_locked(&mut self, account: u64, at: i64) {
         note_time_locked(&mut self.last_active, account, at);
+    }
+
+    fn note_mobile_motion_locked(
+        &mut self,
+        account: u64,
+        before: Option<&Row>,
+        after: Option<&Row>,
+        at: i64,
+    ) {
+        let Some(from) = before.and_then(mobile_location) else {
+            return;
+        };
+        let Some(to) = after.and_then(mobile_location) else {
+            return;
+        };
+        if from == to {
+            return;
+        }
+        if let Some(&prev) = self.last_pos_change.get(&account) {
+            let gap = at - prev;
+            if (0..=MOBILE_MOTION_CHAIN_MICROS).contains(&gap) {
+                self.last_moved.insert(account, at);
+            }
+        }
+        self.last_pos_change.insert(account, at);
     }
 
     fn apply_sticky_changes_locked(&mut self, changes: &[Change]) {
@@ -748,6 +790,10 @@ impl Store {
         self.last_health_change.get(&account).copied()
     }
 
+    pub fn last_moved(&self, account: u64) -> Option<i64> {
+        self.last_moved.get(&account).copied()
+    }
+
     pub fn rebase_idle(&mut self, at_micros: i64) {
         if at_micros == 0 {
             return;
@@ -761,6 +807,8 @@ impl Store {
                 *v = at_micros;
             }
         }
+        self.last_moved.clear();
+        self.last_pos_change.clear();
     }
 
     pub fn drop_sticky(&mut self, account: u64) {
@@ -918,6 +966,10 @@ fn action_rows_by_layer(rows: Option<&HashMap<u64, Row>>, id: u64) -> HashMap<i6
         }
     }
     out
+}
+
+fn mobile_location(row: &Row) -> Option<(i64, i64)> {
+    Some((row_i64(row, "location_x")?, row_i64(row, "location_z")?))
 }
 
 fn mobile_position(row: &Row) -> MobilePos {

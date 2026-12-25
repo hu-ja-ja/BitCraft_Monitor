@@ -684,6 +684,18 @@ func TestTravelDue(t *testing.T) {
 		t.Fatalf("early stop = %v, pending = %v", due, pending)
 	}
 
+	// Continuous movement ends at the last walking snapshot's time.
+	pending = map[uint64]time.Time{}
+	continuous := account(&bitcraft.Travel{Walking: true, EndsAt: now})
+	stopAt := now.Add(250 * time.Millisecond)
+	travelDue([]bitcraft.AccountView{continuous}, []bitcraft.AccountView{stopped}, stopAt, pending)
+	if due := travelDue([]bitcraft.AccountView{stopped}, []bitcraft.AccountView{stopped}, stopAt.Add(travelNotifyGrace-time.Millisecond), pending); len(due) != 0 {
+		t.Fatalf("continuous stop due early = %v", due)
+	}
+	if due := travelDue([]bitcraft.AccountView{stopped}, []bitcraft.AccountView{stopped}, stopAt.Add(travelNotifyGrace), pending); len(due) != 1 || due[0] != 7 {
+		t.Fatalf("continuous stop due = %v", due)
+	}
+
 	// Going offline cancels the pending notification.
 	pending = map[uint64]time.Time{}
 	travelDue([]bitcraft.AccountView{ended}, []bitcraft.AccountView{stopped}, now, pending)

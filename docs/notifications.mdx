@@ -175,17 +175,22 @@ finished**, and the body names what finished.
 
 #### Trigger
 
-- After the last travel leg ends, the character does not start walking again for
-  a short grace period.
-- There are two waits:
-  - travel remains "walking" for 3 seconds after the last leg's end;
-  - after that, the app waits 2 more seconds before notifying.
-  - In practice you are notified about 5 seconds after the last leg ends.
-- Starting another leg or going offline during the wait cancels the notification.
+- The character stops walking and does not start again for a short grace
+  period.
+- For a timed travel leg, travel stays "walking" for at least 3 seconds after
+  the leg's end.
+- When there is no timed leg, travel stays "walking" for 500 ms after the last
+  observed movement update.
+- Once walking ends, the app waits 2 more seconds before notifying.
+- Starting to walk again or going offline during the wait cancels the
+  notification.
 
 #### Note
 
-- Mounting, dismounting, or cancelling does not count as arrival.
+- Clearing a timed travel leg's action early on the server (for example when
+  mounting, dismounting, or cancelling) does not by itself count as arrival.
+  If movement continues afterward, its later stop counts as the end of
+  continuous movement.
 - Only accounts with Travel finished enabled (on by default) are notified.
 
 ### Idle Detected
