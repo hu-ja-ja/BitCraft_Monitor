@@ -1486,6 +1486,54 @@ func (msgs Messages) AccountCustomSettingsHint() string {
 	return Catalog.Format(msgs.locale, "accountCustomSettingsHint", nil)
 }
 
+// ResetAccountSettingsAction says "Reset account settings"
+// in the language the app shows.
+func ResetAccountSettingsAction() string {
+	return Catalog.Say("resetAccountSettingsAction", nil)
+}
+
+// ResetAccountSettingsAction says "Reset account settings"
+// in the language of msgs.
+func (msgs Messages) ResetAccountSettingsAction() string {
+	return Catalog.Format(msgs.locale, "resetAccountSettingsAction", nil)
+}
+
+// ResetAccountSettingsTitle says "Reset custom settings?"
+// in the language the app shows.
+func ResetAccountSettingsTitle() string {
+	return Catalog.Say("resetAccountSettingsTitle", nil)
+}
+
+// ResetAccountSettingsTitle says "Reset custom settings?"
+// in the language of msgs.
+func (msgs Messages) ResetAccountSettingsTitle() string {
+	return Catalog.Format(msgs.locale, "resetAccountSettingsTitle", nil)
+}
+
+// ResetAccountSettingsMessage says "“{name}” will use the global notification and display settings. Its custom settings will be deleted."
+// in the language the app shows.
+func ResetAccountSettingsMessage(name string) string {
+	return Catalog.Say("resetAccountSettingsMessage", map[string]any{"name": name})
+}
+
+// ResetAccountSettingsMessage says "“{name}” will use the global notification and display settings. Its custom settings will be deleted."
+// in the language of msgs.
+func (msgs Messages) ResetAccountSettingsMessage(name string) string {
+	return Catalog.Format(msgs.locale, "resetAccountSettingsMessage", map[string]any{"name": name})
+}
+
+// ResetAction says "Reset"
+// in the language the app shows.
+func ResetAction() string {
+	return Catalog.Say("resetAction", nil)
+}
+
+// ResetAction says "Reset"
+// in the language of msgs.
+func (msgs Messages) ResetAction() string {
+	return Catalog.Format(msgs.locale, "resetAction", nil)
+}
+
 // ReorderAccount says "Reorder {name}"
 // in the language the app shows.
 func ReorderAccount(name string) string {

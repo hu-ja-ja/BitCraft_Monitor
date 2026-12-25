@@ -493,7 +493,7 @@ func (a *App) settingsAccountRow(v settingsAccount) {
 			ui.Text(locales.AccountSettingsTrigger).Style(s.FontSize(11), s.TextColor(cMuted))
 		})
 		co.Panel(func(ui.Element) {
-			a.accountSettingsPanel(st)
+			a.accountSettingsPanel(st, v.Username)
 		})
 	})
 }
@@ -613,7 +613,7 @@ func (a *App) watchAccountSettings(id uint64, st *accountSignals) {
 	}, func(x, y accountSettingsState) bool { return x == y })
 }
 
-func (a *App) accountSettingsPanel(st *accountSignals) {
+func (a *App) accountSettingsPanel(st *accountSignals, username string) {
 	ui.Column().Style(
 		s.Gap(6), s.Padding(10),
 		s.Background(cDark), s.BorderWidth(1), s.BorderColor(cBorder),
@@ -622,6 +622,11 @@ func (a *App) accountSettingsPanel(st *accountSignals) {
 			ui.Column().Style(s.Gap(2), s.Grow(1)).Children(func() {
 				ui.Text(locales.AccountCustomSettings).Style(s.TextColor(cText))
 				ui.Text(locales.AccountCustomSettingsHint).Style(mutedStyle)
+			})
+			ui.Show(st.custom, func() {
+				ui.Button(locales.ResetAccountSettingsAction()).Style(textButtonStyle).OnClick(func() {
+					st.confirmReset.Set(true)
+				})
 			})
 			squareSwitch(st.custom).Label(locales.AccountCustomSettings())
 		})
@@ -659,6 +664,27 @@ func (a *App) accountSettingsPanel(st *accountSignals) {
 			switchRow(locales.ShowPlaceables, st.showPlaceables)
 			switchRow(locales.DetachedBottomUp, st.detachedBottomUp)
 			ui.Text(locales.DetachedBottomUpHint()).Style(mutedStyle)
+		})
+		ui.Dialog(st.confirmReset, func(panel ui.Element) {
+			panel.Label(locales.ResetAccountSettingsTitle()).Style(
+				s.Width(320), s.Padding(16), s.Gap(10), s.Radius(0),
+				s.Background(cPanel), s.BorderWidth(1), s.BorderColor(cBorder),
+			)
+			ui.Text(locales.ResetAccountSettingsTitle()).Style(s.FontSize(13), s.FontWeight(s.Bold))
+			ui.Text(locales.ResetAccountSettingsMessage(username)).Style(mutedStyle)
+			ui.Row().Style(s.Gap(8), s.Justify(s.End)).Children(func() {
+				ui.Button(locales.CancelAction()).Style(textButtonStyle).OnClick(func() {
+					st.confirmReset.Set(false)
+				})
+				ui.Button(locales.ResetAction()).Style(
+					textButtonStyle, s.TextColor(cDanger),
+					s.BorderColor(s.RGBA(255, 96, 96, 0.45)),
+					s.Hover(s.Background(s.RGBA(255, 96, 96, 0.12)), s.BorderColor(cDanger)),
+				).OnClick(func() {
+					st.confirmReset.Set(false)
+					st.custom.Set(false)
+				})
+			})
 		})
 	})
 }

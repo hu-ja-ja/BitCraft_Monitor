@@ -161,14 +161,23 @@ func TestAccountSettingsPanelPersists(t *testing.T) {
 	if !tt.HasText("通知と表示") || !tt.HasText("このアカウントの個別設定を使う") {
 		t.Fatalf("panel not shown: %q", tt.Texts())
 	}
+	if tt.HasText(locales.ResetAccountSettingsAction()) {
+		t.Fatal("reset shown without custom settings")
+	}
 	st.custom.Set(true)
 	tt.Frame()
 	if _, ok := a.cfg.Get().AccountPrefs[42]; !ok {
 		t.Fatal("enabling custom settings did not save")
 	}
+	reset, resetOK := tt.AccessNamed(locales.ResetAccountSettingsAction())
+	toggle, toggleOK := tt.AccessByRole(ui.RoleSwitch, locales.AccountCustomSettings())
+	if !resetOK || !toggleOK || reset.Bounds.X+reset.Bounds.W >= toggle.Bounds.X ||
+		reset.Bounds.Y > toggle.Bounds.Y+toggle.Bounds.H || toggle.Bounds.Y > reset.Bounds.Y+reset.Bounds.H {
+		t.Fatalf("reset action should sit beside the custom-settings switch: reset=%+v toggle=%+v", reset.Bounds, toggle.Bounds)
+	}
 	texts := tt.Texts()
 	last := -1
-	for _, label := range []string{"満腹度低下", "スタミナ回復", "HP減少", "作業完了", "パッシブクラフト完了", "移動完了", "放置", "放置中はスヌーズ再通知", "バフ終了", "設置物の完了・消滅・状態変化", "満腹度を表示", "HPを表示", "現在の作業を表示", "パッシブクラフトを表示", "設置物を表示", "独立カードの下端を固定"} {
+	for _, label := range []string{locales.ResetAccountSettingsAction(), "通知するイベント", "満腹度低下", "スタミナ回復", "HP減少", "作業完了", "パッシブクラフト完了", "移動完了", "放置", "放置中はスヌーズ再通知", "バフ終了", "設置物の完了・消滅・状態変化", "満腹度を表示", "HPを表示", "現在の作業を表示", "パッシブクラフトを表示", "設置物を表示", "独立カードの下端を固定"} {
 		i := indexOf(texts, label)
 		if i < 0 || i < last {
 			t.Fatalf("%q is missing or out of card order: %q", label, texts)
@@ -190,10 +199,39 @@ func TestAccountSettingsPanelPersists(t *testing.T) {
 		!saved.Notifications.Idle || saved.Notifications.IdleSeconds != 45 || !saved.Notifications.IdleSnooze || saved.Notifications.TravelMinDistance != 40 || !saved.Display.DetachedBottomUp {
 		t.Fatalf("saved account settings = %+v, ok = %v", saved, ok)
 	}
-	st.custom.Set(false)
+	if err := tt.Click(locales.ResetAccountSettingsAction()); err != nil {
+		t.Fatal(err)
+	}
 	tt.Frame()
-	if _, ok := a.cfg.Get().AccountPrefs[42]; ok {
-		t.Fatal("disabling custom settings kept the saved override")
+	if !tt.HasText(locales.ResetAccountSettingsTitle()) || !tt.HasText(locales.ResetAccountSettingsMessage("Alice")) {
+		t.Fatalf("reset confirmation not shown: %q", tt.Texts())
+	}
+	if _, ok := a.cfg.Get().AccountPrefs[42]; !ok {
+		t.Fatal("opening reset confirmation already deleted settings")
+	}
+	if err := tt.Click(locales.CancelAction()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if tt.HasText(locales.ResetAccountSettingsTitle()) || !st.custom.Get() {
+		t.Fatal("cancel did not keep custom settings")
+	}
+	if _, ok := a.cfg.Get().AccountPrefs[42]; !ok {
+		t.Fatal("cancel deleted saved settings")
+	}
+	if err := tt.Click(locales.ResetAccountSettingsAction()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click(locales.ResetAction()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if _, ok := a.cfg.Get().AccountPrefs[42]; ok || st.custom.Get() {
+		t.Fatal("confirmed reset kept custom settings")
+	}
+	if tt.HasText(locales.ResetAccountSettingsAction()) || tt.HasText(locales.ResetAccountSettingsTitle()) {
+		t.Fatal("reset action or confirmation stayed visible after reset")
 	}
 }
 
