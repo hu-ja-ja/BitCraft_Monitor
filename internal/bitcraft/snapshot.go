@@ -40,6 +40,13 @@ type Travel struct {
 	EndsAt time.Time
 }
 
+// Position is the account's location in small hex tile offset coordinates.
+type Position struct {
+	X         float64
+	Z         float64
+	Dimension int
+}
+
 // Placeable is one growing placeable owned by an account.
 type Placeable struct {
 	PlaceableID int
@@ -98,6 +105,7 @@ type AccountView struct {
 	Placeables   []Placeable
 	Buffs        []ActiveBuff
 	Travel       *Travel
+	Position     *Position
 	Attacking    bool
 	Stunned      bool
 	KnockedOut   bool

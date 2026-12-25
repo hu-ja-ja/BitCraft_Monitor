@@ -43,6 +43,7 @@ type prefs struct {
 	placeable          bool
 	active             bool
 	travel             bool
+	travelMin          int
 	buffs              bool
 	idle               bool
 	idleSeconds        int
@@ -140,6 +141,7 @@ func (a *App) settingsView() {
 			placeable:          a.notifyPlaceable.Get(),
 			active:             a.notifyActive.Get(),
 			travel:             a.notifyTravel.Get(),
+			travelMin:          a.notifyTravelMin.Get(),
 			buffs:              a.notifyBuffs.Get(),
 			idle:               a.notifyIdle.Get(),
 			idleSeconds:        a.notifyIdleSeconds.Get(),
@@ -617,7 +619,7 @@ func (a *App) accountSettingsPanel(st *accountSignals) {
 			percentNotifyRow(locales.NotifyHealth(), locales.NotifyHealthMinLoss(), st.notifyHealth, st.notifyHealthMin)
 			switchRow(locales.NotifyActive, st.notifyActive)
 			switchRow(locales.NotifyPassive, st.notifyPassive)
-			switchRow(locales.NotifyTravel, st.notifyTravel)
+			tilesNotifyRow(locales.NotifyTravel(), locales.NotifyTravelMinDistance(), st.notifyTravel, st.notifyTravelMin)
 			secondsNotifyRow(locales.NotifyIdle(), locales.NotifyIdleSeconds(), st.notifyIdle, st.notifyIdleSeconds)
 			switchRow(locales.NotifyIdleSnooze, st.notifyIdleSnooze)
 			ui.Box().Style(separatorStyle)
@@ -688,7 +690,8 @@ func (a *App) notificationsTab() {
 			ui.Text(locales.NotifyHealthMinLossHint).Style(mutedStyle)
 			switchRow(locales.NotifyActive, a.notifyActive)
 			switchRow(locales.NotifyPassive, a.notifyPassive)
-			switchRow(locales.NotifyTravel, a.notifyTravel)
+			tilesNotifyRow(locales.NotifyTravel(), locales.NotifyTravelMinDistance(), a.notifyTravel, a.notifyTravelMin)
+			ui.Text(locales.NotifyTravelMinDistanceHint()).Style(mutedStyle)
 			secondsNotifyRow(locales.NotifyIdle(), locales.NotifyIdleSeconds(), a.notifyIdle, a.notifyIdleSeconds)
 			ui.Text(locales.NotifyIdleSecondsHint()).Style(mutedStyle)
 		})
@@ -726,28 +729,28 @@ func (a *App) notificationsTab() {
 	})
 }
 
-func percentNotifyRow(label, field string, on *ui.Signal[bool], value *ui.Signal[float64]) {
+func unitNotifyRow[T ~int | ~float64](label, field string, on *ui.Signal[bool], value *ui.Signal[T], unit func() string, parse func(string) (T, bool), format func(T) string) {
 	ui.Row().Style(settingRowStyle).Children(func() {
 		ui.Text(label).Style(s.Grow(1))
 		ui.Text(field).Style(mutedStyle, s.NoWrap(true))
 		ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
-			percentField(field, value)
-			ui.Text("%").Style(mutedStyle, s.NoWrap(true))
+			stepperField(field, value, parse, format)
+			ui.Text(unit()).Style(mutedStyle, s.NoWrap(true))
 		})
 		squareSwitch(on).Label(label)
 	})
 }
 
+func percentNotifyRow(label, field string, on *ui.Signal[bool], value *ui.Signal[float64]) {
+	unitNotifyRow(label, field, on, value, func() string { return "%" }, parsePercent, func(v float64) string { return strconv.Itoa(int(v)) })
+}
+
+func tilesNotifyRow(label, field string, on *ui.Signal[bool], value *ui.Signal[int]) {
+	unitNotifyRow(label, field, on, value, locales.TilesUnit, parseTravelMinDistance, strconv.Itoa)
+}
+
 func secondsNotifyRow(label, field string, on *ui.Signal[bool], value *ui.Signal[int]) {
-	ui.Row().Style(settingRowStyle).Children(func() {
-		ui.Text(label).Style(s.Grow(1))
-		ui.Text(field).Style(mutedStyle, s.NoWrap(true))
-		ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
-			secondsField(field, value)
-			ui.Text(locales.SecondsUnit()).Style(mutedStyle, s.NoWrap(true))
-		})
-		squareSwitch(on).Label(label)
-	})
+	unitNotifyRow(label, field, on, value, locales.SecondsUnit, parseIdleSeconds, strconv.Itoa)
 }
 
 // stepperField is a numeric input bound to value. parse validates and clamps
@@ -797,11 +800,6 @@ func stepperField[T ~int | ~float64](label string, value *ui.Signal[T], parse fu
 		OnFocusLeave(commit)
 }
 
-// percentField is a whole-percentage input bound to value.
-func percentField(label string, value *ui.Signal[float64]) ui.Element {
-	return stepperField(label, value, parsePercent, func(v float64) string { return strconv.Itoa(int(v)) })
-}
-
 func cooldownNotifyRow(label string, value *ui.Signal[int]) {
 	ui.Row().Style(settingRowStyle).Children(func() {
 		ui.Text(label).Style(s.Grow(1))
@@ -810,11 +808,6 @@ func cooldownNotifyRow(label string, value *ui.Signal[int]) {
 			ui.Text(locales.SecondsUnit()).Style(mutedStyle, s.NoWrap(true))
 		})
 	})
-}
-
-// secondsField is a whole-second input bound to value.
-func secondsField(label string, value *ui.Signal[int]) ui.Element {
-	return stepperField(label, value, parseIdleSeconds, strconv.Itoa)
 }
 
 func (a *App) appearanceTab() {

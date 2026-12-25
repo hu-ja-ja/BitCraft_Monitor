@@ -475,6 +475,9 @@ func fromBackendView(v backend.AccountView) AccountView {
 	if v.Travel != nil {
 		out.Travel = &Travel{Walking: v.Travel.Walking, EndsAt: unixMicros(v.Travel.EndsAtMicros)}
 	}
+	if v.Position != nil {
+		out.Position = &Position{X: v.Position.X, Z: v.Position.Z, Dimension: int(v.Position.Dimension)}
+	}
 	if v.IdleSinceMicros != 0 {
 		out.IdleSince = unixMicros(v.IdleSinceMicros)
 	}

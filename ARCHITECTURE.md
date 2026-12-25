@@ -381,7 +381,8 @@ not present as a current relay row:
 A batch produces before/after changes for `derive`. `build_account_view` then
 constructs a UI-ready view from the current rows and static data: online and
 connection state, vitals and maxima, current action and progress, placeables,
-active buffs, travel, attack/stun/knocked-out state, and `IdleSince`. Travel
+active buffs, travel, the account's position in small hex tile offset
+coordinates, attack/stun/knocked-out state, and `IdleSince`. Travel
 is walking while a valid move action leg (`PlayerMove` or `DeployableMove`,
 including any deployable passenger) is within a three-second visibility grace,
 or `mobile_entity_state` locations changed in consecutive updates (including
@@ -589,7 +590,10 @@ kinds from consecutive snapshots because no single row transition expresses
 them:
 
 - **Travel done:** the walking state ends, followed by a two-second grace
-  period so resumed movement does not produce a false arrival.
+  period so resumed movement does not produce a false arrival. The trip's
+  start and arrival positions are compared by hex distance in small hex tiles
+  against the account's minimum travel distance; an unmeasured trip still
+  notifies.
 - **Idle:** `IdleSince` crosses the account's configured duration while the
   account remains online and connected. With idle snooze enabled, the same
   spell repeats every 30 seconds up to 10 times; resumed activity re-arms it,

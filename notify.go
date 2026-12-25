@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"slices"
 	"strconv"
 	"strings"
@@ -774,7 +775,10 @@ const travelNotifyGrace = 2 * time.Second
 // to stopped. The server has no arrival row, so the overlay loop is the only
 // place that sees the end of the last leg.
 func (a *App) notifyTravelDone(prev, next []bitcraft.AccountView, now time.Time) {
-	for _, id := range travelDue(prev, next, now, a.travelPending) {
+	cfg := a.cfg.Get()
+	for _, id := range travelDue(prev, next, now, a.travelPending, func(id uint64) int {
+		return cfg.accountNotificationPrefs(id).TravelMinDistance
+	}) {
 		a.onEvents([]bitcraft.Event{{Kind: bitcraft.EventTravelDone, AccountID: id}})
 	}
 }
@@ -911,33 +915,94 @@ func idleDue(views []bitcraft.AccountView, now time.Time, alerts map[uint64]idle
 	return due
 }
 
+type travelPoint struct {
+	x, z float64
+	dim  int
+	ok   bool
+}
+
+type travelTrack struct {
+	at       time.Time
+	from, to travelPoint
+}
+
+func viewTravelPoint(v bitcraft.AccountView) travelPoint {
+	if v.Position == nil {
+		return travelPoint{}
+	}
+	return travelPoint{x: v.Position.X, z: v.Position.Z, dim: v.Position.Dimension, ok: true}
+}
+
+// travelDistance returns the hex-grid distance in small hex tiles between two
+// positions, or false when they cannot be compared.
+func travelDistance(a, b travelPoint) (float64, bool) {
+	if !a.ok || !b.ok || a.dim != b.dim {
+		return 0, false
+	}
+	ax, az := a.x-a.z/2, a.z
+	bx, bz := b.x-b.z/2, b.z
+	ay, by := -ax-az, -bx-bz
+	return (math.Abs(bx-ax) + math.Abs(by-ay) + math.Abs(bz-az)) / 2, true
+}
+
 // travelDue updates the pending arrivals and returns the accounts whose grace
-// has passed. An account that walks again or goes offline before then cancels
-// its pending notification.
-func travelDue(prev, next []bitcraft.AccountView, now time.Time, pending map[uint64]time.Time) []uint64 {
-	seen := map[uint64]bool{}
+// has passed and whose trip reached the minimum distance. An account that
+// walks again or goes offline before then cancels its pending notification.
+func travelDue(prev, next []bitcraft.AccountView, now time.Time, pending map[uint64]travelTrack, minDistance func(uint64) int) []uint64 {
+	prevByID := make(map[uint64]bitcraft.AccountView, len(prev))
+	for _, p := range prev {
+		prevByID[p.EntityID] = p
+	}
+	nextByID := make(map[uint64]bitcraft.AccountView, len(next))
 	for _, v := range next {
-		seen[v.EntityID] = true
-		if v.Travel != nil && v.Travel.Walking || !v.Connected || !v.HasData || !v.Online {
+		nextByID[v.EntityID] = v
+		if !v.Connected || !v.HasData || !v.Online {
 			delete(pending, v.EntityID)
 			continue
 		}
-		for _, p := range prev {
-			if p.EntityID != v.EntityID || !travelEnded(p.Travel, now) {
-				continue
+		if v.Travel != nil && v.Travel.Walking {
+			t, ok := pending[v.EntityID]
+			if !ok {
+				from := travelPoint{}
+				if p, ok := prevByID[v.EntityID]; ok && (p.Travel == nil || !p.Travel.Walking) {
+					from = viewTravelPoint(p)
+				}
+				t = travelTrack{from: from}
 			}
-			if _, ok := pending[v.EntityID]; !ok {
-				pending[v.EntityID] = now.Add(travelNotifyGrace)
+			t.at = time.Time{}
+			pending[v.EntityID] = t
+			continue
+		}
+		t, ok := pending[v.EntityID]
+		if p, ok := prevByID[v.EntityID]; ok && travelEnded(p.Travel, now) {
+			if !ok {
+				t = travelTrack{}
 			}
-			break
+			if t.at.IsZero() {
+				t.at = now.Add(travelNotifyGrace)
+				t.to = viewTravelPoint(v)
+			}
+			pending[v.EntityID] = t
+			continue
+		}
+		if ok && t.at.IsZero() {
+			delete(pending, v.EntityID)
+		}
+	}
+	for id := range pending {
+		if _, ok := nextByID[id]; !ok {
+			delete(pending, id)
 		}
 	}
 	var due []uint64
-	for id, at := range pending {
-		if !seen[id] || now.Before(at) {
+	for id, t := range pending {
+		if t.at.IsZero() || now.Before(t.at) {
 			continue
 		}
 		delete(pending, id)
+		if d, ok := travelDistance(t.from, t.to); ok && d < float64(minDistance(id)) {
+			continue
+		}
 		due = append(due, id)
 	}
 	return due

@@ -20,6 +20,7 @@ type accountSignals struct {
 	notifyPlaceable    *ui.Signal[bool]
 	notifyActive       *ui.Signal[bool]
 	notifyTravel       *ui.Signal[bool]
+	notifyTravelMin    *ui.Signal[int]
 	notifyBuffs        *ui.Signal[bool]
 	notifyIdle         *ui.Signal[bool]
 	notifyIdleSeconds  *ui.Signal[int]
@@ -56,6 +57,7 @@ func newAccountSignals(custom bool, v AccountSettings) *accountSignals {
 		notifyPlaceable:    ui.NewSignal(v.Notifications.Placeable),
 		notifyActive:       ui.NewSignal(v.Notifications.Active),
 		notifyTravel:       ui.NewSignal(v.Notifications.Travel),
+		notifyTravelMin:    ui.NewSignal(v.Notifications.TravelMinDistance),
 		notifyBuffs:        ui.NewSignal(v.Notifications.Buffs),
 		notifyIdle:         ui.NewSignal(v.Notifications.Idle),
 		notifyIdleSeconds:  ui.NewSignal(v.Notifications.IdleSeconds),
@@ -86,6 +88,7 @@ func (s *accountSignals) state() accountSettingsState {
 				Placeable:          s.notifyPlaceable.Get(),
 				Active:             s.notifyActive.Get(),
 				Travel:             s.notifyTravel.Get(),
+				TravelMinDistance:  s.notifyTravelMin.Get(),
 				Buffs:              s.notifyBuffs.Get(),
 				Idle:               s.notifyIdle.Get(),
 				IdleSeconds:        s.notifyIdleSeconds.Get(),
@@ -122,6 +125,7 @@ func (s *accountSignals) load(v AccountSettings) {
 	s.notifyPlaceable.Set(v.Notifications.Placeable)
 	s.notifyActive.Set(v.Notifications.Active)
 	s.notifyTravel.Set(v.Notifications.Travel)
+	s.notifyTravelMin.Set(v.Notifications.TravelMinDistance)
 	s.notifyBuffs.Set(v.Notifications.Buffs)
 	s.notifyIdle.Set(v.Notifications.Idle)
 	s.notifyIdleSeconds.Set(v.Notifications.IdleSeconds)
@@ -166,6 +170,7 @@ func (a *App) globalAccountSettingsPeek() AccountSettings {
 			Placeable:          a.notifyPlaceable.Peek(),
 			Active:             a.notifyActive.Peek(),
 			Travel:             a.notifyTravel.Peek(),
+			TravelMinDistance:  a.notifyTravelMin.Peek(),
 			Buffs:              a.notifyBuffs.Peek(),
 			Idle:               a.notifyIdle.Peek(),
 			IdleSeconds:        a.notifyIdleSeconds.Peek(),

@@ -191,6 +191,13 @@ finished**, and the body names what finished.
   mounting, dismounting, or cancelling) does not by itself count as arrival.
   If movement continues afterward, its later stop counts as the end of
   continuous movement.
+- A trip shorter than the minimum travel distance from start to arrival is not
+  notified. Distance is measured on the hex grid in small hex tiles; the
+  default is 32 tiles, and 0 always notifies. For reference, one chunk is
+  32×32 large hex tiles (96×96 small hex tiles per side), with a hex-grid
+  diagonal of 144 small hex tiles.
+- A trip whose start position was not observed, or whose dimension changed,
+  cannot be measured and notifies regardless of the minimum distance.
 - Only accounts with Travel finished enabled (on by default) are notified.
 
 ### Idle Detected

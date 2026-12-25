@@ -175,6 +175,44 @@ func TestSettingsFocusGameDefaultsAndRoundTrip(t *testing.T) {
 	}
 }
 
+func TestSettingsTravelMinDistance(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	load := func(raw string) Config {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(raw), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return loadSettings(path, testLogger()).Get()
+	}
+	if defaultTravelMinDistance != 32 {
+		t.Fatalf("default min distance = %d, want 32", defaultTravelMinDistance)
+	}
+	if got := load(`{"version":7,"notifications":{"travel":true}}`).Notifications.TravelMinDistance; got != defaultTravelMinDistance {
+		t.Fatalf("old config min distance = %v, want 32", got)
+	}
+	if got := load(`{"version":8,"notifications":{"travel_min_distance":0}}`).Notifications.TravelMinDistance; got != 0 {
+		t.Fatalf("explicit zero min distance = %v, want 0", got)
+	}
+	c := load(`{"version":7,"account_prefs":{"42":{"notifications":{"travel":true}}}}`)
+	if got := c.AccountPrefs[42].Notifications.TravelMinDistance; got != defaultTravelMinDistance {
+		t.Fatalf("old account min distance = %v, want %d", got, defaultTravelMinDistance)
+	}
+	if got := load(`{"version":8,"notifications":{"travel_min_distance":-3}}`).Notifications.TravelMinDistance; got != 0 {
+		t.Fatalf("low min distance = %v, want 0", got)
+	}
+	if got := load(`{"version":8,"notifications":{"travel_min_distance":20000}}`).Notifications.TravelMinDistance; got != 10000 {
+		t.Fatalf("high min distance = %v, want 10000", got)
+	}
+	s := loadSettings(filepath.Join(t.TempDir(), "fresh.json"), testLogger())
+	if got := s.Get().Notifications.TravelMinDistance; got != defaultTravelMinDistance {
+		t.Fatalf("fresh min distance = %v, want %d", got, defaultTravelMinDistance)
+	}
+	s.Update(func(c *Config) { c.Notifications.TravelMinDistance = 50 })
+	if got := loadSettings(s.path, testLogger()).Get().Notifications.TravelMinDistance; got != 50 {
+		t.Fatalf("round trip min distance = %v, want 50", got)
+	}
+}
+
 func TestSettingsBuffDefaultsAndRoundTrip(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "config.json")
 	load := func(raw string) Config {

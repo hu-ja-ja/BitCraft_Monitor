@@ -71,6 +71,7 @@ type App struct {
 	placeableFilterQuery *ui.Signal[string]
 	notifyActive         *ui.Signal[bool]
 	notifyTravel         *ui.Signal[bool]
+	notifyTravelMin      *ui.Signal[int]
 	notifyBuffs          *ui.Signal[bool]
 	buffSilenced         *ui.Signal[[]string]
 	buffFilterQuery      *ui.Signal[string]
@@ -126,7 +127,7 @@ type App struct {
 	searchLast    time.Time
 	searchPending string
 
-	travelPending    map[uint64]time.Time
+	travelPending    map[uint64]travelTrack
 	idleAlerted      map[uint64]idleAlert
 	healthMu         sync.Mutex
 	healthAlerted    map[uint64]bool
@@ -206,6 +207,7 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 		placeableFilterQuery: ui.NewSignal(""),
 		notifyActive:         ui.NewSignal(c.Notifications.Active),
 		notifyTravel:         ui.NewSignal(c.Notifications.Travel),
+		notifyTravelMin:      ui.NewSignal(clampTravelMinDistance(c.Notifications.TravelMinDistance)),
 		notifyBuffs:          ui.NewSignal(c.Notifications.Buffs),
 		buffSilenced:         ui.NewSignalFunc(append([]string(nil), c.Notifications.SilencedBuffs...), nil),
 		buffFilterQuery:      ui.NewSignal(""),
@@ -228,7 +230,7 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 		searching:        ui.NewSignal(false),
 		searched:         ui.NewSignal(false),
 		cardEls:          map[uint64]ui.Element{},
-		travelPending:    map[uint64]time.Time{},
+		travelPending:    map[uint64]travelTrack{},
 		idleAlerted:      map[uint64]idleAlert{},
 		healthAlerted:    map[uint64]bool{},
 		satiationAlerted: map[uint64]bool{},

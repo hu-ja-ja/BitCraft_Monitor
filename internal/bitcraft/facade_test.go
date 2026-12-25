@@ -52,6 +52,7 @@ func TestFromBackendViewTimesAndBuffs(t *testing.T) {
 		Placeables:      []backend.Placeable{{PlaceableID: 4, RemainingMs: 2000}},
 		Buffs:           []backend.ActiveBuff{{ID: 42, Name: "Tea", Category: "food", Icon: 0x16, Beneficial: true, RemainingMs: 3000, Stats: []backend.ActiveBuffStat{{Name: "Speed", Value: 0.2, Percent: true}}}},
 		Travel:          &backend.Travel{Walking: true, EndsAtMicros: 7_000_000},
+		Position:        &backend.Position{X: 12.5, Z: 34.5, Dimension: 2},
 		IdleSinceMicros: 6_000_000,
 	}
 	v := fromBackendView(raw)
@@ -64,6 +65,9 @@ func TestFromBackendViewTimesAndBuffs(t *testing.T) {
 	}
 	if v.Travel == nil || !v.Travel.Walking || !v.Travel.EndsAt.Equal(time.UnixMicro(7_000_000)) {
 		t.Fatalf("travel = %+v", v.Travel)
+	}
+	if v.Position == nil || v.Position.X != 12.5 || v.Position.Z != 34.5 || v.Position.Dimension != 2 {
+		t.Fatalf("position = %+v", v.Position)
 	}
 	if !v.IdleSince.Equal(time.UnixMicro(6_000_000)) {
 		t.Fatalf("idle = %v", v.IdleSince)

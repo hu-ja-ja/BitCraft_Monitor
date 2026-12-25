@@ -4,7 +4,7 @@ use crate::game::*;
 use crate::model::*;
 use crate::mygo::{
     AccountView, ActiveBuff, ActiveBuffStat, CurrentAction, Event, EventKind, PassiveCraft,
-    Placeable, SpawnRef, SpawnType, Travel,
+    Placeable, Position, SpawnRef, SpawnType, Travel,
 };
 use crate::store::{Change, Store};
 use crate::value::{option_value, timestamp_micros, to_f64, to_i64, to_u64, Row};
@@ -89,6 +89,7 @@ fn fill_vitals(v: &mut AccountView, st: &Store, static_data: Option<&StaticData>
         }
     }
     v.travel = travel_state(st, v.entity_id, now);
+    v.position = mobile_position(st.row("mobile_entity_state", v.entity_id));
     v.attacking = attacking(st, v.entity_id);
     v.current = current_action(st, static_data, v.entity_id);
     v.buffs = active_buffs(st, static_data, v.entity_id, now);
@@ -828,6 +829,17 @@ fn active_buffs(
             .then_with(|| a.name.cmp(&b.name))
     });
     buffs
+}
+
+// mobile_position reads the row's offset coordinates, which are fixed-point
+// small hex tiles scaled by 1000.
+fn mobile_position(row: Option<&Row>) -> Option<Position> {
+    let row = row?;
+    Some(Position {
+        x: row_f64(row, "location_x")? / 1000.0,
+        z: row_f64(row, "location_z")? / 1000.0,
+        dimension: row_i64(row, "dimension").unwrap_or(0),
+    })
 }
 
 // ---- travel ----
@@ -2278,6 +2290,25 @@ mod tests {
             st.sticky_work_for(5).is_none(),
             "finished sticky is dropped"
         );
+    }
+
+    #[test]
+    fn mobile_position_uses_small_hex_tile_units() {
+        let r = row(&[
+            ("location_x", f(123_500.0)),
+            ("location_z", f(456_000.0)),
+            ("dimension", i(2)),
+        ]);
+        assert_eq!(
+            mobile_position(Some(&r)),
+            Some(Position {
+                x: 123.5,
+                z: 456.0,
+                dimension: 2
+            })
+        );
+        assert_eq!(mobile_position(None), None);
+        assert_eq!(mobile_position(Some(&row(&[("location_x", f(1.0))]))), None);
     }
 
     fn travel_mobile(location: (i64, i64), destination: (i64, i64), is_walking: bool) -> Val {

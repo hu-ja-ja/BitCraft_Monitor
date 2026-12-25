@@ -83,13 +83,17 @@ notification. Usually you can leave it empty.
 | HP decreased | On | Notify on a drop; default minimum loss 0% |
 | Action finished | On | Crafting, building, terraforming, or gathering finished |
 | Passive crafts finished | On | A passive craft completed |
-| Travel finished | On | Travel ended |
+| Travel finished | On | Travel ended; default minimum distance 32 tiles |
 | Idle | Off | No activity for the set time; default idle time 30 seconds |
 | Buffs ended | Off | A buff expired |
 | Spawn alerts | Off | An extraction spawn appeared |
 | Finished, expired or changed | Off | Placeable growth, expiry, or animal care |
 
 - Percentages are whole numbers from 0 to 100. Non-numeric text is rejected.
+- Travel distance is a hex-grid distance in small hex tiles from start to
+  arrival. It is 0–10000 tiles; 0 always notifies.
+- For reference, one chunk is 32×32 large hex tiles (96×96 small hex tiles per
+  side), with a hex-grid diagonal of 144 small hex tiles.
 - Idle time is 1–86400 seconds; suppression time is 0–86400 seconds.
 - Buffs, spawns, and placeables each have a shared notification filter.
 
@@ -268,7 +272,7 @@ Top-level fields:
 
 | Field | Meaning | Default |
 | --- | --- | --- |
-| `version` | Config format version | `7` |
+| `version` | Config format version | `8` |
 | `accounts` | Tracked account list | empty |
 | `notifications` | Global notification settings and shared filters | below |
 | `panel` | Overlay, card, and history settings | below |
@@ -296,7 +300,7 @@ Fields in `notifications`:
 | `passive` | Passive crafts finished | `true` |
 | `placeable` | Finished, expired or changed | `false` |
 | `active` | Action finished | `true` |
-| `travel` | Travel finished | `true` |
+| `travel` / `travel_min_distance` | Travel finished / Min distance | `true` / `32` |
 | `buffs` | Buffs ended | `false` |
 | `idle` / `idle_seconds` / `idle_snooze` | Idle / Idle time / Snooze reminders | `false` / `30` / `false` |
 | `spawns` | Spawn alerts | `false` |

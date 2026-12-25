@@ -126,6 +126,7 @@ func newSettingsTestApp(t *testing.T) *App {
 		placeableFilterQuery: ui.NewSignal(""),
 		notifyActive:         ui.NewSignal(true),
 		notifyTravel:         ui.NewSignal(true),
+		notifyTravelMin:      ui.NewSignal(defaultTravelMinDistance),
 		notifyBuffs:          ui.NewSignal(false),
 		buffSilenced:         ui.NewSignalFunc([]string(nil), nil),
 		buffFilterQuery:      ui.NewSignal(""),
@@ -180,10 +181,11 @@ func TestAccountSettingsPanelPersists(t *testing.T) {
 	st.notifyIdle.Set(true)
 	st.notifyIdleSeconds.Set(45)
 	st.notifyIdleSnooze.Set(true)
+	st.notifyTravelMin.Set(40)
 	tt.Frame()
 	saved, ok := a.cfg.Get().AccountPrefs[42]
 	if !ok || saved.Display.Health || saved.Notifications.HealthMinLoss != 25 || saved.Display.Satiation || saved.Notifications.SatiationThreshold != 15 ||
-		!saved.Notifications.Idle || saved.Notifications.IdleSeconds != 45 || !saved.Notifications.IdleSnooze {
+		!saved.Notifications.Idle || saved.Notifications.IdleSeconds != 45 || !saved.Notifications.IdleSnooze || saved.Notifications.TravelMinDistance != 40 {
 		t.Fatalf("saved account settings = %+v, ok = %v", saved, ok)
 	}
 	st.custom.Set(false)
@@ -298,6 +300,7 @@ func TestAccountCardNotifyBadge(t *testing.T) {
 		placeableFilterQuery: ui.NewSignal(""),
 		notifyActive:         ui.NewSignal(true),
 		notifyTravel:         ui.NewSignal(true),
+		notifyTravelMin:      ui.NewSignal(defaultTravelMinDistance),
 		notifyBuffs:          ui.NewSignal(false),
 		buffSilenced:         ui.NewSignalFunc([]string(nil), nil),
 		buffFilterQuery:      ui.NewSignal(""),
@@ -648,62 +651,129 @@ func TestSpawnNotice(t *testing.T) {
 
 func TestTravelDue(t *testing.T) {
 	now := time.Now()
-	account := func(travel *bitcraft.Travel) bitcraft.AccountView {
-		return bitcraft.AccountView{EntityID: 7, Connected: true, HasData: true, Online: true, Travel: travel}
+	account := func(travel *bitcraft.Travel, x, z float64) bitcraft.AccountView {
+		return bitcraft.AccountView{
+			EntityID: 7, Connected: true, HasData: true, Online: true, Travel: travel,
+			Position: &bitcraft.Position{X: x, Z: z},
+		}
 	}
-	ended := account(&bitcraft.Travel{Walking: true, EndsAt: now.Add(-time.Second)})
-	stopped := account(nil)
+	anyDistance := func(uint64) int { return 0 }
+	endedAt := func(x, z float64) bitcraft.AccountView {
+		return account(&bitcraft.Travel{Walking: true, EndsAt: now.Add(-time.Second)}, x, z)
+	}
+	walkingAt := func(x, z float64) bitcraft.AccountView {
+		return account(&bitcraft.Travel{Walking: true, EndsAt: now.Add(10 * time.Second)}, x, z)
+	}
+	stoppedAt := func(x, z float64) bitcraft.AccountView {
+		return account(nil, x, z)
+	}
+	ended, stopped := endedAt(0, 0), stoppedAt(0, 0)
 
-	pending := map[uint64]time.Time{}
-	if due := travelDue([]bitcraft.AccountView{ended}, []bitcraft.AccountView{stopped}, now, pending); len(due) != 0 {
+	pending := map[uint64]travelTrack{}
+	if due := travelDue([]bitcraft.AccountView{ended}, []bitcraft.AccountView{stopped}, now, pending, anyDistance); len(due) != 0 {
 		t.Fatalf("due at once = %v", due)
 	}
-	if _, ok := pending[7]; !ok {
+	if t0, ok := pending[7]; !ok || t0.at.IsZero() {
 		t.Fatal("pending not queued")
 	}
-	if due := travelDue([]bitcraft.AccountView{stopped}, []bitcraft.AccountView{stopped}, now.Add(time.Second), pending); len(due) != 0 {
+	if due := travelDue([]bitcraft.AccountView{stopped}, []bitcraft.AccountView{stopped}, now.Add(time.Second), pending, anyDistance); len(due) != 0 {
 		t.Fatalf("due inside grace = %v", due)
 	}
-	if due := travelDue([]bitcraft.AccountView{stopped}, []bitcraft.AccountView{stopped}, now.Add(3*time.Second), pending); len(due) != 1 || due[0] != 7 {
+	if due := travelDue([]bitcraft.AccountView{stopped}, []bitcraft.AccountView{stopped}, now.Add(3*time.Second), pending, anyDistance); len(due) != 1 || due[0] != 7 {
 		t.Fatalf("due after grace = %v", due)
 	}
 
 	// A new leg inside the grace cancels the pending notification.
-	pending = map[uint64]time.Time{}
-	travelDue([]bitcraft.AccountView{ended}, []bitcraft.AccountView{stopped}, now, pending)
-	walking := account(&bitcraft.Travel{Walking: true, EndsAt: now.Add(10 * time.Second)})
-	travelDue([]bitcraft.AccountView{stopped}, []bitcraft.AccountView{walking}, now.Add(time.Second), pending)
-	if len(pending) != 0 {
-		t.Fatalf("pending after resume = %v", pending)
+	pending = map[uint64]travelTrack{}
+	travelDue([]bitcraft.AccountView{ended}, []bitcraft.AccountView{stopped}, now, pending, anyDistance)
+	walking := walkingAt(0, 0)
+	travelDue([]bitcraft.AccountView{stopped}, []bitcraft.AccountView{walking}, now.Add(time.Second), pending, anyDistance)
+	if tr, ok := pending[7]; !ok || !tr.at.IsZero() {
+		t.Fatalf("pending after resume = %+v, ok = %v", tr, ok)
 	}
 
 	// A walk that ends early (mount, dismount, cancel) is not an arrival.
-	pending = map[uint64]time.Time{}
-	early := account(&bitcraft.Travel{Walking: true, EndsAt: now.Add(10 * time.Second)})
-	if due := travelDue([]bitcraft.AccountView{early}, []bitcraft.AccountView{stopped}, now, pending); len(due) != 0 || len(pending) != 0 {
+	pending = map[uint64]travelTrack{}
+	early := walkingAt(0, 0)
+	if due := travelDue([]bitcraft.AccountView{early}, []bitcraft.AccountView{stopped}, now, pending, anyDistance); len(due) != 0 || len(pending) != 0 {
 		t.Fatalf("early stop = %v, pending = %v", due, pending)
 	}
 
 	// Continuous movement ends at the last walking snapshot's time.
-	pending = map[uint64]time.Time{}
-	continuous := account(&bitcraft.Travel{Walking: true, EndsAt: now})
+	pending = map[uint64]travelTrack{}
+	continuous := account(&bitcraft.Travel{Walking: true, EndsAt: now}, 0, 0)
 	stopAt := now.Add(250 * time.Millisecond)
-	travelDue([]bitcraft.AccountView{continuous}, []bitcraft.AccountView{stopped}, stopAt, pending)
-	if due := travelDue([]bitcraft.AccountView{stopped}, []bitcraft.AccountView{stopped}, stopAt.Add(travelNotifyGrace-time.Millisecond), pending); len(due) != 0 {
+	travelDue([]bitcraft.AccountView{continuous}, []bitcraft.AccountView{stopped}, stopAt, pending, anyDistance)
+	if due := travelDue([]bitcraft.AccountView{stopped}, []bitcraft.AccountView{stopped}, stopAt.Add(travelNotifyGrace-time.Millisecond), pending, anyDistance); len(due) != 0 {
 		t.Fatalf("continuous stop due early = %v", due)
 	}
-	if due := travelDue([]bitcraft.AccountView{stopped}, []bitcraft.AccountView{stopped}, stopAt.Add(travelNotifyGrace), pending); len(due) != 1 || due[0] != 7 {
+	if due := travelDue([]bitcraft.AccountView{stopped}, []bitcraft.AccountView{stopped}, stopAt.Add(travelNotifyGrace), pending, anyDistance); len(due) != 1 || due[0] != 7 {
 		t.Fatalf("continuous stop due = %v", due)
 	}
 
 	// Going offline cancels the pending notification.
-	pending = map[uint64]time.Time{}
-	travelDue([]bitcraft.AccountView{ended}, []bitcraft.AccountView{stopped}, now, pending)
+	pending = map[uint64]travelTrack{}
+	travelDue([]bitcraft.AccountView{ended}, []bitcraft.AccountView{stopped}, now, pending, anyDistance)
 	offline := stopped
 	offline.Online = false
-	travelDue([]bitcraft.AccountView{stopped}, []bitcraft.AccountView{offline}, now.Add(time.Second), pending)
+	travelDue([]bitcraft.AccountView{stopped}, []bitcraft.AccountView{offline}, now.Add(time.Second), pending, anyDistance)
 	if len(pending) != 0 {
 		t.Fatalf("pending after offline = %v", pending)
+	}
+
+	// Short trips are suppressed by the minimum hex distance; 32 offset tiles
+	// south are exactly 32 small hex tile steps.
+	min32 := func(uint64) int { return 32 }
+	pending = map[uint64]travelTrack{}
+	travelDue([]bitcraft.AccountView{stoppedAt(0, 0)}, []bitcraft.AccountView{walkingAt(0, 0)}, now, pending, min32)
+	travelDue([]bitcraft.AccountView{endedAt(0, 0)}, []bitcraft.AccountView{stoppedAt(0, 31)}, now, pending, min32)
+	if due := travelDue([]bitcraft.AccountView{stoppedAt(0, 31)}, []bitcraft.AccountView{stoppedAt(0, 31)}, now.Add(travelNotifyGrace), pending, min32); len(due) != 0 {
+		t.Fatalf("short trip due = %v", due)
+	}
+	if _, ok := pending[7]; ok {
+		t.Fatal("short trip track left behind")
+	}
+
+	pending = map[uint64]travelTrack{}
+	travelDue([]bitcraft.AccountView{stoppedAt(0, 0)}, []bitcraft.AccountView{walkingAt(0, 0)}, now, pending, min32)
+	travelDue([]bitcraft.AccountView{endedAt(0, 0)}, []bitcraft.AccountView{stoppedAt(0, 32)}, now, pending, min32)
+	if due := travelDue([]bitcraft.AccountView{stoppedAt(0, 32)}, []bitcraft.AccountView{stoppedAt(0, 32)}, now.Add(travelNotifyGrace), pending, min32); len(due) != 1 || due[0] != 7 {
+		t.Fatalf("minimum trip due = %v", due)
+	}
+
+	// An unknown start keeps notifying; a dimension change cannot be measured.
+	pending = map[uint64]travelTrack{}
+	travelDue([]bitcraft.AccountView{endedAt(0, 0)}, []bitcraft.AccountView{stoppedAt(0, 0)}, now, pending, min32)
+	if due := travelDue([]bitcraft.AccountView{stoppedAt(0, 0)}, []bitcraft.AccountView{stoppedAt(0, 0)}, now.Add(travelNotifyGrace), pending, min32); len(due) != 1 {
+		t.Fatalf("unknown start due = %v", due)
+	}
+	dim := stoppedAt(0, 0)
+	dim.Position.Dimension = 2
+	pending = map[uint64]travelTrack{}
+	travelDue([]bitcraft.AccountView{stoppedAt(0, 0)}, []bitcraft.AccountView{walkingAt(0, 0)}, now, pending, min32)
+	travelDue([]bitcraft.AccountView{endedAt(0, 0)}, []bitcraft.AccountView{dim}, now, pending, min32)
+	if due := travelDue([]bitcraft.AccountView{dim}, []bitcraft.AccountView{dim}, now.Add(travelNotifyGrace), pending, min32); len(due) != 1 {
+		t.Fatalf("dimension change due = %v", due)
+	}
+
+	// The arrival position is kept when the wait starts; a position change
+	// while stopped does not turn a short trip into a long one.
+	pending = map[uint64]travelTrack{}
+	travelDue([]bitcraft.AccountView{stoppedAt(0, 0)}, []bitcraft.AccountView{walkingAt(0, 0)}, now, pending, min32)
+	travelDue([]bitcraft.AccountView{endedAt(0, 0)}, []bitcraft.AccountView{stoppedAt(0, 10)}, now, pending, min32)
+	travelDue([]bitcraft.AccountView{stoppedAt(0, 10)}, []bitcraft.AccountView{stoppedAt(0, 100)}, now.Add(time.Second), pending, min32)
+	if due := travelDue([]bitcraft.AccountView{stoppedAt(0, 100)}, []bitcraft.AccountView{stoppedAt(0, 100)}, now.Add(travelNotifyGrace), pending, min32); len(due) != 0 {
+		t.Fatalf("short trip after moving while stopped due = %v", due)
+	}
+
+	// A pause and restart inside the grace measures from the original start.
+	pending = map[uint64]travelTrack{}
+	travelDue([]bitcraft.AccountView{stoppedAt(0, 0)}, []bitcraft.AccountView{walkingAt(0, 0)}, now, pending, min32)
+	travelDue([]bitcraft.AccountView{endedAt(0, 0)}, []bitcraft.AccountView{stoppedAt(0, 15)}, now, pending, min32)
+	travelDue([]bitcraft.AccountView{stoppedAt(0, 15)}, []bitcraft.AccountView{walkingAt(0, 15)}, now.Add(time.Second), pending, min32)
+	travelDue([]bitcraft.AccountView{endedAt(0, 15)}, []bitcraft.AccountView{stoppedAt(0, 32)}, now.Add(2*time.Second), pending, min32)
+	if due := travelDue([]bitcraft.AccountView{stoppedAt(0, 32)}, []bitcraft.AccountView{stoppedAt(0, 32)}, now.Add(2*time.Second+travelNotifyGrace), pending, min32); len(due) != 1 {
+		t.Fatalf("resumed trip due = %v", due)
 	}
 }
 

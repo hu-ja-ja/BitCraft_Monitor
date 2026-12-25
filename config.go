@@ -18,11 +18,12 @@ import (
 )
 
 // configVersion is bumped when a saved config needs a one-time field fill.
-const configVersion = 7
+const configVersion = 8
 
 const defaultSatiationThreshold = 10
 const defaultIdleSeconds = 30
 const defaultNotifyCooldownSeconds = 10
+const defaultTravelMinDistance = 32
 const defaultHistoryOpacity = 0.8
 
 // Config is the persisted user configuration.
@@ -59,6 +60,7 @@ type AccountNotificationPrefs struct {
 	Placeable          bool    `json:"placeable"`
 	Active             bool    `json:"active"`
 	Travel             bool    `json:"travel"`
+	TravelMinDistance  int     `json:"travel_min_distance"`
 	Buffs              bool    `json:"buffs"`
 	Idle               bool    `json:"idle"`
 	IdleSeconds        int     `json:"idle_seconds"`
@@ -86,6 +88,7 @@ type NotificationPrefs struct {
 	Placeable          bool    `json:"placeable"`
 	Active             bool    `json:"active"`
 	Travel             bool    `json:"travel"`
+	TravelMinDistance  int     `json:"travel_min_distance"`
 	Buffs              bool    `json:"buffs"`
 	Idle               bool    `json:"idle"`
 	IdleSeconds        int     `json:"idle_seconds"`
@@ -144,6 +147,7 @@ func (c Config) accountNotificationPrefs(id uint64) AccountNotificationPrefs {
 		Placeable:          g.Placeable,
 		Active:             g.Active,
 		Travel:             g.Travel,
+		TravelMinDistance:  g.TravelMinDistance,
 		Buffs:              g.Buffs,
 		Idle:               g.Idle,
 		IdleSeconds:        g.IdleSeconds,
@@ -183,6 +187,7 @@ func clampAccountSettings(v AccountSettings) AccountSettings {
 	v.Notifications.StaminaMinUse = clampPercent(v.Notifications.StaminaMinUse)
 	v.Notifications.HealthMinLoss = clampPercent(v.Notifications.HealthMinLoss)
 	v.Notifications.SatiationThreshold = clampPercent(v.Notifications.SatiationThreshold)
+	v.Notifications.TravelMinDistance = clampTravelMinDistance(v.Notifications.TravelMinDistance)
 	v.Notifications.IdleSeconds = clampIdleSeconds(v.Notifications.IdleSeconds)
 	return v
 }
@@ -219,7 +224,7 @@ func defaultConfig() Config {
 		Version: configVersion,
 		Notifications: NotificationPrefs{
 			Stamina: true, Health: true, Satiation: true, SatiationThreshold: defaultSatiationThreshold,
-			Passive: true, Placeable: false, Active: true, Travel: true, Buffs: false,
+			Passive: true, Placeable: false, Active: true, Travel: true, TravelMinDistance: defaultTravelMinDistance, Buffs: false,
 			SilencedBuffs:      defaultSilencedBuffs(),
 			SilencedPlaceables: defaultSilencedPlaceables(),
 			IdleSeconds:        defaultIdleSeconds, FocusGame: true,
@@ -307,6 +312,9 @@ func loadSettings(path string, log *slog.Logger) *settingsStore {
 			// from persisting as an explicit choice.
 			s.cfg.Notifications.Placeable = false
 		}
+		if loadedVersion < 8 {
+			s.cfg.Notifications.TravelMinDistance = defaultTravelMinDistance
+		}
 		for id, v := range s.cfg.AccountPrefs {
 			if loadedVersion < 1 {
 				v.Display.Satiation = true
@@ -322,6 +330,9 @@ func loadSettings(path string, log *slog.Logger) *settingsStore {
 				// History preferences did not exist yet; accounts opt out.
 				v.ShowHistory = true
 			}
+			if loadedVersion < 8 {
+				v.Notifications.TravelMinDistance = defaultTravelMinDistance
+			}
 			s.cfg.AccountPrefs[id] = v
 		}
 		s.cfg.Version = configVersion
@@ -335,6 +346,7 @@ func loadSettings(path string, log *slog.Logger) *settingsStore {
 	s.cfg.Notifications.StaminaMinUse = clampPercent(s.cfg.Notifications.StaminaMinUse)
 	s.cfg.Notifications.HealthMinLoss = clampPercent(s.cfg.Notifications.HealthMinLoss)
 	s.cfg.Notifications.SatiationThreshold = clampPercent(s.cfg.Notifications.SatiationThreshold)
+	s.cfg.Notifications.TravelMinDistance = clampTravelMinDistance(s.cfg.Notifications.TravelMinDistance)
 	s.cfg.Notifications.IdleSeconds = clampIdleSeconds(s.cfg.Notifications.IdleSeconds)
 	s.cfg.Notifications.NotifyCooldownSeconds = clampNotifyCooldownSeconds(s.cfg.Notifications.NotifyCooldownSeconds)
 	for id, v := range s.cfg.AccountPrefs {
@@ -351,6 +363,22 @@ func clampPercent(v float64) float64 {
 // clampIdleSeconds keeps the idle threshold between one second and a day.
 func clampIdleSeconds(v int) int {
 	return min(max(v, 1), 86400)
+}
+
+// clampTravelMinDistance keeps the minimum travel distance between off (0)
+// and 10000 small hex tiles.
+func clampTravelMinDistance(v int) int {
+	return min(max(v, 0), 10000)
+}
+
+// parseTravelMinDistance reads a typed whole number of small hex tiles.
+// Non-numbers report false.
+func parseTravelMinDistance(s string) (int, bool) {
+	v, err := strconv.Atoi(strings.TrimSpace(s))
+	if err != nil {
+		return 0, false
+	}
+	return clampTravelMinDistance(v), true
 }
 
 // clampNotifyCooldownSeconds keeps the repeat suppression between off (0)

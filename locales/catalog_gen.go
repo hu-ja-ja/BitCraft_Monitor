@@ -1510,6 +1510,30 @@ func (msgs Messages) NotifyStaminaMinUseHint() string {
 	return Catalog.Format(msgs.locale, "notifyStaminaMinUseHint", nil)
 }
 
+// NotifyTravelMinDistance says "Min distance"
+// in the language the app shows.
+func NotifyTravelMinDistance() string {
+	return Catalog.Say("notifyTravelMinDistance", nil)
+}
+
+// NotifyTravelMinDistance says "Min distance"
+// in the language of msgs.
+func (msgs Messages) NotifyTravelMinDistance() string {
+	return Catalog.Format(msgs.locale, "notifyTravelMinDistance", nil)
+}
+
+// NotifyTravelMinDistanceHint says "Only notify when the distance from start to arrival is at least this many small hex tiles (0 always notifies)."
+// in the language the app shows.
+func NotifyTravelMinDistanceHint() string {
+	return Catalog.Say("notifyTravelMinDistanceHint", nil)
+}
+
+// NotifyTravelMinDistanceHint says "Only notify when the distance from start to arrival is at least this many small hex tiles (0 always notifies)."
+// in the language of msgs.
+func (msgs Messages) NotifyTravelMinDistanceHint() string {
+	return Catalog.Format(msgs.locale, "notifyTravelMinDistanceHint", nil)
+}
+
 // NotifyHealth says "HP decreased"
 // in the language the app shows.
 func NotifyHealth() string {
@@ -2756,6 +2780,18 @@ func SecondsUnit() string {
 // in the language of msgs.
 func (msgs Messages) SecondsUnit() string {
 	return Catalog.Format(msgs.locale, "secondsUnit", nil)
+}
+
+// TilesUnit says "tiles"
+// in the language the app shows.
+func TilesUnit() string {
+	return Catalog.Say("tilesUnit", nil)
+}
+
+// TilesUnit says "tiles"
+// in the language of msgs.
+func (msgs Messages) TilesUnit() string {
+	return Catalog.Format(msgs.locale, "tilesUnit", nil)
 }
 
 // NotifyFocusGame says "Click notification to focus the game window"

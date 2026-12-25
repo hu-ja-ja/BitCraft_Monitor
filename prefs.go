@@ -52,6 +52,7 @@ func (a *App) persistPrefs() {
 			Placeable:             a.notifyPlaceable.Peek(),
 			Active:                a.notifyActive.Peek(),
 			Travel:                a.notifyTravel.Peek(),
+			TravelMinDistance:     clampTravelMinDistance(a.notifyTravelMin.Peek()),
 			Buffs:                 a.notifyBuffs.Peek(),
 			Idle:                  a.notifyIdle.Peek(),
 			IdleSeconds:           clampIdleSeconds(a.notifyIdleSeconds.Peek()),

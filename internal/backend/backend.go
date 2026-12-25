@@ -160,6 +160,13 @@ type Travel struct {
 	EndsAtMicros int64
 }
 
+// Position is the account's location in small hex tile offset coordinates.
+type Position struct {
+	X         float64
+	Z         float64
+	Dimension int
+}
+
 // ActiveBuff is one buff currently on an account.
 type ActiveBuff struct {
 	ID          int
@@ -194,6 +201,7 @@ type AccountView struct {
 	Placeables      []Placeable
 	Buffs           []ActiveBuff
 	Travel          *Travel
+	Position        *Position
 	Attacking       bool
 	Stunned         bool
 	KnockedOut      bool
