@@ -566,11 +566,30 @@ func TestDetachedSettingsSwitch(t *testing.T) {
 	if !tt.HasText(locales.DetachedWindow()) {
 		t.Fatalf("account row missing detached switch: %q", tt.Texts())
 	}
+	var fr, sw [4]float64
+	ok := false
+	for _, n := range tt.Access().Nodes {
+		if n.Label == locales.WindowKeyLabel() && n.Bounds.W > 50 {
+			fr, ok = [4]float64{n.Bounds.X, n.Bounds.Y, n.Bounds.W, n.Bounds.H}, true
+		}
+		if n.Label == locales.DetachedWindow() && n.Bounds.W <= 40 {
+			sw = [4]float64{n.Bounds.X, n.Bounds.Y, n.Bounds.W, n.Bounds.H}
+		}
+	}
+	if !ok || sw[2] == 0 {
+		t.Fatalf("window key field %v or switch %v missing", ok, sw)
+	}
+	if sw[0] < fr[0]+fr[2] || sw[1]+sw[3]/2 < fr[1] || sw[1]+sw[3]/2 > fr[1]+fr[3] {
+		t.Fatalf("switch %v is not to the right of the window key field %v", sw, fr)
+	}
 	if err := tt.Click(locales.DetachedWindow()); err != nil {
 		t.Fatal(err)
 	}
 	if len(*made) != 1 || !a.detachedPeek(7) {
 		t.Fatalf("switch did not detach Alice: made=%d detached=%v", len(*made), a.detachedPeek(7))
+	}
+	if tt.Focused(locales.WindowKeyLabel()) {
+		t.Fatal("clicking the switch focused the window key field")
 	}
 	if err := tt.Click(locales.DetachedWindow()); err != nil {
 		t.Fatal(err)

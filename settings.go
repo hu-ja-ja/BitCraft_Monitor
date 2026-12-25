@@ -471,11 +471,12 @@ func (a *App) settingsAccountRow(v settingsAccount) {
 				OnSubmit(func() { a.setWindowKey(v.EntityID, sig.Peek()) }).
 				Placeholder(locales.WindowKeyPlaceholder()).
 				Label(locales.WindowKeyLabel()).
-				Style(s.Grow(1), s.Radius(0))
-		})
-		detached := a.detachedSignal(v.EntityID)
-		ui.Row().Style(settingRowStyle).Children(func() {
-			ui.Text(locales.DetachedWindow()).Style(s.Grow(1))
+				Style(s.Grow(1), s.Radius(0), s.MaxWidth(
+					ui.ShapeText(locales.WindowKeyPlaceholder(), s.Of(s.Font(fontUI), s.FontSize(12)), 0).Width+24,
+				))
+			ui.Spacer()
+			ui.Text(locales.DetachedWindow()).Style(s.NoWrap(true))
+			detached := a.detachedSignal(v.EntityID)
 			squareSwitch(detached).Label(locales.DetachedWindow()).OnChange(func() {
 				a.setDetached(v.EntityID, detached.Peek())
 			})
