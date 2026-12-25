@@ -113,7 +113,7 @@ import { Aside } from '@astrojs/starlight/components';
   放置が続く間、30秒ごとに最大10回まで再通知します。初期値はオフです。
   動作を再開すると止まり、履歴に残るのは最初の1回だけです。
 - **抑制時間**
-  同じ通知がこの秒数以内に続けて起きたときは表示しません。初期値は15秒、
+  同じ通知がこの秒数以内に続けて起きたときは表示しません。初期値は10秒、
   0秒で抑制なし、最大86400秒です。抑制された通知は履歴やバッジにも残りません。
 
 ### クリック時の動作
@@ -292,7 +292,7 @@ import { Aside } from '@astrojs/starlight/components';
 | `buffs` | バフ終了 | `false` |
 | `idle` / `idle_seconds` / `idle_snooze` | 放置 / 放置時間 / スヌーズ再通知 | `false` / `30` / `false` |
 | `spawns` | スポーン通知 | `false` |
-| `notify_cooldown_seconds` | 抑制時間 | `15` |
+| `notify_cooldown_seconds` | 抑制時間 | `10` |
 | `silenced_buffs` | バフフィルタ（停止キーの一覧） | `["category:work","category:combat","category:debuff","category:other"]` |
 | `silenced_spawns` | スポーンフィルタ | `["group:Tree Stash","group:Tree Seed"]` |
 | `silenced_placeables` | 設置物フィルタ | Tameable Animal より後のグループ |

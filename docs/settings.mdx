@@ -116,7 +116,7 @@ and placeables stay silent. See
   the same idle spell continues. Off by default. Activity stops reminders, and
   only the first notification enters history.
 - **Suppression time:** the same notification is hidden if it repeats within this
-  many seconds. Default 15 seconds; 0 disables suppression; maximum 86400
+  many seconds. Default 10 seconds; 0 disables suppression; maximum 86400
   seconds. Suppressed notifications create no history or badge.
 
 ### Click Action
@@ -300,7 +300,7 @@ Fields in `notifications`:
 | `buffs` | Buffs ended | `false` |
 | `idle` / `idle_seconds` / `idle_snooze` | Idle / Idle time / Snooze reminders | `false` / `30` / `false` |
 | `spawns` | Spawn alerts | `false` |
-| `notify_cooldown_seconds` | Suppression time | `15` |
+| `notify_cooldown_seconds` | Suppression time | `10` |
 | `silenced_buffs` | Buff filter (silenced keys) | `["category:work","category:combat","category:debuff","category:other"]` |
 | `silenced_spawns` | Spawn filter | `["group:Tree Stash","group:Tree Seed"]` |
 | `silenced_placeables` | Placeable filter | groups after Tameable Animal |

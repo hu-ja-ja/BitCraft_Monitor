@@ -480,7 +480,7 @@ func TestSettingsNotifyCooldownDefaultsAndRoundTrip(t *testing.T) {
 		}
 		return loadSettings(path, testLogger()).Get()
 	}
-	// Old configs without the field get the 15 second default.
+	// Old configs without the field get the default seconds.
 	if got := load(`{"version":5,"notifications":{"stamina":true}}`).Notifications.NotifyCooldownSeconds; got != defaultNotifyCooldownSeconds {
 		t.Fatalf("old config cooldown = %d, want %d", got, defaultNotifyCooldownSeconds)
 	}

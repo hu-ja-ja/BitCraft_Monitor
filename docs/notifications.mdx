@@ -18,7 +18,7 @@ cards themselves, read [Display and Window Reference](display.mdx).
   [Per-Account Settings](#per-account).
 - Notification filters (buffs, spawns, placeables), the click action, and the
   suppression time are shared by all accounts.
-- The same notification is not repeated within the suppression time (15 seconds
+- The same notification is not repeated within the suppression time (10 seconds
   by default).
 - Clicking a notification brings the matching game window to the front (can be
   disabled). If no matching window is found, the overlay is shown instead.
@@ -315,7 +315,7 @@ returns the account to the global settings.
 ### Suppression Time
 
 - Suppression time prevents the same notification from repeating too quickly.
-  The default is 15 seconds.
+  The default is 10 seconds.
 - A suppressed repeat creates no toast, badge, or history entry.
 - Set it to 0 seconds to disable suppression. The allowed range is 0–86400
   seconds.

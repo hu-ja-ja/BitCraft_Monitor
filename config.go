@@ -22,7 +22,7 @@ const configVersion = 7
 
 const defaultSatiationThreshold = 10
 const defaultIdleSeconds = 30
-const defaultNotifyCooldownSeconds = 15
+const defaultNotifyCooldownSeconds = 10
 const defaultHistoryOpacity = 0.8
 
 // Config is the persisted user configuration.
