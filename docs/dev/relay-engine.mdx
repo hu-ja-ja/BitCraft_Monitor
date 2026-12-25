@@ -1,0 +1,472 @@
+---
+tableOfContents:
+  minHeadingLevel: 2
+  maxHeadingLevel: 2
+---
+
+# Relay Engine, Subscription Planning, and Traffic
+
+This is the developer reference for the Rust relay engine: how one `Hub`
+supervises the global connection and one connection per needed region, how
+queries are planned and reconciled additively, how reconnects and region
+migrations behave, how server time is sampled, and how traffic is accounted
+for. Read [ARCHITECTURE.md](../../ARCHITECTURE.md) first for the process
+boundaries and [Static Data](static-data.mdx) for static-game-data fetching.
+
+Sources: [hub.rs](../../internal/backend/rust/src/hub.rs),
+[region.rs](../../internal/backend/rust/src/region.rs),
+[query.rs](../../internal/backend/rust/src/query.rs),
+[protocol.rs](../../internal/backend/rust/src/protocol.rs),
+[schema.rs](../../internal/backend/rust/src/schema.rs),
+[api.rs](../../internal/backend/rust/src/api.rs),
+[traffic.rs](../../internal/backend/rust/src/traffic.rs), and
+[prefs.go](../../prefs.go) for the Go-side `Fetch` computation.
+
+## Process and Task Layout
+
+`make_backend` creates one multi-thread Tokio runtime named
+`bitcraft-backend`. The native backend holds the current `Hub` plus pre-start
+options (`Fetch`, game locale, ping interval); those are applied when `Hub`
+starts and retained across restarts. Starting again stops the previous hub.
+
+`Hub::bootstrap` starts:
+
+- the static refresh loop ([Static Data](static-data.mdx));
+- `sync_regions` for account/region tasks;
+- one global connection task;
+- the metadata loop (ports and region names);
+- the profile refresh loop (every 30 minutes after an initial refresh);
+- the usage log loop (every 60 seconds, logs dials/subscribes/KiB/static
+  fetches);
+- the clock maintenance task;
+- the initial profile refresh.
+
+Each `RegionShared` owns the region's accounts, live account ID set, `Store`,
+live/synced flags, stale-stamina flag, ping ms, and a region stop signal. The
+global connection and every region connection are separate supervised tasks.
+
+## Endpoints and Protocol
+
+Constants (`protocol.rs`):
+
+- `RELAY_HOST = relay.bitcraftsync.app`
+- WebSocket binary subprotocol `v2.bsatn.spacetimedb`
+- subscribe URL `wss://relay.bitcraftsync.app:<port>/v1/database/<db>/subscribe?compression=None`
+- global database `idc-global` on port `3000`; region database `idc-<region>`
+- schema URL `https://relay.bitcraftsync.app:<port>/v1/database/<db>/schema?version=9`
+
+Connection behavior:
+
+- WebSocket connect timeout and greeting timeout are 20 seconds. The connection
+  sends its User-Agent and subprotocol header.
+- Client-to-server frames are bare BSATN with no compression tag. Server frames
+  start with a compression tag; only `0` (None) is accepted. Any error whose
+  message starts with `decode:` or contains `unsupported compression tag` is
+  treated as a schema/decode failure for cache invalidation.
+- The greeting (`InitialConnection`) returns identity and token; token is not
+  persisted. The protocol supports `Subscribe`, `Unsubscribe` (flags 0: do not
+  request dropped rows back), `SubscribeApplied`, `UnsubscribeApplied`,
+  `SubscriptionError`, and `TransactionUpdate`. Other message tags are treated
+  as `Other`; WebSocket `Pong` is mapped to `Other(255)` for ping timing.
+- Row lists use v2 row-size hints: tag 0 fixed-size rows, tag 1 offset table.
+  Both are decoded through the schema; unknown tables or bad offsets fail the
+  frame.
+- `craft_event` is an event table: transaction rows in that table are taken
+  from the events list (or inserts when no events) and forwarded once as
+  `TableUpdate { table: "craft_event", events }`; they never enter cached state.
+- Ping cadence is configurable: Go sets 30 seconds normally and 5 seconds while
+  relay ping is displayed; the connection loop clamps to at least 1 second.
+  `QueryClient` sends WebSocket pings and records the RTT on the matching pong.
+  The displayed relay ping is the slowest live region's last ping.
+
+### Schema cache
+
+`SchemaCache` (`schema.rs`):
+
+- Disk file `schema_<db>.json` in the cache directory. A file age under 6 hours
+  is fresh; an old file is still parsed and used as a fallback if a refetch or
+  parse fails.
+- In-memory parsed schemas are shared per database and keyed by the file stamp
+  (modified time + length), so unchanged files are parsed once.
+- Fetches use a 120-second request timeout and write fetched valid JSON to disk.
+- Invalidation removes both the in-memory entry and the disk file. It happens
+  on decode-class frame errors, unsupported compression tags, and rejection of
+  a required region query set (`player:` or `assets:`).
+- `Schema::signature()` hashes sorted table names, primary-key indexes, column
+  lists, and resolved algebraic type shapes. Type-reference numbering and type
+  names are ignored, so region-specific numbering differences do not change
+  the signature. Static data staleness compares per-part signatures against
+  this signature.
+
+## Query Planning
+
+`RegionShared::desired_queries(base_only)` builds a `BTreeMap<String,
+Vec<String>>` of logical query sets for the region. It uses the hub's current
+`Fetch`, server time, region accounts, live account IDs, and `Store`.
+
+### Base sets (subscribed before initial sync)
+
+For each **live** tracked account (`live_ids` is normally the set of accounts
+whose main region is this region; asset-only account members are excluded, and
+`None` means all accounts are treated as live):
+
+- `player:<id>`: always `player_state`, `stamina_state`, `mobile_entity_state`,
+  `character_stats_state`, `player_action_state`, `mounting_state`,
+  `active_buff_state`, and `craft_event` (`actor_entity_id = id`); optionally
+  `satiation_state` if `Fetch.satiation`, `health_state` if `Fetch.health`.
+- `assets:<id>` for every account in the region (live or asset-only):
+  `passive_craft_state` if `Fetch.passive`, `placeable_state` if
+  `Fetch.placeables`; omit the set if neither applies.
+- `spawns` if `Fetch.spawns` and at least one live account:
+  - `resource_state WHERE resource_id IN (inactive gypsite pit IDs)`
+  - `building_state WHERE building_description_id IN (mud hole IDs)`.
+  The descriptor ID lists are ported constants shared in intent with
+  `internal/bitcraft/spawns.go` (gypsite mapping and mud-hole buildings).
+
+`base_only=true` returns only these sets. Initial connections subscribe to base
+sets only; derived sets are added after the base snapshot is applied.
+
+### Derived sets (after sync)
+
+- `placeable-timers:<owner>` if `Fetch.placeables`: for each tracked owner with
+  `placeable_state` rows, query `placeable_growth_timer WHERE entity_id = ...`
+  for those placeable entities.
+- `building:<id>` for buildings needed by `passive` or `current`:
+  - `building_state WHERE entity_id = <id>`;
+  - when `Fetch.current`, `progressive_action_state` for that building with a
+    filter built from:
+    - tracked accounts' `player_action_state` craft rows and sticky craft rows
+      (building, recipe, owner);
+    - tracked accounts' `last_craft` entries within 2 minutes;
+    - if a craft action row has no usable recipe (`None` or `< 0`), the
+      building filter is `unrestricted`;
+    - otherwise the query includes `entity_id = <known project>` for known
+      projects, `recipe_id = <fallback recipe>` for unresolved recipes, and
+      `owner_entity_id = <owner>` for all region account IDs.
+  - If a building has no craft filter, the query falls back to
+    `owner_entity_id` for all region account IDs.
+- `claim:<id>` if `Fetch.passive`: for claims referenced by `building_state`
+  rows of passive-craft buildings, read `claim_state` for city names.
+- `target:extract:<id>`, `target:build:<id>`, `target:terraform:<id>` if
+  `Fetch.current` for targets of current (or sticky) actions of tracked
+  accounts: `resource_health_state` + `resource_state` for extract;
+  `project_site_state` for build; `terraform_progress_state` for terraform.
+
+Derived sets are only present when their source rows reveal the needed IDs, so
+the query map changes as the player acts.
+
+### Derived-set retention
+
+After sync, `Retention::plan` wraps desired sets before reconciliation:
+
+- Keys starting with `target:`, `building:`, `claim:`, or
+  `placeable-timers:` are derived. Other keys are base and are removed
+  immediately when no longer desired.
+- When a derived key disappears from the desired map, its previous queries are
+  kept for 15 seconds (`DERIVED_RETENTION`). If it is still absent at the
+  deadline, it is dropped. If it becomes desired again, the deadline is
+  cleared and the key stays.
+- The connection loop wakes at the earliest grace deadline to reconcile and
+  remove expired retained sets.
+
+### Replanning triggers
+
+A region reconciles again after:
+
+- any `Applied`, `Removed`, or `Rejected` client event;
+- a transaction where any table is in:
+  - asset tables (`passive_craft_state`, `placeable_state`,
+    `placeable_growth_timer`) → also sets `prune_pending`;
+  - basic replan tables (`player_action_state`, `passive_craft_state`,
+    `placeable_state`, `building_state`);
+  - or a completion event was emitted (craft/gather/build/terraform);
+  - or the sticky count changed;
+  - or sticky inputs changed while sticky work exists before or after the
+    batch (`mobile_entity_state`, `player_state`, `resource_health_state`,
+    `resource_state`, `project_site_state`, `progressive_action_state`,
+    `terraform_progress_state`).
+
+## Query State Machine
+
+`QueryState` (`query.rs`) reconciles additive query sets and maintains a merged
+row view from active sets.
+
+### Reconcile
+
+`reconcile(desired)`:
+
+- Drops failed-key records whose desired queries no longer match.
+- For each desired `(key, queries)`:
+  - skip if the exact queries are recorded in `failed` (optional query
+    rejection is not retried in a loop until the desired query changes);
+  - if the current set for the key is retiring or already has the same queries,
+    skip;
+  - if the current set is still waiting for `SubscribeApplied`, wait (the
+    `Applied` event triggers another reconcile);
+  - otherwise allocate a new set ID and request ID, insert an inactive
+    unapplied set, make it current for the key, and emit `Subscribe`.
+- For keys no longer desired: remove the key mapping and emit `Unsubscribe` for
+  each non-retiring set with that key, marking it retiring/unsubscribe-sent.
+
+### SubscribeApplied / UnsubscribeApplied / errors
+
+- **SubscribeApplied** for a set that is current and not retiring: load its
+  rows with a new sequence number, capture aggregate rows before/after for all
+  keys affected by the new set and the previous active sets of the same key,
+  mark previous active sets retiring and emit `Unsubscribe` for them, activate
+  the new set, and return an `Applied { key, tables }` diff. A non-current or
+  already-retiring set's apply is ignored.
+- **UnsubscribeApplied**: if the set is still active (for example, an error
+  response/fallback), remove it, diff affected keys, and return `Removed`; if it
+  was already inactive, just delete it with no event.
+- **SubscriptionError**: remove the set and record `(key, queries)` in
+  `failed`; that pair is skipped until the desired queries for the key change.
+  If the set was active, produce a diff removing its exclusive rows. Restore
+  the key to the newest remaining active non-retiring set of the same key if
+  one exists, otherwise remove the key. Return `Rejected { key, tables, error }`.
+  For global connections the key can be a translations/user/region key; for
+  regions, `player:*` and `assets:*` are required (disconnect + schema
+  invalidation), others optional (logged and marked failed).
+
+### Ownership and merging
+
+- Every active set owns rows by `(table, key)` with a per-apply or
+  per-transaction sequence number.
+- Aggregate rows choose the active owner with the highest sequence; ties go to
+  the smaller set ID.
+- `full_tables()` returns the aggregate of all active sets (initial snapshot or
+  after reconnect).
+- For a transaction: only active query sets' transaction updates are applied.
+  The client computes affected keys first, captures their aggregate before
+  state, updates each active set's owned row map (deletes then inserts, with a
+  new sequence), and returns a diff of aggregate changes. If any `craft_event`
+  rows arrived, they are appended once as an event table update.
+- Rows shared by overlapping sets remain when one set is removed as long as
+  another active set still owns them. A `SubscribeApplied` replacement keeps
+  the old set active until the new set applies, then retires it.
+- `all_desired_applied(desired)` requires each non-failed desired key to have a
+  current, active, applied, non-retiring set with exactly those queries, and no
+  other active set for a different current owner.
+
+## Region Connection Loop
+
+`run_region_connection` performs:
+
+1. Load the schema for `idc-<region>`, connect WebSocket, handshake.
+2. Create `QueryClient` with traffic label `region:<region>`.
+3. Reconcile the **base** desired map (`base_only=true`) with `synced=false`.
+4. Loop on select: ping timer, region reconcile notify, retention deadline, and
+   incoming message.
+5. Messages go through `QueryClient::handle_message`; resulting send ops are
+   sent immediately (subscribe/unsubscribe responses/errors) and the client
+   event drives updates:
+   - `Ping`: no event.
+   - `Transaction`: only applied while `synced`; `apply_live_update` does
+     `store.apply_with`, `detect_spawns`, `detect_events` (when synced), clears
+     sticky work for completion events, emits events, and reports whether a
+     replan is needed; asset-touching transactions mark `prune_pending`.
+   - `Applied`: always replan. Before sync, if `all_desired_applied(base)` for
+     the non-empty base map, take `full_tables()` and call
+     `handle_initial_snapshot` (see below), set `synced=true`, mark
+     `prune_pending=true`, add bytes read to hub stats, and request clock sync;
+     after sync, apply the diff with `apply_snapshot_tables` (which uses
+     `store.apply_with` and reports asset touches) and set prune pending if
+     assets were touched.
+   - `Removed`: replan; if synced, apply snapshot tables and mark prune pending
+     on asset touches.
+   - `Rejected`: replan. Required keys (`player:`/`assets:`) invalidate schema,
+     close the connection, and return an error. Optional keys are logged; if
+     synced and tables were returned, apply them and update prune pending.
+6. When replan is needed, call `reconcile_region`: before sync it reconciles the
+   base map; after sync it plans retention on desired sets and reconciles. If
+   `synced && prune_pending && all_desired_applied(desired)`, clear the flag
+   and spawn `spawn_prune_assets` to prune asset regions from this store's
+   active asset owners.
+
+`handle_initial_snapshot` uses `server_now()` as the batch time and calls
+`store.replace_with` with the current static view, then drops sticky work for
+accounts not in the region's live set, clears `stamina_low` if the region was
+marked `stamina_stale` by a disconnect, sets `synced=true, live=true`, logs table
+and row counts, and requests clock sync. The initial snapshot generates no
+events.
+
+### Reconnect and backoff
+
+`run_region` supervises `run_region_connection`:
+
+- On any exit, sets `live=false`, `synced=false`, `stamina_stale=true`,
+  `ping_ms=0`. The `Store` contents remain in memory until the next initial
+  snapshot replaces them.
+- If the connection lived at least 30 seconds, reset backoff base to 5 seconds;
+  otherwise double the base up to 60 seconds (`next_backoff`: below 5 s → 5 s,
+  otherwise `min(d*2, 60s)`).
+- Sleep is jittered by ±40% (`jitter`: spread = 40% of base, offset from
+  current subsecond nanos) and is interruptible by hub or region stop.
+- Region schemas are reloaded on the next attempt (fresh cache unless
+  invalidated).
+
+## Global Connection
+
+`run_global` supervises one connection to `idc-global` using the same backoff
+logic. `global_desired_for(accounts, identities, locale)` builds:
+
+- `translations:<locale>` when game locale is valid and not `en`:
+  `translation_corrections WHERE lang = '<locale>'`;
+- `user:<id>` for every tracked account: `user_state WHERE entity_id = <id>`;
+- `region:<identity>` for each known identity of tracked accounts:
+  `user_region_state WHERE identity = <identity>`.
+
+`run_global_connection` subscribes the initial map (queries for identities are
+added as identities arrive), and calls `settle_global` after every reconcile:
+when all desired sets are applied, it sets hub `global_live=true` and requests
+clock sync once per connection. On each message event it updates tables:
+
+- `translation_corrections`: `handle_global_tables` -> `apply_translation_corrections`
+  (replace=true when the event is `Applied` for a translations key; updates
+  affect the static translation view; see [Static Data](static-data.mdx)).
+- `user_state`: inserts update `global_identities[entity_id] = identity` for
+  currently tracked accounts. Deletes are deliberately ignored because a region
+  transfer can delete/reinsert `user_state`; identities for removed accounts are
+  dropped by `sync_regions`.
+- `user_region_state`: inserts map identity → positive `region_id`, then call
+  `update_account_region(id, region)` for each matching tracked identity. Region
+  updates from global take precedence over conflicting profile API results for
+  five minutes (`global_region_at`).
+
+After handling, the global loop reconciles its desired map again so new
+identities/accounts/locales are picked up. Changing game locale or account
+lists notifies `global_reload` to reconcile promptly.
+
+## Accounts, Regions, and Migration
+
+`sync_regions` rebuilds region membership from accounts and `Fetch`:
+
+- Each account belongs to its main region (`region`, with live flag true).
+- If `Fetch.passive || Fetch.placeables`, its `asset_regions` are also added
+  (live flag false, deduplicated; excluding the main region).
+- Regions no longer needed have tasks stopped; existing regions get updated
+  accounts/live sets; new regions get a `RegionShared` and task. Ports come from
+  metadata cache or fallback `3000 + region`.
+- Identities for untracked accounts are pruned from `global_identities`; the
+  global connection is told to reload.
+
+`apply_account_region(id, region, from_global)`:
+
+- Reject non-positive regions.
+- If `from_global`, record `global_region_at[id] = now`. If not from global
+  (profile refresh) and the global connection is live and the account's region
+  would change, ignore the update while `global_region_at[id]` is under five
+  minutes old.
+- Same region: remove it from `asset_regions` if present (returns whether
+  changed).
+- Region change: the old region is retained as an asset region when either
+  `Fetch.passive` or `Fetch.placeables` is off (a hidden table group cannot
+  prove assets are gone), when the old region store is not synced yet, or when
+  it has active assets for the account (`passive_craft_state` row, or
+  `placeable_state` with a matching `placeable_growth_timer`). Otherwise it is
+  dropped from `asset_regions`. The new region is removed from `asset_regions`
+  and becomes the main region.
+
+`prune_asset_regions_with(region, active)` is called after reconciliation when
+the store is fully synced:
+
+- It returns immediately if `Fetch.passive` or `Fetch.placeables` is off,
+  because a hidden table group's store cannot prove assets are gone.
+- Otherwise, for accounts with this region in `asset_regions`, remove the
+  region if it is now their main region or the account is not in `active`
+  owners. Changed account lists are synced and persisted via `onAccounts`.
+
+The "active owners" calculation used by pruning includes owners with any
+`passive_craft_state` row and owners of a `placeable_state` row that has a
+matching `placeable_growth_timer` row.
+
+Profile refresh (`refresh_profiles` every 30 minutes plus startup) queries
+`/player/{id}` per tracked account, updates username when changed, and applies
+its region through `apply_account_region(..., from_global=false)`; changes are
+synced and persisted.
+
+## Metadata, Search, and Profiles HTTP
+
+`api.rs` uses the fixed relay base and sends User-Agent plus
+`x-app-identifier: BitCraft_Monitor` for JSON endpoints:
+
+- **Ports (`/health`):** parse `sources["idc-<region>"].port`. Cached in memory
+  for 6 hours. On unusable response, falls back to built-in region/port entries
+  (`3000 + region` for the known region list) and reports failure.
+  `refresh_meta` restarts region tasks whose port changed.
+- **Region names (`/leaderboard/options`):** parse `regions[].region` and
+  `.name`. Cached in memory for 6 hours when non-empty. The metadata loop runs
+  `refresh_meta` (ports + names in parallel); a successful refresh schedules
+  the next in 6 hours, a failure retries after 60 seconds then increasing
+  delays (60 s → 5 min → 15 min → 6 h via `retry_delay`). Ports and names caches
+  are independent.
+- **Search (`/player?name=...`):** trims query, truncates to 64 characters,
+  requires at least 2 characters, caches per lowercased query for 60 seconds
+  (clears the whole cache when it reaches 64 entries), returns at most 50
+  players, parses `entity_id` from number/string, username, region, signed_in,
+  last active/login timestamps.
+- **Profile (`/player/{id}`):** 60-second in-memory cache including error
+  entries, parses one player. Failures keep returning the cached error for that
+  minute.
+
+`Hub::add_account` rejects duplicates, appends account with empty asset
+regions/window key, syncs regions, and persists via callback. `remove_account`
+removes account and identity, syncs, persists. `move_account` clamps target
+index to list bounds, removes and reinserts (no-op if same index), persists on
+change. `set_account_window_key` updates changed keys and persists without
+changing relay queries.
+
+## Server Clock
+
+- `server_now()` = local Unix microseconds + `server_offset_micros`.
+- `request_clock_sync(port, db)`:
+  - no-op if a sync is already running or if the last successful sync is under
+    5 minutes old;
+  - spawns five sequential `GET /v1/database/<db>/unstable/timestamp` samples
+    with 5-second per-request timeouts, sending the app headers;
+  - each sample computes `rtt = t1 - t0` and
+    `offset = server_micros - (t0 + rtt/2)`, keeping the lowest-RTT offset;
+  - on success swaps `server_offset_micros`; if the offset changed it calls
+    `rebase_idle_clocks()`, which sets every region store's idle anchors to the
+    new `server_now()`; logs offset ms;
+  - on failure logs and leaves the old offset.
+- Requests originate from: first region initial snapshot, global settle, and
+  the 60-second `clock_task`, which retries when no sync has succeeded or the
+  last sync is 6 hours old, using the first connected region.
+- Derived ETAs, remaining times, idle timestamps, travel grace, and event
+  timestamps use server-adjusted time. Cooldowns and history timestamps use the
+  local wall clock when a notification is accepted.
+
+## Traffic Accounting and Measurement
+
+`Traffic` (`traffic.rs`) records, per connection label (`region:<id>`,
+`global`):
+
+- received bytes and frame counts by message kind; per query-set key and table
+  bytes/row counts (snapshot rows, inserts, deletes, events); frame overhead not
+  attributed to a set;
+- transmitted bytes (deltas of connection bytes written), subscribe/unsubscribe
+  counts, and query SQL byte lengths per key.
+
+`QueryClient` records operations and frames automatically. `Hub` maintains
+cumulative counters for log usage lines (dials, subscribes, KiB read, static
+fetches). `Traffic::reset`, `totals`, and `report` are used by the ignored
+live traffic measurement tests (see [ARCHITECTURE.md](../../ARCHITECTURE.md#live-relay-tests)
+for environment variables and commands); `lib.rs` scenarios switch `Fetch` and
+print per-connection/key/table byte reports. The normal app does not upload
+traffic data; only the 60-second usage summary is logged locally.
+
+## Source Map
+
+| Concern | Code |
+| --- | --- |
+| Hub lifecycle, metadata, profile, static view, translation, clock, snapshot assembly | [hub.rs](../../internal/backend/rust/src/hub.rs) |
+| Region/global loops, query planner, retention, pruning, live update handling | [region.rs](../../internal/backend/rust/src/region.rs) |
+| Query set state machine and row ownership/merge | [query.rs](../../internal/backend/rust/src/query.rs) |
+| BSATN v2 framing and message decoding | [protocol.rs](../../internal/backend/rust/src/protocol.rs), [bsatn.rs](../../internal/backend/rust/src/bsatn.rs), [value.rs](../../internal/backend/rust/src/value.rs) |
+| Schema fetch/cache/signature | [schema.rs](../../internal/backend/rust/src/schema.rs) |
+| Relay HTTP API and clock sampling | [api.rs](../../internal/backend/rust/src/api.rs) |
+| Pre-start options and ignored live tests | [lib.rs](../../internal/backend/rust/src/lib.rs) |
+| Fetch calculation from settings | [prefs.go](../../prefs.go) |
+| Traffic accounting | [traffic.rs](../../internal/backend/rust/src/traffic.rs) |
+| Tests for planning, merge, rejection, retention | [region.rs](../../internal/backend/rust/src/region.rs), [query.rs](../../internal/backend/rust/src/query.rs), [hub.rs](../../internal/backend/rust/src/hub.rs) |

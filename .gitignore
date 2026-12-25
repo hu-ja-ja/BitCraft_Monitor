@@ -38,6 +38,12 @@ go.work.sum
 /.mygo/
 *.log
 
+# Docs site
+/site/node_modules/
+/site/dist/
+/site/.astro/
+/site/src/content/docs/
+
 # Editor/IDE
 # .idea/
 # .vscode/

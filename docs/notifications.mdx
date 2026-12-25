@@ -1,0 +1,419 @@
+# Notification Reference
+
+import { Aside } from '@astrojs/starlight/components';
+
+This page explains what notifications BitCraft Monitor sends, when it sends them,
+when it stays quiet, and how to turn notifications down. The sections below cover trigger conditions, exceptions, and the settings that can
+adjust them. Implementation details are kept in the developer documents.
+
+For how the app turns relay rows into candidates internally, read
+[State and Events](dev/state-and-events.mdx). For every setting and its stored
+form, read [Settings, Filters, and Persistence](settings.mdx). For the windows and
+cards themselves, read [Display and Window Reference](display.mdx).
+
+## Overview
+
+- A notification is sent when the app sees a change worth telling you about.
+- **You can set switches and thresholds per account.** See
+  [Per-Account Settings](#per-account).
+- Notification filters (buffs, spawns, placeables), the click action, and the
+  suppression time are shared by all accounts.
+- The same notification is not repeated within the suppression time (15 seconds
+  by default).
+- Clicking a notification brings the matching game window to the front (can be
+  disabled). If no matching window is found, the overlay is shown instead.
+
+## Notification Types
+
+| Notification | Trigger | Default | Main settings |
+| --- | --- | --- | --- |
+| Stamina full | Stamina returns to full | On | On/off, minimum use |
+| HP decreased | HP drops | On | On/off, minimum loss |
+| Satiation low | Satiation drops below the chosen share | On | On/off, threshold |
+| Crafting finished | A passive craft completes | On | On/off |
+| Growth finished / Placeable expired / Animal needs care | A placeable grows, expires, or needs care | Off | On/off, placeable filter |
+| Action finished | Crafting, building, terraforming, or gathering completes | On | On/off |
+| Travel finished | The character stops moving | On | On/off |
+| Idle detected | No activity for the chosen duration | Off | On/off, idle time, snooze |
+| Buff ended | An active buff disappears | Off | On/off, buff filter |
+| Spawn alert | An extraction spawn appears | Off | On/off, spawn filter |
+
+Defaults apply to a fresh configuration. Once you save a setting, your choice is
+kept.
+
+## Notification Details
+
+### Stamina Full
+
+#### Trigger
+
+- Stamina was below maximum and reaches maximum.
+- It only fires when at least the configured share of stamina was used before
+  refilling. The default is 0%, so every refill notifies by default.
+
+#### Example
+
+With minimum use set to 50%, you are notified only after using at least half of
+your stamina and refilling to full. A small top-up does not notify.
+
+#### Not triggered when
+
+- After one full-bar notification, it stays quiet until stamina drops below
+  maximum and returns to full again.
+- The first refill after the app reconnects measures only the drop observed on
+  the new connection.
+
+**Settings** On by default.
+
+### HP Decreased
+
+#### Trigger
+
+- HP drops by at least the configured share of maximum HP from full. The default
+  is 0%, so any drop notifies once.
+- Use the minimum loss setting to ignore small drops.
+
+#### One notification per episode
+
+- It notifies once for the same drop episode.
+- When HP returns to full, the episode resets and the next drop can notify again.
+- Healing that does not reach full HP does not reset the episode.
+
+<Aside type="note">
+If both HP display and HP notifications are off for all accounts, the app also
+stops fetching HP data and clears the alert state.
+</Aside>
+
+**Settings** On by default.
+
+### Satiation Low
+
+#### Trigger
+
+- Satiation drops below the configured share of maximum satiation. The default
+  threshold is 10%.
+- It notifies once per drop below the threshold.
+
+#### Reset
+
+- When satiation returns to or above the threshold, the check resets.
+- A threshold of 0% disables this notification.
+
+**Settings** On by default.
+
+### Crafting Finished (Passive Crafts)
+
+#### Trigger
+
+- A passive-craft row becomes Complete.
+- Multiple completions for the same account and recipe in the same update are
+  grouped into one notification.
+
+#### Not triggered when
+
+- If another passive craft of the same recipe is still Queued or Processing, it
+  stays quiet so completed and pending crafts do not get mixed together.
+
+**Settings** On by default.
+
+### Placeable Growth, Expiry, and Animal Care
+
+<a id="placeable-growth-expiry-and-animal-care"></a>
+
+#### Trigger
+
+- A placeable finishes growing (**Growth finished**).
+- A placeable disappears (**Placeable expired**).
+- A tameable animal needs care, such as food, water, or medicine
+  (**Animal needs care**).
+
+#### Animal care
+
+Animal care is its own notification. It does not require the animal to finish as
+a normal grown placeable.
+
+#### Placeables that are skipped
+
+- Placeables covered by spawn alerts are not notified here: Gem Geode, Magnetic
+  Rock, Tree Stash, Tree Seed, Trophy Fish, Ocean Fishing Fish, and similar.
+- Short-lived placeables such as Fireworks are also skipped.
+
+#### Settings
+
+- The on/off switch is per account. It is off by default.
+- Which placeables notify is chosen in the shared Placeable filter.
+- The switch is labeled "Finished, expired or changed" in Settings.
+
+#### If game data is still loading
+
+When the app cannot yet tell the placeable's name or type, it holds the event
+until game data is ready. See [Waiting for game data](#deferred-events).
+
+### Action Finished
+
+#### Trigger
+
+Crafting, building, terraforming, or gathering finishes. The title is **Action
+finished**, and the body names what finished.
+
+- **Crafting:** the project progress reaches recipe actions × craft count.
+  Completing the shared project notifies workers even if you were not the last
+  person working on it.
+- **Building:** the construction site reaches the required action count.
+- **Terraforming:** the site reaches the chosen target height.
+- **Gathering:** the resource node's health reaches 0 or the node disappears.
+  The account that was extracting is notified.
+
+#### Duplicate suppression
+
+- A completed project is remembered for about an hour, so a later row removal
+  does not produce a second notification.
+
+**Settings** On by default.
+
+### Travel Finished
+
+#### Trigger
+
+- After the last travel leg ends, the character does not start walking again for
+  a short grace period.
+- There are two waits:
+  - travel remains "walking" for 3 seconds after the last leg's end;
+  - after that, the app waits 2 more seconds before notifying.
+  - In practice you are notified about 5 seconds after the last leg ends.
+- Starting another leg or going offline during the wait cancels the notification.
+
+#### Note
+
+- Mounting, dismounting, or cancelling does not count as arrival.
+- Only accounts with Travel finished enabled (on by default) are notified.
+
+### Idle Detected
+
+#### Trigger
+
+- An online account has no activity for the configured duration (30 seconds by
+  default).
+- Idle notifications are off by default. Turn on "Idle" in Settings to use them.
+
+#### What counts as activity
+
+The idle timer resets when any of these happen:
+
+- character movement;
+- work or other actions (paused work does not count);
+- attacking;
+- revival from zero HP;
+- natural stamina or HP recovery while the matching effect buff is active.
+
+#### Stunned and knocked out
+
+- Being stunned does not notify as idle.
+- While knocked out, idle time starts counting from the moment the character was
+  knocked out (the end of the stun).
+
+#### Snooze reminders while idle
+
+With "Snooze reminders while idle" on, the same idle spell repeats every 30
+seconds, up to 10 reminders.
+
+- Resuming activity stops the reminders.
+- Only the first notification enters history.
+- While disconnected, reminders are not sent, but the schedule keeps running.
+  If the next reminder time has passed when the connection returns, one reminder
+  is sent immediately, then reminders return to every 30 seconds.
+- If the suppression time is longer than 30 seconds, some reminders can be
+  dropped by the suppression check.
+
+#### Settings
+
+- Idle time can be set from 1 second to 86400 seconds (one day).
+- On/off, idle time, and snooze can be set per account.
+- The "Idle" label at the bottom of the card also uses this idle time setting.
+
+### Buff Ended
+
+<a id="buff-ended"></a>
+
+#### Trigger
+
+- A buff visible in the previous check is gone in the next check.
+- The check runs only while game data is ready and the account is connected and
+  online.
+
+#### Not triggered when
+
+- It does not check during initial loading or a game-data reload, so missing
+  data is not mistaken for a buff ending.
+- It does not notify across disconnect or offline transitions.
+- Buffs silenced by the buff filter are skipped.
+
+#### Default buff filter
+
+Even when Buff ended is enabled, these categories are silenced initially:
+
+- Gathering and crafting (work)
+- Combat (combat)
+- Debuffs (debuff)
+- Other (other)
+
+Only food and drinks, potions, and elixirs notify initially. Change this by
+category or by individual buff family in the buff filter.
+
+**Settings** Off by default.
+
+### Spawn Alerts
+
+<a id="spawn-alerts"></a>
+
+#### Trigger
+
+A new extraction spawn appears:
+
+- **Placeable spawn:** a tracked account places a spawn placeable.
+- **Gypsite Pit:** an inactive Gypsite Pit becomes an active harvestable one.
+- **Mud Hole:** a Mud Hole appears.
+
+Gypsite Pit and Mud Hole alerts require a tracked account performing extraction
+in the same update.
+
+#### Spawn filter
+
+- Choose which spawns notify by item or group in the shared Spawn filter.
+- Tree Stash and Tree Seed are silenced initially.
+- Change these in the Spawn filter.
+
+**Settings** Off by default.
+
+### Test Notification
+
+The "Test notification" button in Settings checks that Windows notifications
+work. Test notifications do not enter history or create card badges.
+
+## Shared Rules
+
+### Per-Account Settings
+
+<a id="per-account"></a>
+
+In Settings → Accounts, turn on "Use custom settings for this account" to give
+one account its own notification and display settings.
+
+- **Per account:** each notification switch and threshold, idle time and snooze,
+  card display options, and whether the account appears in history.
+- **Shared by all accounts:** notification filters (buffs, spawns, placeables),
+  suppression time, and the notification click action.
+
+Turning custom settings on copies the current global values. Turning it off
+returns the account to the global settings.
+
+### Suppression Time
+
+- Suppression time prevents the same notification from repeating too quickly.
+  The default is 15 seconds.
+- A suppressed repeat creates no toast, badge, or history entry.
+- Set it to 0 seconds to disable suppression. The allowed range is 0–86400
+  seconds.
+
+### Notification Filters
+
+<a id="shared-filters"></a>
+
+Notification filters keep chosen buffs, spawns, and placeables from notifying.
+They are shared by all accounts.
+
+| Filter | What it can silence | Silenced by default |
+| --- | --- | --- |
+| Buff filter | Individual buff families or whole categories | Gathering and crafting, combat, debuffs, other |
+| Spawn filter | Individual spawns or groups | Tree Stash, Tree Seed |
+| Placeable filter | Individual placeables or groups | Farmed Crop, Plantable Tree, Fishing Net, Fishing Trap, Sift, Scholar's Surveyor, Starlight Tailoring |
+
+#### Using a filter
+
+- Click a row to toggle that item between notifying and silenced.
+- Each group header has "Alert all" and "Silence all" buttons.
+- Use the search field to narrow the list.
+- There are also all-items alert/silence buttons.
+- Settings for groups that have not loaded from game data yet are preserved.
+  Running "Silence all" does not wipe settings for unloaded groups.
+- Filters affect notifications only, never what is displayed.
+
+### Waiting for Game Data
+
+<a id="deferred-events"></a>
+
+Spawn and placeable notifications need game data to resolve names, types, and
+whether an item alerts. When such an event arrives before game data is ready, the
+app holds it instead of dropping it, then decides once data is loaded.
+
+- Each queue holds up to 64 entries. When full, the oldest entry is dropped.
+- An entry held longer than 2 minutes is dropped instead of notifying late.
+- When the queue is flushed, the settings and filters in effect at that time are
+  used.
+
+### Badges, History, and Clicking
+
+#### Card badges
+
+- A notification shows a badge on that account's card for 20 seconds.
+- A new notification of the same kind replaces the older badge of that kind.
+- Test notifications and idle snooze reminders do not create badges.
+- Turning off "Show notification badges on player cards" also drops stored
+  badges.
+
+#### Notification history
+
+- The history window keeps up to 500 entries, newest first, for the current app
+  session only.
+- History re-renders in the current UI language and game-data language.
+- Removing an account removes its history entries.
+- Records for accounts hidden from history are still kept internally and count
+  toward the 500-entry cap.
+- Test notifications and snooze reminders do not enter history.
+
+#### Clicking a notification
+
+- Clicking a notification brings the matching game window to the front when
+  "Click notification to focus the game window" is on.
+- If no matching window is found, or focusing is off, the overlay is shown.
+- Clicking a test notification always shows the overlay.
+
+## Adjusting Notifications
+
+| Goal | Where to change it |
+| --- | --- |
+| Turn off one kind for everyone | Settings → Notifications → notification switch, or per-account settings |
+| Turn off notifications for one account | Settings → Accounts → account's custom settings |
+| Reduce buff-ended notifications | Settings → Notifications → Buff filter |
+| Only alert for certain spawns | Settings → Notifications → Spawn filter |
+| Only alert for certain placeables | Settings → Notifications → Placeable filter |
+| Stop the same notification repeating quickly | Settings → Notifications → Notification frequency → Suppression time |
+| Stop repeated reminders while idle | Settings → Notifications → Notification frequency → turn off Snooze reminders while idle |
+| Keep clicks from focusing the game | Settings → Notifications → Click action → turn off |
+
+## When a Notification Does Not Appear
+
+1. **Is the switch on?**
+   Check both the global setting and the account's custom setting. Custom
+   settings override global settings for that account.
+2. **Is the account connected, online, and has data?**
+   Offline, connecting, or no-data accounts do not notify. Buff-ended also needs
+   ready game data.
+3. **Was the threshold met?**
+   For example, not enough stamina was used; HP or satiation already notified
+   for this episode and has not reset; idle time has not elapsed; or the snooze
+   limit was reached.
+4. **Is it silenced by a filter?**
+   Check the buff, spawn, or placeable filter, including categories and groups
+   that are silenced by default.
+5. **Is it within the suppression time?**
+   The same notification within the suppression window is not shown.
+6. **Do the event's own conditions match?**
+   For example:
+   - no tracked extractor could be identified for a gather event;
+   - another passive craft of the same recipe is still queued or processing;
+   - mounting, dismounting, or cancelling ended travel instead of arriving;
+   - a spawn or placeable waited more than 2 minutes for game data and expired.
+7. **Is the account hidden from history?**
+   An account with "Show in notification history" off is hidden from history
+   only. Toasts and badges still appear.

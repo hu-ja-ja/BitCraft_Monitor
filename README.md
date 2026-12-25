@@ -140,6 +140,20 @@ Health and stamina values overlap, but BitCraft Monitor shows them continuously.
   pause stops the work, it stays displayed with progress from other players
   until the character moves.
 
+## Documentation
+
+Detailed documentation lives in [docs/](docs/) and at the
+[documentation site](https://hu-ja-ja.github.io/BitCraft_Monitor/).
+
+- [Notification Reference](docs/notifications.mdx)
+- [Display and Window Reference](docs/display.mdx)
+- [Settings, Filters, and Persistence](docs/settings.mdx)
+- [Data, Network, and Local Files](docs/data-and-privacy.mdx)
+- Developer deep dives: [State and Events](docs/dev/state-and-events.mdx),
+  [Relay Engine](docs/dev/relay-engine.mdx),
+  [Static Data](docs/dev/static-data.mdx),
+  [Adding a Feature](docs/dev/adding-features.mdx)
+
 ## Development
 
 Requires Windows and [mise](https://mise.jdx.dev/) for the pinned Go

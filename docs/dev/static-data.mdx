@@ -1,0 +1,374 @@
+# Static Game Data and Localization
+
+This document explains how BitCraft Monitor fetches, validates, caches, merges,
+and translates static game data, and how the translated view reaches the UI
+through the native catalog. For query execution and connections in general, see
+[Relay Engine](relay-engine.mdx). For how users change the game-data language,
+see [Settings](../settings.mdx).
+
+Sources: [static_parse.rs](../../internal/backend/rust/src/static_parse.rs),
+[translate.rs](../../internal/backend/rust/src/translate.rs),
+[game.rs](../../internal/backend/rust/src/game.rs),
+[hub.rs](../../internal/backend/rust/src/hub.rs),
+[internal/bitcraft](../../internal/bitcraft/static.go), and
+[internal/bitcraft/facade.go](../../internal/bitcraft/facade.go).
+
+## Parts
+
+Static data is split into seven independently versioned parts. Each part is a
+`StaticPart { name, version, queries }`. A part's `version` is bumped whenever
+its parsed shape changes so older cached snapshots are refetched.
+
+| Part | Version | Queries (tables) |
+| --- | --- | --- |
+| `items` | 1 | `item_desc`, `cargo_desc` |
+| `places` | 3 | `building_desc`, `placeable_desc`, `placeable_growth_desc`, `placeable_interaction_desc`, `placeable_placement_desc` |
+| `world` | 1 | `resource_desc`, `buff_desc`, `buff_type_desc`, `character_stat_desc` |
+| `construction` | 1 | `construction_recipe_desc`, `terraform_recipe_desc` |
+| `recipes` | 1 | `crafting_recipe_desc` |
+| `spawns` | 1 | `extraction_recipe_desc` |
+| `buff_origins` | 1 | `food_desc`, `equipment_desc`, `building_buff_desc`, `environment_debuff_desc`, `teleport_item_desc`, `combat_action_desc`, `ability_custom_desc` |
+
+A part counts as present (`StaticPart::has`) with these minimum checks:
+
+- `items`: non-empty items and cargo maps;
+- `places`: non-empty buildings, placeables, growth map, tags, tiers, and
+  placed set;
+- `world`: non-empty resources, buffs, stat names, at least one buff with a
+  category, and every named buff has a raw name (family derivation input);
+- `construction`: non-empty constructions and terraforms;
+- `recipes`: non-empty recipes;
+- `spawns`: non-empty spawn-placeable set;
+- `buff_origins`: non-empty buff-origin map.
+
+`static_complete` is true only when all seven parts pass `has`.
+
+## Staleness
+
+`static_stale_parts(base, now, schema_sig)` returns a part as stale when any of
+these is true:
+
+1. There is no `StaticData`.
+2. `part.has(base)` is false (missing/incomplete).
+3. `part_versions[part.name]` differs from the code's part version (missing
+   counts as 0).
+4. A current schema signature is supplied, the part's stored signature (or the
+   legacy whole-base `schema_sig`) is non-empty, and it differs from the schema
+   signature.
+5. The part's fetch time (`parts[name]`, falling back to legacy `fetched_at`)
+   is missing/zero or at least 7 days old (`STATIC_PARTS_MAX_AGE_MICROS`).
+
+The schema signature used here is obtained from the first candidate static
+region's schema (see below). If that schema check fails, staleness is evaluated
+without a signature. The signature itself is structural and ignores
+region-specific type-reference numbering (see [Relay Engine](relay-engine.mdx#schema-cache)).
+
+## Static Refresh Loop
+
+The hub starts a dedicated static loop. On startup:
+
+- `Hub::new` tries to load `static.json` from the cache directory. If present,
+  it becomes both the canonical `static_base` and the initial `static_view`
+  (English until translations are loaded), `catalog_version` is set to 1, and
+  static state is `Ready` if complete, otherwise `Loading`. If absent, state is
+  `Loading` and there is no base/view.
+
+Each loop iteration calls `refresh_static_if_needed()`:
+
+1. Compute stale parts against `static.json` state and the schema signature from
+   the first static region. Candidate static regions (`static_ws_regions`) are
+   collected in order: distinct positive account regions, then all known
+   metadata port regions, then fallback region 14, capped at three distinct
+   regions. Each uses its known port or `3000 + region`.
+2. If no parts are stale, report success (the loop then sleeps 6 hours).
+3. Check the `static-attempt` throttle file. If the last failed full refresh was
+   written less than 10 minutes ago, skip attempting and return the remaining
+   wait time. This throttles retries across app restarts as well.
+4. Attempt to fetch the pending parts from the candidate regions in order:
+   - load that region's schema; on failure log and try the next region;
+   - open one temporary subscription WebSocket (`fetch_static_parts`) with the
+     pending parts subscribed as additive sets (set/request IDs 1..n);
+   - each `SubscribeApplied` parses all returned tables with `parse_static`; if
+     `part.has(data)` the part is delivered to `on_part` immediately, else the
+     part fails with "no rows"; `SubscriptionError` delivers that part's error;
+     other messages are ignored; the per-message timeout is 120 seconds;
+   - each successfully parsed part is merged and saved immediately by
+     `apply_static_part` (below), so a later failure does not discard earlier
+     parts; failed parts remain pending;
+   - try the next region for the remaining pending parts. On a decode-class
+     error, invalidate that database's schema and stop trying further regions
+     for this cycle.
+5. If all parts succeeded: delete `static-attempt`, mark refresh usable, and the
+   loop schedules the next check in 6 hours.
+6. If parts remain pending: write the current Unix seconds to `static-attempt`;
+   if there was no previous base and nothing was loaded at all, report
+   `StaticFailed`; otherwise existing/partial data stays available (`Loading` if
+   incomplete). The loop backs off through `retry_delay`: 60 s, 5 min, 15 min,
+   6 h, then repeats from 60 s.
+
+`static_loop` resets the failure backoff after a usable refresh. The
+`static-attempt` write uses plain `std::fs::write`. `static_fetches` counts
+fetch attempts for the usage log.
+
+### Applying a part
+
+`apply_static_part(part, data, sig, cache_path)`:
+
+- Clones the current base under a rebuild lock, applies `part.merge` to copy
+  only that part's fields, sets base `fetched_at = now`, `schema_sig = sig`,
+  `part_sigs[name] = sig`, `part_versions[name] = part.version`,
+  `parts[name] = fetched_at`.
+- Builds the translated view from the updated base with the current
+  `GameText` and correction overrides.
+- Replaces `static_base`, `static_view`, sets static state to `Ready` when
+  complete or `Loading` otherwise, clears `static_err`, and increments the
+  wrapping `catalog_version`.
+- Saves the **canonical base** (not the localized view) to `static.json` after
+  releasing the inner lock; save failures are logged.
+
+`set_static_failed(err)` only has an effect when there is no `static_base`; it
+sets `StaticFailed` and stores the error.
+
+## Parsed Data
+
+`parse_static` builds a temporary `StaticData` from the tables of one part's
+subscription response. Structs live in [game.rs](../../internal/backend/rust/src/game.rs)
+and are `#[serde(default)]` for cache compatibility.
+
+| Tables | Parsed data |
+| --- | --- |
+| `crafting_recipe_desc` | Recipes: id, name template, time (`time_requirement`), actions (`actions_required`), outputs (`crafted_item_stacks`), inputs (`consumed_item_stacks`) |
+| `item_desc`, `cargo_desc`, `building_desc` | ID → name maps |
+| `placeable_desc` | Placeables map, raw placeable tags by descriptor ID, tiers by descriptor ID |
+| `extraction_recipe_desc` | `spawn_placeables`: every non-zero placeable ID from `spawned_placeables` (skips entries with chance `<= 0` when chance is present) |
+| `placeable_growth_desc` | For each `placeable_id`: whether any outcome exists in `outcomes_v_2` (fallback `outcomes`), and transition targets (zero/self excluded) |
+| `placeable_placement_desc` | `placeable_placed` set from non-zero `placed_placeable_id` |
+| `placeable_interaction_desc` | Interaction verbs by `placeable_id`; interaction transition targets from `on_destroy_spawned_placeable_id` plus `on_destroy_outcomes` |
+| `resource_desc` | Resources: name, `max_health` |
+| `buff_desc` + `buff_type_desc` | Buffs: raw description/name, buff type name (via a first pass over `buff_type_desc`), category (`classify_buff`), beneficial flag, icon, stats |
+| `construction_recipe_desc` | Constructions: name, actions, building description ID |
+| `terraform_recipe_desc` | Difference → action count |
+| `character_stat_desc` | Stat type → display name |
+| `food_desc` | Buff origin `food` from each `item_id` and buffs list |
+| `equipment_desc` | Buff origin `equipment` with item ID and `equipment_buff_chance_per_hit` |
+| `building_buff_desc` | Buff origin `building` with building ID |
+| `environment_debuff_desc` | Buff origin `environment` with `resistance_unmet_text` as name |
+| `teleport_item_desc` | Buff origin `teleport` with name |
+| `combat_action_desc` | Buff origin `action` for self/target buffs with action name |
+| `ability_custom_desc` | Buff origin `ability` with ability name |
+
+Parser details:
+
+- Row stacks/stats/buff IDs accept both object and compact array shapes (see
+  `parse_stacks`, `parse_buff_stats`, `parse_buff_ids`). Missing fields are
+  skipped rather than failing the part.
+- Icons (`parse_icon`): `\uXXXX` hex strings become integers; single-character
+  strings become their rune code point; otherwise 0. The UI maps icon codes to
+  generic Lucide icons, not original game artwork.
+- Buff category classification (`classify_buff`): non-beneficial buffs are
+  `debuff`; else keyword matching on lowercased type+name returns `food`,
+  `potion`, `elixir`, `combat`, `work`, or `other`. The category list order is
+  `food`, `elixir`, `potion`, `work`, `combat`, `debuff`, `other`
+  (`BUFF_CATEGORIES`/Go `BuffCategories`).
+- Buff families (`buff_family_base`, `buff_family_key`): strip `Level N`,
+  `Deluxe`, quality/tier prefixes, Roman/T-number suffixes and special
+  patterns, plus buff-type overrides (`Teas`, `Wonder Buffs`, `Arrows`, charms,
+  instruments, Rez Sickness, Defense Buffs, Smithing Damage, etc.). The family
+  key is `buff:<category>:<slug>` with a fallback `buff:<id>` when the slug is
+  empty. Go reproduces the same family keys in
+  `internal/bitcraft/buffs.go` so filter keys match active buffs.
+- `record_placeable_transition` stores only non-zero targets different from the
+  source and deduplicates per source.
+
+### Derived placeable metadata
+
+- `final_placeable_ids()` finds completed placeable forms:
+  - Build the directed graph of growth and interaction transforms and reverse
+    edges.
+  - A descriptor is reachable if it is placed, a spawn placeable, a growth
+    source, or an incoming transform target.
+  - Start from reachable terminal descriptors (no outgoing transforms) that
+    exist in the placeables map and walk reverse edges to mark every precursor
+    that can reach a terminal.
+  - The result contains reachable descriptors that are either terminal or are
+    growth targets that cannot reach a terminal (repeatable cycling forms).
+    Unreachable descriptors and non-terminal intermediates are excluded.
+- `care_placeable_ranks()` returns tameable-animal states: descriptors tagged
+  exactly `Tameable Animal` that have interaction transforms, ranked by
+  interaction verb: `Feed` = 1, `Give Water` = 2, `Give Medicine` = 3, anything
+  else = 4. Sorted by ID/rank. Go exposes this as `PlaceableCare`.
+- `PlaceableGrowth[id]` exists for descriptors listed in `placeable_growth_desc`
+  and is true when outcomes exist, false when the descriptor only expires.
+  Missing means unknown (the UI uses unknown wording until data updates).
+- `placeable_growth_transforms` is used at event time to map a completed growth
+  timer to the inserted outcome descriptor in the same transaction.
+
+### Spawn metadata
+
+- `spawn_data_ready` is true once `spawn_placeables` is non-empty.
+- `spawn_placeable(id)` requires the ID to be in `spawn_placeables` and its
+  placeable tag not to be a retired spawn group (`Summer Shell`, `Forageable`,
+  `Treasure`, `Wild Equous`, `Ore`, `Rare Tree Drop`).
+- Gypsite pit (inactive resource → active tier resource) and mud-hole (building
+  description ID → tier) mappings are fixed ported constants mirrored by
+  `internal/bitcraft/spawns.go`. `spawn_group` for personal spawns is the
+  placeable's raw tag, defaulting to `Other`.
+- Spawn group labels are derived in `StaticData::localized`: built-in groups
+  use translated names from all spawn descriptors in the group; `Trophy Fish`
+  uses its label source; other groups use the translated raw tag. Group label
+  derivation is computed from the localized placeable/resource/building names.
+
+### Recipe names
+
+`StaticData::recipe_name` starts from the recipe template and replaces `{0}`,
+`{1}`, `{2}`, `{3}` placeholders using output/input stack display names (cargo
+name for `item_type == 1` when present, otherwise item name). If an unresolved
+`{` remains, the first output's display name replaces the whole template when
+available.
+
+## Localization Pipeline
+
+Supported game locales (`GAME_LOCALES`): `en`, `de`, `es`, `fr`, `jp`, `pl`,
+`pt-BR`, `ru`, `zh-Hans`, `zh-Hant`. `en` uses the canonical English strings
+without CSV download. The UI displays `jp` as BCP-47 `ja`, otherwise the code
+cased by the UI language picker.
+
+The runtime view has three layers, in order of precedence:
+
+1. **Relay translation corrections** for the active locale: rows of
+   `translation_corrections` in `idc-global` whose `lang` matches the active
+   locale and whose `string_index > 0`. The correction maps a string index
+   through the CSV's index→source table to a source string, then replaces that
+   source string's translation. Blank translations are ignored/remove existing
+   corrections.
+2. **Official localization CSV** mirrored by Brico CDN:
+   `https://cdn.brico.app/I18N/<locale>.csv`. Parsing skips the header and rows
+   with fewer than three columns, skips empty source/translation fields, keeps
+   the first translation for each source string, and records positive string
+   IDs mapping to their source strings. No translations at all is a parse
+   error.
+3. **Original English source string** from the static base.
+
+Corrections only apply when a CSV base is loaded (`translated_view` returns
+the base unchanged when `GameText` is absent), because corrections resolve by
+the CSV's string indices.
+
+### Game text loading and caching
+
+`load_game_text`:
+
+- Returns nothing for empty/`en`/invalid locales.
+- Uses `%LOCALAPPDATA%\BitCraft Monitor\game_text_<locale>.csv`.
+- A cached file younger than 7 days is used directly. A stale file is parsed
+  as a fallback while a fetch is attempted.
+- Fetch uses 90-second timeout, User-Agent, must return success with non-empty
+  bytes and at most 8 MiB; the URL path is percent-encoded for the locale code.
+- On fetch/parse failure, returns the stale parsed cache if available,
+  otherwise nothing (English base remains). A successful fetch writes the CSV
+  file directly.
+
+### Locale switching and view rebuilds
+
+Hub holds `translation: TranslationState { locale, base: Option<GameText>,
+overrides, corrections }` and a monotonic `text_seq`.
+
+- `set_game_locale(locale)`:
+  - empty becomes `en`;
+  - increments `text_seq` (cancels any earlier async load);
+  - if locale changed, clears stored corrections;
+  - for `en` or invalid locale: sets locale, clears base/overrides, notifies
+    the global connection to reload only if locale changed, and rebuilds the
+    static view synchronously (English), returning;
+  - otherwise sets locale, notifies global reload if changed, and spawns an
+    async `load_game_text` task. When it returns, if `text_seq` or locale no
+    longer matches, the result is discarded. If no CSV was loaded, base and
+    overrides are cleared. If loaded, the base is stored and overrides are
+    recomputed from the current corrections. The static view is rebuilt.
+- `apply_translation_corrections(table_update, replace)` updates the correction
+  map by row ID (deletes remove; inserts ignore non-positive string indexes,
+  empty languages, and blank translations remove existing entries). When a
+  replacement (`replace=true`, from a translations query-set `SubscribeApplied`)
+  arrives, all corrections are cleared first. It reports whether any
+  active-locale correction changed; a change triggers `rebuild_static_view`.
+- `rebuild_static_view` recomputes the translated view from `static_base`,
+  current `GameText`, and overrides, then increments `catalog_version` even if
+  the result is empty.
+- The global connection manages `translation_corrections` subscriptions for the
+  current non-English locale (see [Relay Engine](relay-engine.mdx#global-connection)).
+
+`translated_view` applies localization through `StaticData::localized`: it
+translates recipe names (templates), items, cargo, buildings, placeables,
+resources, buff display names, buff origin names (when present), stat names,
+and construction names; it also recomputes localized placeable group labels,
+spawn group labels, and buff group/family display names. `raw_name` and raw
+`placeable_tags` remain untranslated because they feed family/group keys and
+filter keys. Group labels are lookup labels only.
+
+## Catalog to Go
+
+- `Hub::catalog()` builds an ABI-friendly `Catalog` from the current
+  `static_view` via `build_catalog`: flat lists of recipes, items, cargo,
+  buildings, placeables, placeable tags/tiers/growth/final/care, spawn
+  placeables, resources, buffs with stats and origins, stat names,
+  constructions, terraforms, buff group names, spawn group labels, and
+  placeable group labels.
+- `catalog_version` increments on every part apply and every translation view
+  rebuild. Go's `bitcraft.Hub.Snapshot` reads the version from each native
+  snapshot; when it changed (nonzero), Go calls native `Catalog()` once and
+  rebuilds its map-based `Static` (`buildStatic` in
+  [facade.go](../../internal/bitcraft/facade.go)). Subsequent frames reuse the
+  same `Static` pointer until the next version change.
+- Go's `Static` adds user-facing derivations on top of the catalog:
+  - buff family folding/filter rows (`BuffItems`), category and source labels,
+    representative selection, origin dedupe/sort and tooltip formatting;
+  - spawn filter items and labels, including gypsite/mud-hole tier mapping and
+    derived group names (`SpawnItems`), plus retired/event-region exclusions;
+  - placeable filter items (`PlaceableItems`) using final IDs, care states,
+    ignored/retired tag exclusion, and group order;
+  - display helpers such as `RecipeName`, `PlaceableName`, `ConstructionName`,
+    and `TerraformActions`.
+- Some Go-side filters hide event-region content using ported ID sets
+  (`internal/bitcraft/buffs.go`, `placeables.go`, `spawns.go`); those lists must
+  be kept in sync with the Rust gameplay constants when the game adds/removes
+  regions.
+
+## Failure Modes Summary
+
+| Failure | Behavior |
+| --- | --- |
+| No cache, first fetch fails | `StaticFailed`; footer shows Unavailable; names fall back to IDs; retries follow 10-minute marker/backoff |
+| Valid cache exists, refresh fails | Cached/partial base remains usable; stale parts stay pending; retry later |
+| One part fails, others succeed | Successful parts are merged and cache saved immediately; failed part retried later |
+| Schema decode error during static fetch | That database's schema cache is invalidated and deleted; other candidate regions are not tried that cycle |
+| Static cache save fails | Logged; in-memory base/view remains updated |
+| CSV fetch/parse fails | Stale cached text used if present; otherwise English base remains |
+| Invalid game locale | Falls back to `en`; no CSV loaded |
+| Unknown buff/placeable/resource/recipe ID | Names fall back to IDs or empty per display helper; missing static entries are skipped |
+
+## Changing Static Data
+
+When adding or changing a parsed field:
+
+1. Update `StaticPart` queries and parsed structures in `game.rs`/
+   `static_parse.rs`; bump the affected part's `version` when cached shapes
+   change; update `has`/`merge` if required fields change.
+2. Add cache fields to `StaticCacheFile`/`StaticCacheOut` and save/load code;
+   keep `#[serde(default)]` compatibility for old cache files.
+3. Add ABI fields in `internal/backend/backend.go` (`Catalog`/related structs),
+   regenerate the native bindings (`go tool mygo generate` or `mise run
+   generate`; never edit `rust/src/mygo.rs`), and map them in `build_catalog`.
+4. Map catalog fields in Go `buildStatic` and add display/filter helpers.
+5. Update `docs/dev/static-data.mdx` if the contract changes, and add Rust/Go
+   tests (see existing parser/catalog/cache tests in `static_parse.rs`,
+   `translate.rs`, `game.rs`, and `internal/bitcraft/*_test.go`).
+
+## Source Map
+
+| Concern | Code |
+| --- | --- |
+| Part definitions, parsing, cache, catalog generation | [static_parse.rs](../../internal/backend/rust/src/static_parse.rs) |
+| Game data structures, buffs/placeables/spawns derivation, parsers | [game.rs](../../internal/backend/rust/src/game.rs) |
+| Localization CSV parsing, corrections, caching | [translate.rs](../../internal/backend/rust/src/translate.rs) |
+| Static refresh loop, locale switching, views, catalog version | [hub.rs](../../internal/backend/rust/src/hub.rs) |
+| Go catalog conversion and display helpers | [facade.go](../../internal/bitcraft/facade.go), [static.go](../../internal/bitcraft/static.go), [buffs.go](../../internal/bitcraft/buffs.go), [placeables.go](../../internal/bitcraft/placeables.go), [spawns.go](../../internal/bitcraft/spawns.go) |
+| Native catalog ABI | [backend.go](../../internal/backend/backend.go) |

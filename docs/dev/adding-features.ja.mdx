@@ -1,0 +1,243 @@
+# 機能追加手順
+
+import { Steps } from '@astrojs/starlight/components';
+
+これは BitCraft Monitor を境界をまたいで拡張するときの実践チェックリストです:
+リレーテーブル、Rust の状態、ネイティブ ABI、Go ファサード、設定、表示、通知、フィルタ、
+テスト。必要に応じて [ARCHITECTURE.md](../../ARCHITECTURE.md)、
+[状態とイベント](state-and-events.ja.mdx)、[リレーエンジン](relay-engine.ja.mdx)、
+[静的ゲームデータ](static-data.ja.mdx) を先に読んでください。
+
+リポジトリには生成ファイルが含まれます。**手で編集しないでください:**
+
+- `internal/backend/backend_native.go`
+- `internal/backend/rust/src/mygo.rs`
+- `locales/catalog_gen.go`
+
+`internal/backend/backend.go` の Go 契約やロケール元を変えた後は
+`mise run generate`（または `go tool mygo generate`）で再生成します。
+`rust/src/mygo.rs` は生成物のままにするため `cargo fmt` の対象外です。
+
+## 検出場所の選び方
+
+| 機能の形 | 適切な場所 | 備考 |
+| --- | --- | --- |
+| 既存ビューに渡す新しいリレーテーブル／カラム | Rust の `Store`/`derive` ＋クエリ | 行はスキーマでデコードされる。クエリと導出を追加する |
+| 単一行の遷移に対する通知 | Rust の `detect_events` / `detect_spawns` | 初回スナップショット後のライブ差分だけで動く。状態の文書を参照 |
+| 時間やスナップショット比較で推測する通知 | Go のオーバーレイループ／`notify.go` のスナップショット確認 | メインスレッドで動く。状態は `App` に持つ |
+| 静的ゲームデータの項目 | Rust の静的パーサー／カタログ | パーツバージョン、キャッシュ形、ABI を更新 |
+| 純粋な UI 表示 | Go の `overlay*.go` / `notify.go` / `settings.go` | データが足りなければ Rust 側も変える |
+
+## リレー由来のデータ項目を追加する
+
+<Steps>
+
+1. **リレーのテーブル名とカラム名を確認する。** リレーのスキーマ
+   （キャッシュされた `schema_<db>.json` またはライブ取得）から確認します。レコードは
+   スキーマのカラム名でキー付けされた動的 `Row` です。通常のカラム追加で編集する
+   テーブル固有の Rust 構造体はありません。
+2. **クエリを追加する。** `region.rs::region_desired` の適切なセット（基本の
+   `player:<id>` / `assets:<id>` / `spawns`、または同期後の派生セット）に追加します。
+   現在の行に依存するデータなら派生セットキーと保持プレフィックスを追加し、行の変化で
+   クエリを再計算すべきなら再計画トリガーも足します。
+3. **省略可能なデータなら `Fetch` フラグを追加する。** 任意グループは表示や通知を
+   オフにしたユーザーがリレー通信量を減らせるようにするものです。
+   - `internal/backend/backend.go` の `Fetch` に項目を追加。
+   - `mise run generate` で再生成し、`region.rs` のクエリと `hub.rs` の既定値／
+     初期化子で使う。
+   - `prefs.go::fetchOptions` で計算する（全体設定＋個別設定を持つ全アカウント）。
+   - `internal/backend/rust/src/lib.rs` のライブテストの Fetch 初期化子とテストを更新。
+4. **必要ならストアの記憶を追加する。** テーブルは名前／キーで自動保存されます。
+   `entity_id` を持たないテーブルは `query.rs::row_key_string` と `value.rs::row_key` の
+   両方でキー処理が必要です。ストアの数値キーは `u64` です。記憶を足すときは
+   `Store` の項目と `replace_with`、`apply_with` 両経路を更新します
+   （[状態とイベント](state-and-events.ja.mdx) 参照）。
+5. **表示値を導出する。** `internal/backend/rust/src/derive.rs` で計算し、
+   `internal/backend/backend.go` の対応する ABI 構造体（`AccountView`、
+   `CurrentAction` など）に項目を追加します。ABI 上の絶対時刻は整数マイクロ秒、継続時間は
+   ミリ秒です。境界に `time.Time` を置かないでください。
+6. **Go に通す:**
+   - `internal/bitcraft/facade.go`（`fromBackendView` など）がネイティブ項目を UI 型に
+     変換します;
+   - `internal/bitcraft/snapshot.go`（または `events.go`）に単位と意味のコメント付きで
+     項目を追加します;
+   - 絶対マイクロ秒は `unixMicros`、継続時間は
+     `time.Duration(ms) * time.Millisecond` で変換します。
+7. **描画と保存:**
+   - 必要なら `app.go` にシグナル／状態を足し、`newApp` で初期化します;
+   - `overlay.go`/`overlay_rows.go`（または別ウィンドウ）で既存の余白・テーマの慣例に
+     従って描画します;
+   - ユーザーが切り替えられるなら `PanelPrefs`/`AccountDisplayPrefs` に表示設定を足し、
+     既定値、クランプ、`prefs.go` の適用／保存、設定画面の行、Fetch 絞り込みまで
+     揃えます;
+   - アカウント別のコピー／状態の意味は `account_settings.go` を更新します。
+8. **テスト:** 解析／導出／ストア遷移は Rust、変換と表示・設定の挙動は Go でテストします。
+   [テスト](#testing) を参照。
+
+</Steps>
+
+## 通知を追加する
+
+<Steps>
+
+1. **Rust が検出するならイベント種別を追加する:**
+   - `internal/backend/backend.go` に `EventKind` 定数を追加（既存の enum 順は保ち、
+     新規は末尾に追加）;
+   - `internal/bitcraft/events.go` に同じ定数・順序を反映（`EventKind` の変換は数値
+     ベース）;
+   - 再生成し、`derive.rs`（`detect_events` または `detect_spawns`）かリージョン更新
+     処理に送出を実装します。必要に応じて追跡中アカウントだけに出し、候補をまとめ、
+     意図しない限り初回スナップショットやクエリ集合置換スナップショットからは出しません;
+   - `backend.go` の `Event` 構造体に候補項目を追加し、再生成、Rust で埋め、
+     `facade.go::fromBackendEvent` と `internal/bitcraft/events.go` の両方で変換します。
+2. **時間や前後スナップショットに依存するなら Go のスナップショット確認にする**
+   （放置、移動、バフ終了）。`App.loop` の `RunOnMain` クロージャ内から、オーバーレイ
+   ループゴルーチンで取得したスナップショットを使って呼びます。可変状態は `App` に持ち
+   （コールバック／ゴルーチンから触れるものは適切に保護し）ます。
+3. **通知種別を `notify.go` に追加する:**
+   - `notifyKind` 定数;
+   - `notifyTitle` の分岐と `locales/en.json`、`locales/ja.json` のローカライズ
+     タイトルキー、`notice.body` の本文描画（履歴が言語変更に追従できるよう、最終表示
+     文字列ではなく構造化 ID と値を `notice` に保持し、ゲームデータ未読込に備えて表示名の
+     フォールバックも保存）;
+   - `dispatchEvents` の分岐: アカウントの実効設定
+     （`cfg.accountNotificationPrefs`）を解決し、しきい値／再アーム／フィルタを適用し、
+     安定したクールダウンキー（`bc/<kind>/<account>[/<id>]`）で `notify` を呼ぶ;
+   - 静的メタデータ前に届く可能性があるなら、`deferSpawn`/`deferPlaceable` に倣って
+     上限付き保留キューとフラッシュ経路を足す。
+4. **設定としきい値を追加する:**
+   - `config.go` の `NotificationPrefs` と `AccountNotificationPrefs` に JSON タグ付きで
+     項目を追加し、既定値を設定する;
+   - `Config.accountNotificationPrefs` の全体→アカウント対応を更新する;
+   - アカウント別も対応するなら `account_settings.go`（シグナル、`newAccountSignals`、
+     `state`、`load`、`globalAccountSettingsPeek`）を更新する;
+   - 設定が取得に影響するなら `prefs.go::persistPrefs` と `fetchOptions` を更新する;
+   - 必要に応じて `config.go` にクランプ／パーサーを足し、移行で初期値を補完／上書き
+     する。既存設定に一度だけ項目を補う必要があるときだけ `configVersion` を上げる
+     （[設定](../settings.ja.mdx#load-time-normalization-and-migrations) 参照）;
+   - `settings.go` の `notificationsTab` と `accountSettingsPanel` に既存の行ヘルパーで
+     設定 UI を追加する;
+   - 既定値と挙動を `docs/notifications.ja.mdx` と `docs/settings.ja.mdx`（対応する英語版も）
+     に記録する。
+5. **共通フィルタで通知対象を隠せる必要があるときだけフィルタを追加する:**
+   - アイテム／グループの安定キーを持つ Go の項目型を定義する（例: `PlaceableItem`）。
+     `alertFilterItem` のため `Key`、`Group`、`GroupKey` を実装;
+   - `NotificationPrefs` に `silenced_*`、既定値、クランプ／保存を追加し、汎用
+     `notify_filter.go` の関数を包むフィルタ補助、`filterWindowModel`、`App` の
+     シグナル／クエリ、UI 行とツールチップを追加;
+   - 項目／グループの切替、未読込グループキーの保持、明示的な空一覧の保持をテストする。
+6. **テストと文書:** 候補検出を Rust テスト、ポリシーと描画を Go テスト、クールダウン／
+   抑制／再アーム、保留キューを確認し、境界や流れが変わったら `ARCHITECTURE.md` を
+   更新します。
+
+</Steps>
+
+## 静的データを追加する
+
+[静的ゲームデータ § 静的データの変更](static-data.ja.mdx#changing-static-data) に従います。
+要点:
+
+- 解析キャッシュの形が変わるなら `StaticPart` のバージョンを上げる;
+- `has`/`merge`、`StaticCacheFile`/`StaticCacheOut`、`parse_static`、
+  `build_catalog`、`backend.go` の `Catalog`、再生成、Go の `buildStatic` を更新する;
+- 表示テキストなら `StaticData::localized`（と必要なら Go の `Static.Localized`）に
+  追加する;
+- キャッシュの往復テストと古さ判定のテストを追加する。
+
+## 設定を追加・変更する
+
+- 既存の最も小さいグループ（`NotificationPrefs`、`PanelPrefs`、
+  `AccountNotificationPrefs`、`AccountDisplayPrefs`、`AccountSettings`）に JSON タグ付きで
+  追加する。
+- 既定値を `defaultConfig` か `globalAccountSettingsPeek` に設定する（JSON を既定値に
+  重ねるため、古い設定にない新項目は新しい既定値を自動で拾います）。
+- 全体の読み込みとアカウントの読み込み（`clampAccountSettings`）の両方に検証／クランプを
+  追加し、UI が入力テキストを受けるならパーサーも足す。
+- UI シグナルを接続する: `App` の項目、`newApp` の初期値、`settingsView` の `prefs`
+  スナップショット、`applyPrefs` の副作用、`persistPrefs`、上書き用のアカウント設定
+  シグナル。
+- 設定が `fetchOptions`（リレー購読）、バッジ状態、アラート再アーム状態、ウィンドウ動作に
+  影響するかを決め、`applyPrefs`/`refreshFetch` で副作用を処理する。
+- 古い設定に意図的な一度だけの初期値補完やリセットが必要なときだけ `configVersion` を
+  上げ、`loadedVersion < N` の分岐を追加する。不要なら上げない。
+- テスト（`config_test.go`、UI テスト）と `docs/settings.ja.mdx`（および英語版）を更新する。
+
+## ウィンドウや UI サーフェスを追加する
+
+- 安定したサイズ制限と一意な `StateKey` を持つ MyGo ウィンドウを作り、配置や高さを
+  保存できるようにする。
+- ロックの扱いに従う: オーバーレイ、履歴、パッシブ一覧はロック解除コントロール以外
+  クリック透過です。`applyLock`/`applyHistoryLock` 相当を呼び、ロック切替でウィンドウが
+  即座に更新されるようにします。必要な場所では高さ用に下ドラッグの `windowResizeKnob` を
+  使います。
+- `AlwaysOnTop` を `a.alwaysOnTop.Peek()` から設定し、設定変更時に `applyPrefs` で
+  更新します。
+- 非表示オフラインのルール（`VisibleAccounts`）とアカウント削除を尊重し、削除アカウントに
+  紐づくウィンドウを閉じます。
+- UI 言語とゲームデータ言語の両方の変化に追従するよう描画する（描画時にシグナルを読むか、
+  シグナルで再描画する）。
+- `app_test.go` やウィンドウ固有テストでカバーし、見える挙動を `docs/display.ja.mdx`、
+  設定を `docs/settings.ja.mdx`（に対応する英語版）に記録する。
+
+## ネイティブ ABI の変更
+
+- `internal/backend/backend.go` の契約（型、`//mygo:native` エントリポイント、インターフェース）
+  を変更する。
+- `mise run generate` を実行し、`mise run test` でホストのネイティブモジュールを
+  ビルドします。生成ファイルを編集せず、生成された Rust/Go のシグネチャを確認します。
+- Rust 側は `lib.rs`/`hub.rs` に実装し、`internal/bitcraft/facade.go` で対応づけます。
+  開始前オプション（`SetFetch`、`SetGameLocale`、`SetPingIntervalMillis`）は
+  `NativeBackend` に保持し、Hub 起動時に適用します。
+- ABI の規則を忘れないこと: ID は `u64`、絶対時刻は Unix マイクロ秒の `int64`、
+  継続時間は整数ミリ秒、`time.Time` は使わない。コールバックは Rust スレッドから呼ばれ、
+  Go ハンドラーは UI 変更を `mygo.RunOnMain` でまとめる。Go コールバックは
+  `Snapshot`/`Catalog`/`Accounts` を再入できる。
+
+## テスト
+
+<a id="testing"></a>
+
+ローカルのコマンド（リポジトリルートから）:
+
+```sh title="リポジトリのルート"
+mise run generate   # ネイティブバインディングとロケールカタログを再生成
+mise run test       # ホストのネイティブモジュールをビルド、cargo test --lib、go test ./...
+mise run lint       # go vet、cargo fmt --check、clippy -D warnings
+mise run fmt        # Go と Rust を整形（mygo.rs は属性で除外）
+mise run build      # build/windows-amd64/ に本番ビルドを出力
+```
+
+個別の確認:
+
+- Rust ユニットテスト:
+  `cargo test --manifest-path internal/backend/rust/Cargo.toml --target x86_64-pc-windows-msvc --lib`
+- Go テスト: `go test ./...` または `go test ./internal/bitcraft -run ...`
+- アプリを開かずにネイティブモジュール確認: `mygo native check`
+- ライブリレーテスト（任意）:
+  `BITCRAFT_LIVE=1 go test ./internal/bitcraft -run TestLiveBackend -v`。
+  `BITCRAFT_LIVE_USERS`（または `BITCRAFT_LIVE_USER`）、必要なら
+  `BITCRAFT_LIVE_CACHE`、`BITCRAFT_LIVE_LOG`、`BITCRAFT_LIVE_FORCE_REGION`、
+  `BITCRAFT_LIVE_LOCALE`、`BITCRAFT_LIVE_OBSERVE` を設定します。
+- 通信量計測（無視されるテスト）は
+  [ARCHITECTURE.md](../../ARCHITECTURE.md#live-relay-tests) を参照。
+- UI 自動操作: `-tags e2e` でビルドし、`MYGO_AUTOMATION` にソケットパスを設定して
+  `mygo-automation` で操作・撮影します。リリースビルドには含めません。
+
+ロジックがある場所にテストを足します: ストア／導出／クエリ／静的挙動は Rust、ポリシー／
+フィルタ／履歴／設定／UI テキストと状態は Go。共有ルールを変えるときは特化ドキュメントと
+`ARCHITECTURE.md` のスナップショット／フローも更新します（境界が動いた場合）。
+
+## 完了前チェックリスト
+
+- [ ] 生成ファイルは手編集せず再生成した。
+- [ ] 新しい既定値は古い設定にも埋まり、範囲／クランプ／移行をテストした。
+- [ ] Fetch フラグは Go の `prefs.go` と Rust の `region.rs` に反映し、通信量への影響を
+      理解している。
+- [ ] 通知 ID は安定し、抑制／フィルタ／保留経路がテストされている。
+- [ ] 静的項目はキャッシュ保存・読込、古さ／バージョン、名前ならローカライズまで
+      対応している。
+- [ ] アカウント別上書きは「オンでコピー、オフで削除」の意味に従い、共通専用項目は
+      全体のままになっている。
+- [ ] `mise run test`、`mise run lint`、`mise run generate` が通る。
+- [ ] `CHANGELOG.md` をユーザーに見える変更について更新し、ドキュメント
+      （`docs/*`、`docs/dev/*`、境界が変わったなら `ARCHITECTURE.md`）を更新した。

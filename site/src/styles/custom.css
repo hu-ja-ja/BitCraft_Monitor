@@ -1,0 +1,44 @@
+:root {
+  --sl-content-width: 50rem;
+  --sl-sidebar-width: 20rem;
+}
+
+.sl-markdown-content {
+  line-height: 1.8;
+}
+
+.sl-markdown-content > p:first-of-type {
+  font-size: 1.0625rem;
+  color: var(--sl-color-gray-2);
+}
+
+h1,
+.sl-markdown-content h2,
+.sl-markdown-content h3 {
+  text-wrap: balance;
+  word-break: auto-phrase;
+}
+
+@media (max-width: 50rem) {
+  .content-panel h1 {
+    font-size: var(--sl-text-h2);
+  }
+}
+
+.sl-markdown-content table {
+  font-size: 0.9375rem;
+}
+
+.sl-markdown-content th,
+.sl-markdown-content td {
+  padding: 0.5rem 0.75rem;
+  vertical-align: top;
+}
+
+.sl-markdown-content th {
+  white-space: nowrap;
+}
+
+.sl-markdown-content h4 {
+  margin-top: 1.25rem;
+}

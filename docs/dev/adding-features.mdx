@@ -1,0 +1,257 @@
+# Adding a Feature
+
+import { Steps } from '@astrojs/starlight/components';
+
+This is a practical checklist for extending BitCraft Monitor across its
+boundaries: relay tables, Rust state, the native ABI, the Go facade, settings,
+display, notifications, filters, and tests. It assumes you have read
+[ARCHITECTURE.md](../../ARCHITECTURE.md), [State and Events](state-and-events.mdx),
+[Relay Engine](relay-engine.mdx), and [Static Data](static-data.mdx) where
+relevant.
+
+The repository contains generated files. **Never edit them by hand:**
+
+- `internal/backend/backend_native.go`
+- `internal/backend/rust/src/mygo.rs`
+- `locales/catalog_gen.go`
+
+Regenerate with `mise run generate` (or `go tool mygo generate`) after changing
+the Go contract in `internal/backend/backend.go` or locale sources.
+`rust/src/mygo.rs` is excluded from `cargo fmt` so it stays the generator's
+output.
+
+## Choose the Detection Point
+
+| Feature shape | Right place | Notes |
+| --- | --- | --- |
+| New relay table/column feeding an existing view | Rust `Store`/`derive` + queries | Rows are decoded by schema; add queries and derivation |
+| Notification for a single row transition | Rust `detect_events` / `detect_spawns` | Runs only on live deltas after the initial snapshot; see state doc |
+| Notification inferred from time or snapshot comparison | Go snapshot checks in the overlay loop / `notify.go` | Runs on the main thread; keep state in `App` |
+| Static game data field | Rust static parser/catalog | Bump part version; update cache shape and ABI |
+| Pure UI presentation | Go `overlay*.go` / `notify.go` / `settings.go` | No Rust changes unless data is missing |
+
+## Adding a Relay-Backed Data Field
+
+<Steps>
+
+1. **Confirm the table and column names** from the relay schema
+   (`schema_<db>.json` or a live schema fetch). Records are dynamic `Row`
+   values keyed by schema column names; there is no per-table Rust struct to
+   edit for an ordinary column.
+2. **Add the query** in the right set in `region.rs::region_desired` (base
+   `player:<id>` / `assets:<id>` / `spawns`, or a derived set after sync). Add
+   a derived set key and retention prefix if the data depends on current rows;
+   add a replan trigger if row changes should recompute queries.
+3. **Add a `Fetch` flag if the data is optional.** Optional groups let users
+   save relay traffic by turning off display and notifications.
+   - Add the field to `Fetch` in `internal/backend/backend.go`.
+   - Regenerate (`mise run generate`) and implement its use in `region.rs`
+     queries and `hub.rs` defaults/initializers.
+   - Compute it in `prefs.go::fetchOptions` (global + any custom account
+     settings); update `internal/backend/rust/src/lib.rs` live-test fetch
+     initializers and tests.
+4. **Store memory if needed.** Tables are stored automatically by name/key.
+   Tables without `entity_id` need key handling in both
+   `query.rs::row_key_string` and `value.rs::row_key`; numeric store keys are
+   `u64`. Update `Store` fields and both `replace_with` and `apply_with` paths
+   when adding memory (see [State and Events](state-and-events.mdx)).
+5. **Derive UI values** in `internal/backend/rust/src/derive.rs` and add the
+   field to the matching ABI struct in `internal/backend/backend.go`
+   (`AccountView`, `CurrentAction`, etc.). Use integer microseconds for
+   absolute times and milliseconds for durations at the ABI; never put
+   `time.Time` on the boundary.
+6. **Map through Go**:
+   - `internal/bitcraft/facade.go` (`fromBackendView`, etc.) converts native
+     fields to UI types;
+   - add fields to `internal/bitcraft/snapshot.go` (or `events.go`) with
+     comments for units/meaning;
+   - convert absolute microseconds with `unixMicros` and durations with
+     `time.Duration(ms) * time.Millisecond`.
+7. **Render and persist**:
+   - add signals/state in `app.go` and initialization in `newApp` if needed;
+   - render in `overlay.go`/`overlay_rows.go` (or another window) following
+     existing spacing/theme conventions;
+   - add display settings to `PanelPrefs`/`AccountDisplayPrefs` if users can
+     toggle them, with defaults, clamping, `prefs.go` apply/persist, Settings
+     rows, and fetch narrowing;
+   - update `account_settings.go` for per-account copy/state semantics.
+8. **Tests**: Rust for parsing/derivation/store transitions, Go for conversion
+   and rendering/settings behavior. See [Testing](#testing).
+
+</Steps>
+
+## Adding a Notification
+
+<Steps>
+
+1. **Add the event kind** if Rust detects it:
+   - add the `EventKind` constant in `internal/backend/backend.go` (keep the
+     existing enum order; append new values);
+   - mirror the same constant and order in `internal/bitcraft/events.go`
+     (`EventKind` conversion is by numeric value);
+   - regenerate; implement emission in `derive.rs` (`detect_events` or
+     `detect_spawns`) or the region update flow. Emit only for tracked accounts
+     where appropriate, coalesce as needed, and do not emit from initial
+     snapshots or query-set replacement snapshots unless intentionally handled.
+   - add candidate fields to the `Event` struct in `backend.go`, regenerate,
+     populate in Rust, convert in both `facade.go::fromBackendEvent` and
+     `internal/bitcraft/events.go`.
+2. **Or do a Go snapshot check** if it depends on time or previous/next
+   snapshots (idle, travel, buff end). Call it from `App.loop` inside the
+   `RunOnMain` closure with snapshots captured on the overlay-loop goroutine;
+   keep mutable state on `App` (guarded where callback/goroutine access
+   overlaps).
+3. **Add the notification kind** in `notify.go`:
+   - `notifyKind` constant;
+   - `notifyTitle` case and localized title keys in `locales/en.json`,
+     `locales/ja.json`; body rendering in `notice.body` (keep structured IDs and
+     values in `notice`, not pre-rendered strings, so history follows language
+     changes; store display-name fallbacks where game data may not be loaded);
+   - `dispatchEvents` branch: resolve the account's effective prefs
+     (`cfg.accountNotificationPrefs`), apply threshold/re-arm/filter rules, and
+     call `notify` with a stable cooldown key (`bc/<kind>/<account>[/<id>]`);
+   - if the event can arrive before static metadata, add a bounded deferred
+     queue and flush path following `deferSpawn`/`deferPlaceable`.
+4. **Add settings and thresholds**:
+   - add fields to `NotificationPrefs` and `AccountNotificationPrefs` in
+     `config.go` with JSON tags and defaults;
+   - update `Config.accountNotificationPrefs` global→account mapping;
+   - update `account_settings.go` (signals, `newAccountSignals`, `state`,
+     `load`, `globalAccountSettingsPeek`) so the per-account override includes
+     the fields if per-account is desired;
+   - update `prefs.go::persistPrefs` and `fetchOptions` if the setting affects
+     fetching;
+   - add clamps/parsers in `config.go` and seed/override migrations if needed;
+     bump `configVersion` only when an existing saved config needs a one-time
+     field fill (see [Settings](../settings.mdx#load-time-normalization-and-migrations));
+   - add Settings UI in `settings.go` (`notificationsTab` and
+     `accountSettingsPanel`) using existing row helpers;
+   - document defaults and behavior in `docs/notifications.mdx` and
+     `docs/settings.mdx`.
+5. **Add a filter** only if the notification item set needs shared silencing:
+   - define a Go item type with per-item/group stable keys (for example
+     `PlaceableItem`); implement `Key`, `Group`, `GroupKey` for
+     `alertFilterItem`;
+   - add `silenced_*` to `NotificationPrefs`, defaults, clamping/persistence,
+     filter helpers wrapping the generic `notify_filter.go` functions, a
+     `filterWindowModel`, an `App` signal/query, and UI rows/tooltips;
+   - test item/group toggling, unloaded-group key preservation, and explicit
+     empty list persistence.
+6. **Tests and docs**: candidate detection in Rust tests, policy and rendering
+   in Go tests, cooldown/suppression and re-arm cases, deferred queues, and
+   update `ARCHITECTURE.md` if the boundary or flow changes.
+
+</Steps>
+
+## Adding Static Data
+
+Follow [Static Data § Changing Static Data](static-data.mdx#changing-static-data).
+Key points:
+
+- bump the `StaticPart` version when the parsed cache shape changes;
+- update `has`/`merge`, `StaticCacheFile`/`StaticCacheOut`, `parse_static`,
+  `build_catalog`, `backend.go` `Catalog`, regenerate, and Go `buildStatic`;
+- if the value is display text, add it to `StaticData::localized` (and the Go
+  `Static.Localized` helper if relevant);
+- add cache round-trip tests and stale-part tests.
+
+## Adding or Changing Settings
+
+- Add to the smallest existing group (`NotificationPrefs`, `PanelPrefs`,
+  `AccountNotificationPrefs`, `AccountDisplayPrefs`, `AccountSettings`) with a
+  JSON tag.
+- Set the default in `defaultConfig` or `globalAccountSettingsPeek` (note that
+  loading overlays JSON on top of defaults, so new fields in old configs pick up
+  the new default automatically).
+- Add validation/clamping in both global load and account load
+  (`clampAccountSettings`), plus a parser if the UI accepts typed text.
+- Wire UI signals: `App` fields, `newApp` initial values, `settingsView`
+  `prefs` snapshot, `applyPrefs` side effects, `persistPrefs`, and account
+  settings signals for overrides.
+- Decide whether the setting affects `fetchOptions` (relay subscriptions),
+  badge state, alert re-arm state, or window behavior; handle those side
+  effects in `applyPrefs`/`refreshFetch`.
+- If an old config needs an intentional one-time fill or reset, bump
+  `configVersion` and add a `loadedVersion < N` branch; otherwise do not bump.
+- Update tests (`config_test.go`, UI tests) and `docs/settings.mdx`.
+
+## Adding a Window or UI Surface
+
+- Create the MyGo window with stable size limits and a unique `StateKey` so its
+  placement/height persists.
+- Follow the lock model: overlay/history/passive-craft windows are click-through
+  except their unlock control; call `applyLock`/`applyHistoryLock` analogues so
+  toggling lock updates the window immediately. Use `windowResizeKnob` for
+  bottom-drag height where applicable.
+- Set `AlwaysOnTop` from `a.alwaysOnTop.Peek()` and update it when the setting
+  changes (`applyPrefs`).
+- Respect `VisibleAccounts`/hide-offline rules and account deletion (close
+  windows tied to removed accounts).
+- Keep text rendering reactive to both UI language and game-data language
+  (read `extract` / static signals at render time or re-render via signals).
+- Add coverage in `app_test.go`/window-specific tests and document the visible
+  behavior in `docs/display.mdx` and settings in `docs/settings.mdx`.
+
+## Native ABI Changes
+
+- Change the contract in `internal/backend/backend.go` (types, `//mygo:native`
+  entry points, interfaces).
+- Run `mise run generate`; then `mise run test` builds the host native module.
+  Check generated Rust/Go signatures instead of editing generated files.
+- Implement the Rust side in `lib.rs`/`hub.rs` and map through
+  `internal/bitcraft/facade.go`. Pre-start options (`SetFetch`,
+  `SetGameLocale`, `SetPingIntervalMillis`) must be retained in
+  `NativeBackend` and applied when a hub starts.
+- Remember ABI rules: `u64` for IDs, `int64` Unix microseconds for absolute
+  times, integer milliseconds for durations, no `time.Time`, callbacks are
+  called from Rust threads and Go handlers must marshal UI mutation via
+  `mygo.RunOnMain`; Go callbacks may re-enter `Snapshot`/`Catalog`/`Accounts`.
+
+## Testing
+
+Local commands (from repository root):
+
+```sh title="Repository root"
+mise run generate   # regenerate native bindings and locale catalog
+mise run test       # build host native module, cargo test --lib, go test ./...
+mise run lint       # go vet, cargo fmt --check, clippy -D warnings
+mise run fmt        # format Go and Rust (mygo.rs excluded by attribute)
+mise run build      # production build output under build/windows-amd64/
+```
+
+Targeted checks:
+
+- Rust unit tests: `cargo test --manifest-path internal/backend/rust/Cargo.toml --target x86_64-pc-windows-msvc --lib`
+- Go tests: `go test ./...` or `go test ./internal/bitcraft -run ...`
+- Native module without opening the app: `mygo native check`
+- Live relay test (opt-in):
+  `BITCRAFT_LIVE=1 go test ./internal/bitcraft -run TestLiveBackend -v` with
+  `BITCRAFT_LIVE_USERS` (or `BITCRAFT_LIVE_USER`), optional
+  `BITCRAFT_LIVE_CACHE`, `BITCRAFT_LIVE_LOG`, `BITCRAFT_LIVE_FORCE_REGION`,
+  `BITCRAFT_LIVE_LOCALE`, `BITCRAFT_LIVE_OBSERVE`.
+- Traffic measurement (ignored): see
+  [ARCHITECTURE.md](../../ARCHITECTURE.md#live-relay-tests).
+- UI automation: build with `-tags e2e`, set `MYGO_AUTOMATION` to a socket path,
+  use `mygo-automation` for operations/screenshots. Release builds exclude it.
+
+Add tests where the logic lives: Rust tests for store/derive/query/static
+behavior, Go tests for policy, filter, history, settings, and UI text/state.
+When changing shared rules, update both the specialized doc and the
+`ARCHITECTURE.md` snapshot/flow if a boundary moved.
+
+## Checklist Before Finishing
+
+- [ ] Generated files were regenerated, not hand-edited.
+- [ ] New defaults are filled for old configs; ranges/clamps and migrations are
+      tested.
+- [ ] Fetch flags are updated in Go `prefs.go` and Rust `region.rs`; traffic
+      impact is understood.
+- [ ] Notification IDs are stable and suppression/filters/deferred paths are
+      covered by tests.
+- [ ] Static fields cover cache save/load, staleness/version, and localization
+      if they carry names.
+- [ ] Account overrides follow the copy-on-enable and remove-on-disable
+      semantics; shared-only fields stay global.
+- [ ] `mise run test`, `mise run lint`, and `mise run generate` are clean.
+- [ ] `CHANGELOG.md` updated for user-visible changes; docs updated
+      (`docs/*`, `docs/dev/*`, `ARCHITECTURE.md` where boundaries changed).

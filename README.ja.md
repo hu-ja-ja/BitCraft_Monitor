@@ -124,6 +124,19 @@ BitCraft MonitorはPlayer Dashboardを再実装したものではなく、画面
   今の活動を表示します。スタミナ切れなどで作業が止まっても、移動するまで直前の
   作業を表示し続け、他のプレイヤーによる進捗も反映します。
 
+## ドキュメント
+
+詳細ドキュメントは[docs/](docs/)と[ドキュメントサイト](https://hu-ja-ja.github.io/BitCraft_Monitor/ja/)にあります。
+
+- [通知リファレンス](docs/notifications.ja.mdx)
+- [表示とウィンドウのリファレンス](docs/display.ja.mdx)
+- [設定・フィルタ・保存](docs/settings.ja.mdx)
+- [データ・通信・ローカルファイル](docs/data-and-privacy.ja.mdx)
+- 開発者向け: [状態とイベント](docs/dev/state-and-events.ja.mdx)、
+  [リレーエンジン](docs/dev/relay-engine.ja.mdx)、
+  [静的データ](docs/dev/static-data.ja.mdx)、
+  [機能追加手順](docs/dev/adding-features.ja.mdx)
+
 ## 開発
 
 Windowsと、固定版Go（1.27.5）およびRustツールチェーンを管理する

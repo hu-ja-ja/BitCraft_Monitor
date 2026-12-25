@@ -1,0 +1,254 @@
+# Display and Window Reference
+
+import { Aside } from '@astrojs/starlight/components';
+
+This page explains what BitCraft Monitor shows on screen: what each label and
+color means, what each card section contains, and how the history, passive-craft
+list, and settings windows behave.
+
+For notification rules, read [Notification Reference](notifications.mdx). For
+settings, read [Settings, Filters, and Persistence](settings.mdx).
+
+## The Windows
+
+| Window | Purpose | Open from |
+| --- | --- | --- |
+| Overlay | Always-visible panel showing tracked accounts | Starts with the app; tray icon toggles it |
+| Settings | Add accounts and change notification/display options | Overlay settings button or tray menu |
+| Notification history | Review notifications received this session | Overlay history button, tray menu, or startup setting |
+| Passive-craft list | Full passive-craft list for one account | The "All" button on a player card |
+| Filter windows | Choose which buffs, spawns, or placeables do not notify | Settings → Notifications → Notification filters |
+
+## Overlay
+
+### Header
+
+- The left side shows the app name and the overall relay connection state:
+  - **LIVE** (green): all required data is connected.
+  - **RECONNECTING** (accent color): one or more connections are reconnecting.
+  - **OFFLINE** (muted): no connection is live yet.
+- If "Show relay ping" is on, the response time (in ms) of the slowest live
+  connection is shown.
+- Buttons on the right:
+  - History (clock): opens the notification history.
+  - Settings (gear): opens Settings.
+  - Lock: locks the overlay as click-through.
+  - Quit (power): exits the app.
+- While locked, only the unlock button is shown.
+- Drag empty space in the header to move the panel. Its position is remembered
+  next time.
+- Clicking the tray icon shows or hides the overlay.
+
+### Player Cards
+
+Each tracked account has one card. From top to bottom:
+
+1. **Header:** player name, notification badges, buff badges, region.
+2. **Vitals:** stamina, HP, and satiation values and bars.
+3. **Current action:** a craft, build, gathering, or other job in progress.
+4. **Passive crafts:** a short preview of passive crafts.
+5. **Placeables:** a short preview of growing placeables.
+6. **Status line:** a short status display at the bottom.
+
+HP display is off by default. To show it, turn on Settings → Appearance → "Show
+HP".
+
+### Card State Colors
+
+The colored bar on the left edge and the small dot next to the name show the
+account state:
+
+- **Green:** connected and online.
+- **Faint gray:** connected, but signed out in the game.
+- **Accent color:** data exists, but the main region is not connected yet.
+- **Border color:** no data received yet.
+
+An offline account with data is shown slightly dimmed.
+
+The region appears as "Dalen (R12)" when the name is known, "REGION 12" when
+only the number is known, or "Unknown region" otherwise.
+
+### Before Data Arrives
+
+Right after adding an account, or while waiting for data, the card shows its
+header and **Connecting...**. This card remains visible even with "Hide offline
+players" on, so it does not flash in and out at startup.
+
+### Stamina, HP, and Satiation
+
+- Stamina and HP show as "current / maximum".
+- The stamina bar is always shown.
+- HP numbers and the HP bar appear when "Show HP" is on.
+- A thin satiation bar appears when "Show satiation" is on.
+- The HP bar turns red below 30% of maximum HP and is green otherwise.
+- Bars cover 0–100%; any non-zero value below about 1.5% still gets a minimum
+  visible width.
+
+### Current Action
+
+Shown when "Show current action" is on and the account has a current job.
+
+- Shows the action type (Extracting, Building, Crafting, etc.) and its target
+  (recipe, building, or resource name).
+- If the name is unknown, a target number like "Target #12345" is shown.
+- When progress is known, a "12 / 30" value and progress bar appear.
+
+**Paused work stays visible**
+
+If work stops without the character moving (out of stamina, waiting for another
+player, recovering, and so on), the card keeps showing the last job and its
+progress in a paused color.
+
+The display clears when the character moves, the target finishes or disappears,
+or the account goes offline. Progress from other players working on the same
+project is reflected on the card.
+
+### Passive Crafts Section
+
+Shown when "Show passive crafts" is on and the account has passive crafts.
+
+- The "All" button next to the heading opens that account's passive-craft list
+  window.
+- The card preview combines matching city and recipe entries, showing up to two
+  rows. Extra rows appear as "3 more".
+- Status labels:
+  - **Ready** (green): completed.
+  - **Remaining time** (for example `01:30`): processing.
+  - **Working**: processing, with no positive remaining time shown (the timer has
+    elapsed or is unavailable).
+  - **Queued**: waiting to start.
+- When known, city and building appear on a second line as
+  "Alpha (R12) · Loom". The region suffix is omitted when the region is unknown.
+  Unknown city IDs show "City 123 (R12)"; crafts outside a city show
+  "Outside city (R12)".
+
+### Placeables Section
+
+Shown when "Show placeables" is on and the account has growing placeables.
+
+- Shows up to two rows; the rest appear as "N more".
+- Each row shows the placeable name and either remaining time (for example
+  `05:20`) or **Ready**.
+
+### Status Line
+
+The short line at the bottom of a card shows the account state. It appears when
+no current action is displayed, or while the account is offline. Priority order,
+highest first:
+
+| Label | Meaning |
+| --- | --- |
+| Offline | Signed out or offline in the game |
+| ATTACKING | Performing an attack action |
+| STUNNED | Stunned before being knocked out |
+| KNOCKED OUT | Knocked out (including when no end time is known) |
+| WALKING | Performing a travel action |
+| Idle | No activity for at least the account's idle time |
+| `-` | None of the above, and idle time not reached yet |
+
+The Idle label uses the account's "Idle time" setting even when idle
+notifications are off. The default is 30 seconds. For how idle time is counted,
+see [State and Events](dev/state-and-events.mdx#idle-time).
+
+### Notification Badges
+
+When "Show notification badges on player cards" is on, a card shows a badge for
+20 seconds after a notification arrives.
+
+- Newer notifications appear further left.
+- A new notification of the same kind replaces the older badge of that kind.
+- Test notifications and idle snooze reminders do not create badges.
+- Turning badge display off removes visible badges. Turning it back on does not
+  bring old badges back.
+
+### Buffs
+
+Active buffs appear as small icons on the right side of the card header.
+
+- Up to four buffs are shown. With more than four, "+N" appears.
+- Remaining time is shown above each icon; persistent buffs have no time.
+- Harmful buffs use a danger color; beneficial buffs use normal text color.
+- Time examples:
+  - `0:45`: 45 seconds
+  - `12:30`: 12 minutes 30 seconds
+  - `2h5m`: 2 hours 5 minutes
+  - `1d3h`: 1 day 3 hours
+- Hover a buff icon for 0.3 seconds to see its name and effect list in a
+  tooltip.
+- Hover "+N" to see the names of the buffs that did not fit.
+- The tooltip disappears when its buff ends.
+- Carrying Cargo and buffs not present in game data are not shown.
+
+## Notification History Window
+
+Open it from the overlay history button or the tray menu's "Notification
+history...". With Settings → Appearance → "Open on startup" on, it also opens at
+startup.
+
+- By default, "Stack from bottom" is on: the newest notification is at the
+  bottom and the view follows it. When it is off, the newest is at the top.
+- Each row shows the time, account name, and notification text.
+  - Today's entries show only the time, such as "14:05".
+  - Earlier entries also show the date, such as "12/24 14:05".
+- Text follows the current UI language and game-data language; changing either
+  re-renders existing entries.
+- Removing an account also removes its history entries.
+- An account with "Show in notification history" off is hidden from the window.
+  Its records still count toward the 500-entry limit.
+- Test notifications and idle snooze reminders never enter history.
+
+<Aside type="note" title="Session only">
+Up to 500 entries are kept for this session only. Quitting clears history.
+</Aside>
+
+**Window controls**
+
+- Drag the bottom edge to resize the height between 200 and 800.
+- While locked, the height knob is hidden.
+- Press Escape to close it while unlocked.
+- Its transparency has its own "History window opacity" setting.
+
+## Passive-Craft List Window
+
+Press the "All" button in a card's passive-craft section to open the full list for
+that account.
+
+- Each account has at most one such window. Pressing "All" again brings the
+  existing window to the front.
+- The title includes the account name, and the header shows the entry count.
+- Entries are grouped by city.
+- Unlike the card preview, Queued, Processing, and Complete rows for the same
+  city and recipe stay separate.
+- City labels match the card: for example "Alpha (R12)", "City 99 (R12)", or
+  "Outside city (R12)". The region suffix is omitted when the region is unknown.
+- Drag the bottom edge to change height between 180 and 600.
+- While locked, everything except the unlock button passes clicks through.
+- Press Escape to close it while unlocked.
+- Turning off "Show passive crafts" for the account, or removing the account,
+  closes the window.
+- Opening windows for several accounts offsets them slightly so they stack
+  visibly.
+
+## Click-Through Lock
+
+Click-through lock keeps the overlay visible while allowing clicks to reach the game.
+
+- Toggle it with the header lock button or Settings → Appearance →
+  "Click-through lock".
+- While locked, clicks pass through the overlay to the game except on the unlock
+  button.
+- History and passive-craft windows also pass clicks through except their unlock
+  button.
+- Settings and filter windows are not affected by the lock.
+- When unlocked, only the header, cards, and other visible controls accept
+  clicks; transparent gaps pass through to the game.
+
+## Empty and Loading States
+
+- **No accounts tracked:** the overlay shows "No accounts tracked" and a button
+  to open Settings.
+- **All offline and hidden:** with "Hide offline players" on and every account
+  offline, the overlay says "All players are offline".
+- **Game data loading or unavailable:** a small footer at the bottom says
+  "Loading" or "Unavailable" with a Settings button. Until data is ready, names
+  fall back to IDs.

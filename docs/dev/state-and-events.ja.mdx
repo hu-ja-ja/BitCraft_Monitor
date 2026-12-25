@@ -1,0 +1,558 @@
+---
+tableOfContents:
+  minHeadingLevel: 2
+  maxHeadingLevel: 2
+---
+
+# 状態導出・放置判定・イベント内部仕様
+
+これは、Rust バックエンドが購読したリレー行をアカウントビューと通知候補へ変える方法と、
+Go 側が残りのスナップショット由来の候補を導出する方法を深掘りする開発者向け文書です。
+ユーザーに見えるルールは [通知リファレンス](../notifications.ja.mdx)、アーキテクチャ上の
+境界は [ARCHITECTURE.md](../../ARCHITECTURE.md)、リレーのクエリ計画は
+[リレーエンジン](relay-engine.ja.mdx) にあります。
+
+ここにあるほとんどのルールの正は
+[store.rs](../../internal/backend/rust/src/store.rs)、
+[derive.rs](../../internal/backend/rust/src/derive.rs)、
+[model.rs](../../internal/backend/rust/src/model.rs)、
+[notify.go](../../notify.go) です。各ファイルの隣のテストが境界条件を表しているので、
+ルールを変えるときはテストも通してください。
+
+## 行の記憶とバッチ適用
+
+各リージョンは1つの `Store` を持ちます（メインリージョンと、パッシブクラフト・成長中
+設置物用のアセットリージョンごと）。`Store` が保持するもの:
+
+- `tables`: テーブル名と数値行キーごとの現在行;
+- `craft_project`: アカウント → 現在の `progressive_action_state` エンティティ ID;
+- `last_craft`: アカウント → 最後のクラフト建物・レシピ・時刻;
+- `completed`: 完了したプロジェクト／建築現場 ID → 完了時刻（1時間保持）;
+- `stamina_low`: アカウント → 現在の満タン未満サイクルの最低スタミナ;
+- `sticky`: アカウント → 最後の一時停止していない作業行、モバイル位置のスナップショット、
+  解決済みクラフトプロジェクト;
+- `last_active`、`last_stamina_change`、`last_health_change`: サーバー調整済みマイクロ秒の
+  放置基準時刻。
+
+行キーはテーブルごとに異なります（`value.rs: row_key`）:
+`player_action_state` は `auto_id`、`placeable_growth_timer` は `scheduled_id`、
+その他は `entity_id` です。クエリ層の所有権は文字列キー（`query.rs: row_key_string`）を
+使い、`user_region_state`（identity）、`player_action_state`（`auto_id`）、
+`placeable_growth_timer`（`scheduled_id`）に特別扱いがあります。
+
+両方のバッチ適用入口は、呼び出し側が時刻を渡さなければ**サーバー調整済み時刻**で
+バッチを印付けします（`now_micros` フォールバック）:
+
+- **`Store::replace_with`** は初回スナップショット経路（テストも使用）です。挿入から
+  テーブルマップを作り直し、古い／新しいテーブルに対して `apply_idle_snapshot_locked`
+  を実行し、テーブルを置き換えてから以前のクラフトプロジェクト対応を使って
+  `apply_sticky_snapshot_locked` を実行します。`craft_event` 行はキャッシュ状態と
+  しないため読み飛ばします。`detect_events`/`detect_spawns` は呼びません。初回
+  スナップショットは状態を確立するだけで、完了通知の嵐を再生しません。
+- **`Store::apply_with`** はライブ差分経路です。テーブル更新ごとに変更前後の `Change`
+  を作り、`craft_event` 行は別処理のうえ、`note_craft`、`note_craft_project`、
+  `apply_sticky_changes_locked`、`note_idle_activity_locked` を呼びます。初回
+  スナップショット後のライブ差分がイベント検出へ渡ります。同期後のクエリ集合の
+  置換／削除スナップショットも `apply_with` を使いますが、イベント検出は走りません。
+
+`craft_event` の処理: テーブルイベント（空なら挿入行）を `note_craft_event` に渡し、
+`actor_entity_id` と `target_entity_id` が存在して target が 0 でないとき
+`craft_project` に記録します。
+
+### クラフトプロジェクトの対応付け
+
+`note_craft` は `player_action_state` の変更のたびに動きます。変更後または変更前の行が、
+建物対象とレシピを持つクラフトアクションなら、
+`last_craft[account] = {building, recipe, at}` を記録します。2分の窓を過ぎた項目は
+後のクエリ／帰属で無視されます。
+
+`note_craft_project` はバッチ内の全変更の後に動きます。`progressive_action_state` の
+変更とクラフトの `player_action_state` 変更が同じバッチにあり、建物・レシピに一致する
+進行中プロジェクトがちょうど1つなら、アカウントをそのプロジェクトに対応づけます。
+ライブの `craft_event` 行も actor を target に対応づけます。
+
+ビューやイベントでクラフトプロジェクトを解決するとき:
+
+1. アカウントの保存済み `craft_project` の行がまだ建物・レシピに一致すればそれを使う。
+2. なければ建物・レシピに一致する全 `progressive_action_state` 行を検索する。その
+   アカウントが所有する行が即座に勝ち、なければ `lock_expiration` が最も新しい行を選ぶ。
+   明示的なプロジェクト ID が渡された（スティッキー作業）場合は、その行を先に確認し、
+   一致しなければならない。
+
+### スティッキー作業
+
+スティッキー作業は、止まった後も最後の作業アクションを表示し続けるためのものです。
+対象が完了／削除されるか、キャラクターが移動・オフラインになるまで続きます。作業
+アクションは `ACTION_EXTRACT`（4）、`ACTION_BUILD`（7）、`ACTION_TERRAFORM`（12）、
+`ACTION_CRAFT`（20）です。作業行は `client_cancel` が true、または
+`last_action_result` の enum タグが 3 のとき一時停止中とみなします。
+
+- `player_action_state` が変わったアカウントについて、ベースのアクション層
+  （レイヤー0、なければ上半身の行）を優先します。一時停止していない作業行なら
+  スティッキー作業として保存し、現在のモバイル位置と（クラフトなら）解決済みプロジェクトを
+  記録します。一時停止中の作業行やアクション行の消失は既存のスティッキー作業を
+  置き換えません。
+- 位置の許容差は `MOVE_TOLERANCE = 500.0` 単位です。両方の次元が非ゼロで次元が
+  変わったときも移動とみなします。`mobile_entity_state` の移動や削除でスティッキー作業を
+  消します。`player_state` の削除や `signed_in=false` でも消します。ストアのライブ集合から
+  アカウント／リージョンが外れたときも消します。
+- スティッキーの対象が対応する現在テーブル（採集なら resource health/state、建築なら
+  project site、地形変更なら terraform progress、クラフトなら progressive action
+  project）から消えていてバッチ後にも存在しない場合、スティッキー作業を削除します。
+  クラフトのスティッキーは、アカウントの対応プロジェクトが一致するようになったら
+  プロジェクト ID を再同期します。
+- 初回スナップショット処理は、前の位置が分かっていればそこからの移動を再確認し、
+  保存位置が不明なら更新し、オフラインのスティッキーを消し、クラフトプロジェクト行を
+  再検証します。古いクラフトプロジェクトがもう存在しなければスティッキー作業を消します。
+- 完了イベントがスティッキー作業を消します（`Store::clear_sticky`）。ただし新しい
+  一時停止していない作業行がすでにある場合は残します。`Hub::snapshot` も毎フレーム、
+  各アカウントのメインストアに対して `clear_finished_sticky` を呼び、対象が完了または
+  消失している古いスティッキー状態を消します。
+
+### 放置活動の記憶
+
+完全なルールは下の [放置時刻](#idle-time) を参照してください。ストア側の書き込み:
+
+- **初回スナップショット（`apply_idle_snapshot_locked`）** は放置マップまたは新旧
+  `player_state` に現れる全 ID を処理します:
+  - 新しい `player_state` がない、またはサインインしていなければ、そのアカウントの3つの
+    放置マップを削除する。
+  - 以前の `last_active` がない、以前がサインインしていない、または回復マップの
+    どちらかが欠けているなら、3つの基準時刻をスナップショット時刻（`at`）に設定する。
+  - それ以外は、`mobile_entity_state` が少しでも異なるか、`player_action_state` の行が
+    レイヤーごとに異なれば `last_active = at`。
+  - HP が `<= 0` から `> 0` になれば `last_active = at`。そうでなく HP 行が変化し、
+    有効な HP 効果バフがあれば `last_health_change = at`。
+  - スタミナ行が変化し、有効なスタミナ効果バフがあれば `last_stamina_change = at`。
+  - アカウントの古いバフ状態は見ず、新しいバフ行とスナップショット時刻でバフが有効か
+    判断する。
+- **ライブ差分（`note_idle_activity_locked`）** は変更前後が等しい変更を無視します:
+  - `mobile_entity_state` の変化 → `last_active = at`;
+  - `player_action_state` の挿入／更新／削除 → 変更後（または変更前）行の
+    アカウント ID について `last_active = at`;
+  - `player_state` の挿入／削除または `signed_in` の変化 → `last_active = at`;
+  - `stamina_state` の変化で、アカウントに有効なスタミナ効果バフがある →
+    `last_stamina_change = at`;
+  - `health_state` の変化: 蘇生（`<= 0` → `> 0`）は `last_active = at`、そうでなく
+    HP 効果バフが有効なら `last_health_change = at`。
+  - 基準時刻は前にだけ進みます（`max(existing, at)`）。
+- **バフ活動チェック（`has_active_effect_buff`）**: 静的データと `active_buff_state` 行が
+  必要で、有効なバフ項目（開始タイムスタンプ > 0、終了時刻なし／負、または
+  `now < end`）のうち、静的 `BuffStats` に設定対象のステータス種別を含むものが
+  1つ以上必要です。`STAMINA_BUFF_STATS = [1, 3, 48]`、
+  `HEALTH_BUFF_STATS = [0, 2, 47]`。
+- **時計の置き直し（`Store::rebase_idle(at)`）**: ハブの時計オフセットが変わると、
+  3つの放置マップの全値を新しいサーバー `now` に設定します。時計のずれで誤った長い放置が
+  生まれないようにし、現在の放置カウントダウンも全アカウントでやり直します。
+- **再接続**: リージョン切断は `stamina_stale` を立て、次の初回スナップショット置換後に
+  `stamina_low` をクリアします（放置スナップショット処理は上のとおりサインアウトや欠落
+  状態を扱います）。リージョンストア自体は保持されます。
+
+## アカウントビューの導出
+
+`build_account_view` はスナップショットごとにアカウントの新しいビューを作ります。
+バイタル、現在の作業、バフ、移動、死亡、放置には**メインリージョンのストア**を使い、
+パッシブクラフトと設置物はメイン＋全アセットリージョンのストアを統合します。
+ストアが1つもなければ、識別情報とリージョン項目だけの既定ビューを返します。
+
+### 在席、バイタル、最大値
+
+- `has_data` は `player_state` がある、または `stamina_state`、`satiation_state`、
+  `health_state`、`character_stats_state`、`mobile_entity_state` のいずれかが
+  あるとき true です。
+- `online` は `player_state.signed_in == true`。`player_state` がなければ他の行が
+  あっても false のままです。
+- `connected` は `Hub::snapshot` がメインリージョンのライブフラグから入れます
+  （アセットリージョンは見ません）。メインリージョン接続がライブのときだけ
+  接続済みです。
+- バイタルは `stamina_state` の `stamina`、`satiation_state` の `satiation`、
+  `health_state` の `health` を読みます（既定 0）。
+- 最大値は `character_stats_state.values` のインデックス0が最大 HP、1が最大スタミナ、
+  51が最大満腹度（`MAX_SATIATION_STAT = 51`）です。
+
+### 移動とムーブメント
+
+- `travel_state` は `ACTION_PLAYER_MOVE`（22）または `ACTION_DEPLOYABLE_MOVE`（23）の
+  `player_action_state` 行を見ます。デプロイ可能物の移動は
+  `mounting_state.deployable_slot == 0` のときだけ対象です。ベースレイヤー（0）が
+  あれば優先し、なければ走査した最後の移動行を使います。
+- 終了時刻は `start_time + duration`（ミリ秒 → マイクロ秒）。`Travel` を返すのは
+  `now <= end + TRAVEL_GRACE_MS`（`TRAVEL_GRACE_MS = 3000`）の間だけで、
+  `walking: true` と `ends_at_micros` を持ちます。この3秒の表示猶予は、Go の2秒の
+  到着通知猶予とは別です。
+
+### 死亡、スタン、気絶
+
+死亡アクション行（`action_type == ACTION_DEATH`、17）が死亡状態を決めます:
+
+| 条件 | スタン | 気絶 | 放置への影響 |
+| --- | --- | --- | --- |
+| 死亡行でも使用可能な終了時刻なし（`action_end_ms` なし、`duration < 0`） | false | true | 抑制（`IdleSince = 0`） |
+| 死亡行の終了時刻が未来（`now < end`） | true | false | 抑制 |
+| 死亡行の終了時刻が過去（`now >= end`） | false | true | `end` から放置を数える |
+| 死亡行なし、HP `<= 0` | false | false | 抑制 |
+| それ以外 | false | false | 通常 |
+
+`action_end_ms` は `start_time` と負でない `duration` を必要とするため、負／欠落の
+継続時間は抑制分岐に入ります。攻撃状態は独立です: 攻撃アクション行が1つでもあれば
+`attacking = true` です。
+
+### 現在の作業と一時停止スティッキー
+
+`current_action` は表示する作業を解決します:
+
+1. 攻撃中なら何も返さない。
+2. 選択したアクション行（ベースレイヤー優先）を読む。一時停止していない作業アクションなら
+   アクティブな作業として解決する。それ以外の `NONE` でないアクションなら何も返さない。
+3. そうでなければスティッキー作業にフォールバックする。なければ、または解決できなければ
+   何も返さない。対象が完了していれば何も返さない（次のスナップショットでハブが消します）。
+   それ以外は解決したアクションを `Paused = true` で返します。
+
+アクション種別ごとの解決:
+
+- **採集:** 対象 ID が必要。進捗は `resource_health_state[target].health`。名前と最大 HP は
+  `resource_state[target].resource_id` から静的資源データで取ります（なければ空／欠落）。
+- **建築:** 対象 ID が必要。レシピはアクション行の省略可能な `recipe_id`、なければ
+  `project_site_state[target].construction_recipe_id`。進捗は現場の `progress`、名前と
+  最大値は静的建築レシピのデータから取ります。最大値は建築レシピのアクション数です。
+- **地形変更:** アクション行の対象と `recipe_id`（高さの差）。最大値はその差の静的
+  地形変更アクション数、進捗は `terraform_progress_state[target].progress`（負なら0）。
+- **クラフト:** アクション行のレシピ ID と省略可能な対象。名前は静的レシピ。プロジェクト
+  解決は上記のとおりで、進捗／最大値はプロジェクトの `progress` と
+  `recipe.actions * craft_count`（両方正のとき）。プロジェクトが見つからなければ
+  レシピ名と対象だけを表示します。
+- その他のアクション種別は `CurrentAction` を返しません。Go は該当する場合にステータス
+  行で表示します。
+
+`sticky_action_finished` のルール: 採集は対象の HP が `<= 0` で完了（resource health 行が
+ない場合は完了としない）。建築は現場の進捗が建築アクション数以上で完了（レシピや現場が
+ない場合は完了としない）。クラフトはプロジェクト進捗が
+`recipe.actions * craft_count` 以上で完了（プロジェクト・レシピ・件数がない場合は
+完了としない）。地形変更はアクション行に対象がなければ完了。対象がないことは完了扱いです。
+
+### パッシブクラフト
+
+各ストアの、そのアカウントが所有する `passive_craft_state` 行について:
+
+- 状態 enum: `0` 待機、`1` 処理中、`2` 完了。
+- 処理中の行は行の `timestamp` ＋静的レシピの `time` 秒から ETA を計算し、残り時間は
+  `(eta - now)` ms です。
+- 建物名は行の建物エンティティ → `building_state` → `building_description_id` →
+  静的建物名で求めます。
+- 都市はクラフト建物の `claim_entity_id` → `claim_state.name` です。建物が不明または
+  未クレームなら都市 ID は 0。各エントリはストアのリージョンも持ちます。
+- `(city_id, recipe_id, status)` ごとにまとめ、件数を合計し、残り時間が大きい
+  （ETA が遅い）エントリを残します。
+- 並び順: 名前が解決できる都市が先（`city_id != 0 && city != ""`）、次に名前なしの
+  クレーム ID、最後に都市外（`city_id == 0`）。同順位内は都市名、都市 ID、状態、
+  ETA（処理中のみ）、レシピ名の順です。
+
+Go のカードプレビューは同じ都市・同じレシピの状態をさらにまとめます（件数を合計し、
+最長の残り時間を保持）。一覧ウィンドウは状態付きの行を別々に残します。どちらも都市名の
+フォールバック（`都市 <id>`、`都市外`、リージョン接尾辞）を共有します。
+
+### 設置物
+
+各ストアで `placeable_growth_timer` 行をエンティティ ID で索引し、そのアカウントが
+所有する `placeable_state` を走査します。使用可能な固定時刻の `ScheduleAt`
+（`scheduled_at` のバリアント1。繰り返し間隔は無視）を持つタイマーがある設置物だけを
+含めます。残り時間は `(scheduled_at - now)/1000` で、負になることもあります。
+ストアをまたいで記述子 ID ごとにまとめ、件数を合計し、残り時間が最大のエントリを
+残します。並びは残り時間、名前の順です。名前は静的設置物データから取ります（読込前は空）。
+
+### アクティブなバフ
+
+`active_buff_state` の項目（`buff_id`、開始タイムスタンプ、継続時間、任意の値）:
+
+- 開始時刻がない／0 の項目は無視します（非アクティブなプレースホルダー）。
+- バフ ID 11（Carrying Cargo）はスキップします。未知の静的バフ記述子、空の名前、
+  静的データなしもスキップします。
+- 期限 = 開始秒 × 1e6 ＋ 継続時間秒 × 1e6。負の継続時間は永続（期限なし）。時間付きバフで
+  `now >= end` のものは除き、残り時間は `(end - now)/1000` です。
+- ステータスは静的バフのステータスから取り、アクティブ項目の `values[i]` があれば
+  静的値より優先します。静的なステータス名が空の項目はスキップします。カテゴリは
+  静的カテゴリがあればそれ、なければ `classify_buff`。ファミリーキーは
+  `buff_family_key`（`buff:<category>:<slug>`、フォールバック `buff:<id>`）。
+- 並び順: 有益が先、永続より時間付き、残り時間が短い順、名前昇順。
+
+静的バフデータが更新されると保存済み静的ビューが作り直され、バッジと履歴は現在の
+ゲームデータ言語に追従します。
+
+## 放置時刻
+
+<a id="idle-time"></a>
+
+### Rust: `IdleSince` の計算
+
+`idle_since` は次の場合に 0 を返します: アカウントがオフライン、死亡で抑制、有効な活動
+基準時刻がない。気絶中は `min(knocked_out_since, now)`（未来なら now にクランプ）を
+返します。通常の場合:
+
+1. 現在の**一時停止していない**アクション、移動中の移動、攻撃中のいずれかがあれば
+   `IdleSince = 0`。（一時停止スティッキー作業は作業中とみなしませんが、アクティブな
+   サーバーアクション行も持たないため、アクティブ作業チェックでも引っかかりません。）
+2. `has_active_action` はアカウントのアクション行を走査します:
+   - `ACTION_NONE` と `ACTION_DEATH` はスキップ;
+   - 移動アクションは、区間の終了時刻があり `now <= end + 3 秒` ならアクティブ、
+     そうでなければスキップ;
+   - 一時停止中の作業行（`client_cancel` または `last_action_result == 3`）はスキップ;
+   - 残った他のアクション行があればアクティブ。
+3. 非ゼロの `last_active` 基準時刻が必要。
+4. `last_active`、`last_stamina_change`、`last_health_change`、
+   `last_move_end`（現在の全移動アクション行の終了時刻の最大）の最大値を取る。
+5. 最大値が未来なら現在時刻にクランプ。
+
+要するに、活動基準時刻と死亡ルールが開始点を決め、現在の作業・移動・攻撃・アクティブ
+作業行は基準時刻を動かすのではなく 0 を返して放置時計を隠します。
+
+<a id="go-threshold-re-arm-and-snooze"></a>
+
+### Go: しきい値、再アーム、スヌーズ
+
+`notifyIdleAccounts` は1秒ごとのスナップショットで動き、`snap.Accounts` と
+`snap.Now`（サーバー調整済み）をアカウント別設定とともに `idleDue` へ渡します。
+状態マップはアカウント ID をキーにします:
+
+```go title="notify.go"
+type idleAlert struct {
+    since   time.Time // この状態が属する IdleSince のスペル
+    next    time.Time // 次のスヌーズ再通知。予定なしならゼロ
+    repeats int       // このスペルで送信したスヌーズ再通知数
+}
+```
+
+`idleDue` のルール:
+
+- データなし、オフライン、`IdleSince` がゼロ → アカウント状態を削除。
+- 設定が無効、または `Seconds <= 0` → 状態を削除（後で有効にしても新規開始）。
+- 状態の `since` が現在の `IdleSince` と異なる → 削除（新しい放置スペル）。
+- 接続が切れたアカウントはその検証の後でスキップします。状態と予定時刻 `next` は
+  保持され、再通知回数は進めず、通知も送りません。`next` は基準時刻を置き直さないため、
+  切断中に予定時刻を過ぎた場合は、接続が戻った最初のティックで1回再通知され、その次の
+  予定が `now + 30秒` に設定されます。
+- 初回通知: `now - IdleSince >= Seconds` なら `since = IdleSince` で状態を作り、
+  スヌーズ中なら `next = now + 30秒`。非再通知の通知を返します。
+- 既存アラート:
+  - スヌーズオフ: `next` をクリアし再通知なし。
+  - スヌーズオンで `next` がゼロ: `repeats < 10` なら `next = now + 30秒` を予約
+    （スヌーズをオフにしてから再びオンにした場合で、回数をリセットしない経路）。
+  - `next` より前: 待機。
+  - `next` 以降: `repeats >= 10` なら `next` をクリアして終了。それ以外は `repeats` を
+    1増やす。10回目の再通知を送るときは `next` をクリア（以後なし）、それより前の
+    再通知では `next = now + 30秒` を予約。
+- このティックで対象にならなかったアカウントのアラートはマップから削除します。
+- `notifyIdleAccounts` は `notifyAt` を `record = !Repeat`、壁時計の `time.Now()` で
+  呼びます。再通知はバッジと履歴を飛ばしますが、`bc/idle/<account>` の共通クールダウンは
+  通ります。初回通知は履歴とバッジを記録します。初回の履歴時刻とクールダウン時刻は
+  受理時のローカル時計、しきい値判定はサーバー調整済みスナップショット時刻です。
+
+定数: `idleSnoozeInterval = 30s`、`idleSnoozeLimit = 10`。
+
+## イベント検出
+
+<a id="event-detection"></a>
+
+`detect_events` はリージョンタスクで、ライブ差分の `store.apply_with` の後、かつ
+リージョンが同期済みのときだけ動きます（初回スナップショットやクエリ集合の置換
+スナップショットでは動きません）。バッチの変更、可変ストア、静的データ、追跡中
+アカウント ID、サーバー調整済みの `now` を受け取ります。ほとんどの候補は追跡中
+アカウントに対してだけ出します。指定のない限り Map/Set でまとめられます。
+
+`detect_spawns` は同じライブ差分変更に対してイベント検出より先に動きます。
+[スポーン検出](#spawn-detection) を参照してください。
+
+### 候補一覧
+
+| イベント種別 | トリガー | 帰属 | 抑制／まとめ |
+| --- | --- | --- | --- |
+| `StaminaFull` | 追跡中 `stamina_state` 行で変更前後とも存在し、満タンへクロス | 行キー | 最低値サイクル。スナップショット置換では出ない |
+| `SatiationChanged` | 追跡中 `satiation_state` の変更前後が存在し、値が変化、最大値 > 0 | 行キー | 値の差分のみ |
+| `HealthChanged` | 追跡中 `health_state` の変更前後が存在し、値が変化、最大値 > 0 | 行キー | `loss = before - after` |
+| `PassiveDone` | 追跡中 `passive_craft_state` が `Complete` に入る | `owner_entity_id` | (owner, recipe) ごとにまとめ、同じ owner+recipe の待機／処理中行があればスキップ |
+| `PlaceableGrown` | タイマー時刻を過ぎた `placeable_state` または `placeable_growth_timer` の削除 | 設置物行のオーナー | 設置物エンティティごとに重複排除、結果記述子の変換、 (owner, 結果 ID) ごとに集計 |
+| `CraftDone` | `progressive_action_state` が `recipe.actions * craft_count` に達する | オーナーとプロジェクトワーカー | 1時間以内の削除／再完了を抑制、1アカウント1完了 |
+| `BuildDone` | `project_site_state` が `construction.actions` に達する | 一致する建築アクションを持つアカウント | 1時間以内の削除／再完了を抑制 |
+| `TerraformDone` | 地形変更が1段階を完了する遷移 | 一致する地形変更アクションを持つアカウント | 下記の具体的な前後条件 |
+| `GatherDone` | 資源 HP が正から 0／削除へ | 対象を狙う採集者 | 追跡中採集者が見つからなければスキップ |
+| `EventSpawn` | スポーン行の新規挿入 | オーナー／採集者 | スポーン節を参照 |
+
+### スタミナ回復サイクル
+
+`Store::stamina_refill` は前回満タン以降の最低スタミナを記録します:
+
+- `before < max && after >= max`: 満タンになった。`low` は保存済み最低値が
+  `<= before` ならその値、なければ `before`。最低値をクリアし、
+  `used = max - low` と `full = true` を返す。
+- `after >= max`: 最低値をクリア（イベントなし）。
+- `before >= max`: 満タンから離れたので `low = after` で新しいサイクルを開始。
+- それ以外: 保存済み最低値（有効なものがなければ `before`）と `after` の小さい方を保存。
+- 切断後の新しいリージョン接続では `stamina_low` をクリアするため、切断前の古い値は
+  使用量に数えません。測定は再接続スナップショット後の最初に観測した変化から始まります。
+
+候補の `Value` は新しいスタミナ、`Max` は最大スタミナです。Go が `used/max` に
+`stamina_min_use` を適用します。
+
+### パッシブクラフト候補
+
+- `after` 行が状態 `Complete` のものだけ対象。`before` がすでに `Complete` なら何も
+  出しません。
+- バッチ内で `(owner, recipe)` ごとにまとめます。建物名／説明は通知本文用に建物状態と
+  静的データから取得します。
+- 候補収集後、各候補について、その owner・recipe の行がストアに `Queued` か
+  `Processing` で残っていれば破棄します。残っていなければ
+  `count = その owner+recipe の完了行数`（最低1）で出します。
+
+### 設置物の成長候補
+
+- 削除（`after` なし）だけで起きます:
+  - `placeable_state` の削除: 削除行を使い、タイマーはこのバッチのタイマー変更前行、
+    なければ現在のストアから読みます。
+  - `placeable_growth_timer` の削除: 削除タイマーを使い、設置物行はこのバッチの
+    `placeable_state` 変更（前後）から、なければストアから読みます。
+- タイマーは固定 `ScheduleAt` 時刻を持ち、`now >= scheduled_at` である必要があります。
+  行のオーナーは追跡中である必要があります。設置物エンティティごとに1バッチ1候補です。
+- 結果記述子: 元の記述子に静的成長変換があり、同じバッチで挿入された同じオーナーの
+  `placeable_state` の記述子がその対象に含まれれば、その挿入記述子を使い、使用済みに
+  します（1回だけ）。なければ元の記述子を使います。
+- 候補は `(owner, 結果記述子)` ごとにエンティティ件数付きでまとめます。Go が世話／通常／
+  消滅の文言とフィルタを決めます（[通知](../notifications.ja.mdx#placeable-growth-expiry-and-animal-care)）。
+
+### クラフト完了
+
+`progressive_action_state` の変更（挿入／更新／削除）で、静的レシピがあり、
+`recipe.actions > 0`、`craft_count > 0`、`progress >= actions * craft_count` のもの。
+抑制:
+
+- 行が削除で、プロジェクトキーが直近1時間の完了マップにあるならスキップ。
+- 変更前後が両方あり、変更前の進捗がすでにしきい値以上ならスキップ。
+- それ以外で帰属アカウントを探す:
+  - 行のオーナー（`owner_entity_id`）が追跡中なら含める;
+  - `player_action_state` で現在または今回変化した、この建物・レシピに一致する
+    クラフトアクションを持つ追跡中アカウント;
+  - 2分以内に建物・レシピが一致する `last_craft` を持つ追跡中アカウント;
+  - 各候補アカウントは、その建物・レシピの解決済みクラフトプロジェクトがこのプロジェクト
+    ID と等しいときだけ含める（現在変更のプロジェクト行を追加の一致元にする）。
+- 各アカウントに `CraftDone` を出し、プロジェクトを `now` で完了として記録します。
+  完了はリージョン更新ハンドラーでそのアカウントのスティッキー作業を消します。
+
+### 建築完了
+
+`project_site_state` の変更（変更後または変更前の行）で、静的建築レシピがあり、
+`actions > 0`、`progress >= actions` のもの:
+
+- 削除で、現場キーが直近1時間の完了済みならスキップ。
+- 変更前の行の進捗がすでに `actions` 以上ならスキップ。
+- ストアとバッチの前後行から、この現場キーを対象とする建築アクションを持つ追跡中
+  アカウントに帰属。
+- 出して現場キーを `now` で完了として記録。
+
+### 地形変更完了
+
+変更前後の行が両方必要。次のとき成立:
+
+- `before.final_height_target != i16::MAX` かつ `before.progress >= 0`;
+- `after.final_height_target == before.final_height_target`;
+- `before.next_height_target == before.final_height_target`;
+- `before.next_height_target != after.next_height_target`;
+- `after.progress == 0`.
+
+帰属は、地形変更進捗行キーを対象とする地形変更アクションを持つ追跡中アカウント
+（ストアの行とバッチの前後アクション行）。完了の記憶は使いません。
+
+### 採集枯渇
+
+`resource_health_state` の変更で、変更前行の HP が存在して正、変更後が存在しないか
+`<= 0` のもの:
+
+- オーナー解決: まず同じバッチの `player_action_state` 行（前後）から、この資源キーを
+  対象とする `ACTION_EXTRACT` の追跡中アカウントを探す。なければ現在のストアの
+  アクション行を走査する。オーナーなしならイベントなし。
+- 名前／ID 解決: まずこのバッチの `resource_state` 行（前後）、次に現在のストア行を
+  調べる（バッチの補助関数は resource_state の変更から名前／ID を読む）。
+- 資源エンティティを `Building`、資源 ID、対象名を持つ `GatherDone` を出します。
+
+## スポーン検出
+
+<a id="spawn-detection"></a>
+
+`detect_spawns` は新規挿入行（`before` なし、`after` あり）だけから新しい `EventSpawn`
+を出します:
+
+- **`placeable_state` 挿入:** オーナーが追跡中である必要があります。静的データに
+  スポーンメタデータが読まれていれば、`personal_spawn_ref` で記述子を解決します
+  （`spawn_placeables` にあり廃止スポーングループでない必要があり、解決できなければ
+  スキップ）。静的データ未読込なら、Go が保留できるよう
+  `SpawnRef{Placeable, 記述子 ID, 空のグループ}` で出します。イベントのエンティティ ID は
+  設置された設置物の行キー、アカウント ID はオーナーです。
+- **`resource_state` 挿入:** 静的移植マップの非アクティブな gypsite pit 記述子に
+  一致する必要があります。アクティブな対になる ID をスポーン記述子に使い、グループは
+  `gypsite_pit`、種別は resource です。アカウントは同じバッチの `player_action_state`
+  変更（`ACTION_EXTRACT`）から見つけた追跡中採集者で、いなければスキップ。エンティティ ID は
+  新しい resource 行キーです。
+- **`building_state` 挿入:** 建物説明が移植マップの mud hole 記述子である必要があり、
+  グループは `mud_hole`、種別は building、記述子 ID は説明 ID です。アカウントは同じ
+  バッチのアクション変更から見つけた追跡中採集者で、いなければスキップ。エンティティ ID は
+  新しい建物エンティティキーです。
+- 資源／建物の抽出はストアからではなくバッチのアクション変更からだけ帰属します。
+  無関係な既存採集者に誤って帰属させないためです。
+- Go が保留キュー、`SpawnDataReady`、個人スポーン解決、アカウントスイッチ、共通フィルタ、
+  クールダウンを
+  [通知](../notifications.ja.mdx#spawn-alerts) のとおり扱います。
+
+## Go のスナップショット由来の確認
+
+1秒ごとのオーバーレイループはメインスレッド上で前回と今回のスナップショットを比較します。
+ループ内の順序: 保留イベントのフラッシュ、移動確認、バフ終了確認、放置確認、その後に
+シグナルを公開。
+
+### 移動
+
+`travelDue(prev, next, now, pending)`:
+
+- 今回のスナップショットの各アカウントについて:
+  - まだ移動中、または未接続、データなし、オフライン → 予約があれば削除;
+  - そうでなければ、そのアカウントの前回スナップショットが
+    `travelEnded(prev.Travel, now)`（`Travel != nil && Walking && now >= EndsAt`）を
+    満たし、まだ予約がなければ `pending[id] = now + 2秒` を入れる。
+- 走査後、今回のスナップショットにも残っていて時刻が来た（`now >= 予約時刻`）予約を
+  マップから削除して返します。呼び出し側が `EventTravelDone` にして `onEvents` へ渡し、
+  アカウントの `travel` スイッチとクールダウンを確認します。
+- `next` に見えなくなったアカウントの予約は削除され、猶予前に再び歩き始めれば取り消されます。
+
+### バフ終了
+
+`buffsEnded(prev, next)` はアカウントが**両方**のスナップショットで接続済み・データあり・
+オンラインである必要があります。前回のビューにあって今回にないバフ ID を集め、前回の
+重複 ID は除きます。`buffEndNotices` はどちらかのスナップショットの静的状態が ready で
+なければ比較全体を飛ばし、アカウントの `Buffs` スイッチと共通バフフィルタで絞ります。
+クールダウン ID は終了バフ ID をソートしたものです。
+[通知](../notifications.ja.mdx#buff-ended) も参照。
+
+### 放置
+
+[放置時刻](#go-threshold-re-arm-and-snooze) で扱っています。オーバーレイループは
+リレー行の変化有無に関係なく、毎ティック
+`notifyIdleAccounts(snap.Accounts, snap.Now)` を呼びます。
+
+## 不変条件とテスト対応
+
+- 初回スナップショットは状態を確立し、完了／スポーン／状態イベントの洪水を出さない。
+- クエリ集合の置換スナップショットはストアに適用するが、イベント検出を走らせない。
+- 放置基準時刻は前にだけ進み、時計オフセットが変わるたびに置き直される。
+- スティッキー作業は一時停止をまたいで残るが、移動、オフライン、対象消失、完了、
+  （クラフトでは）プロジェクト消失で消える。
+- Go ポリシーだけが候補をユーザー通知に変える。抑制、フィルタ、しきい値、保留、
+  バッジ、履歴はそこにあります。
+
+テストの場所:
+
+- ストア／放置／イベント規則と多数のタイムライン:
+  [derive.rs のテスト](../../internal/backend/rust/src/derive.rs) の `idle_*`、
+  `stamina_full_event_and_refill_cycle`、`health_satiation_and_passive_events`、
+  `passive_crafts_split_by_city_*`、`active_buffs_read_named_product_fields` など。
+- リージョン／クエリ計画: [region.rs](../../internal/backend/rust/src/region.rs)、
+  [query.rs](../../internal/backend/rust/src/query.rs)、
+  [store.rs](../../internal/backend/rust/src/store.rs)。
+- Go のポリシー／検出: [app_test.go](../../app_test.go)、
+  [notify_test.go](../../notify_test.go)、[config_test.go](../../config_test.go)、
+  [passive_test.go](../../passive_test.go)、[history_test.go](../../history_test.go)。

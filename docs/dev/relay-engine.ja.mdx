@@ -1,0 +1,443 @@
+---
+tableOfContents:
+  minHeadingLevel: 2
+  maxHeadingLevel: 2
+---
+
+# リレーエンジン・購読計画・通信量
+
+これは Rust リレーエンジンの開発者向けリファレンスです。1つの `Hub` がグローバル接続と
+必要なリージョンごとの接続をどう監視するか、クエリをどう計画して追加的に調整するか、
+再接続とリージョン移行がどう動くか、サーバー時刻をどう取得するか、通信量をどう
+計測するかを説明します。まずプロセス境界は [ARCHITECTURE.md](../../ARCHITECTURE.md)、
+静的ゲームデータの取得は [静的ゲームデータ](static-data.ja.mdx) を読んでください。
+
+ソース: [hub.rs](../../internal/backend/rust/src/hub.rs)、
+[region.rs](../../internal/backend/rust/src/region.rs)、
+[query.rs](../../internal/backend/rust/src/query.rs)、
+[protocol.rs](../../internal/backend/rust/src/protocol.rs)、
+[schema.rs](../../internal/backend/rust/src/schema.rs)、
+[api.rs](../../internal/backend/rust/src/api.rs)、
+[traffic.rs](../../internal/backend/rust/src/traffic.rs)、
+Go 側の `Fetch` 計算は [prefs.go](../../prefs.go)。
+
+## プロセスとタスクの構成
+
+`make_backend` は `bitcraft-backend` という名前のマルチスレッド Tokio ランタイムを
+1つ作ります。ネイティブバックエンドは現在の `Hub` と開始前オプション（`Fetch`、
+ゲーム言語、ピン間隔）を保持し、`Hub` 起動時に適用します。再起動しても保持されます。
+もう一度起動すると以前の Hub を停止します。
+
+`Hub::bootstrap` が起動するもの:
+
+- 静的データ更新ループ（[静的ゲームデータ](static-data.ja.mdx)）;
+- アカウント・リージョンタスクのための `sync_regions`;
+- グローバル接続タスク1つ;
+- メタデータループ（ポートとリージョン名）;
+- プロフィール更新ループ（初回更新後、30分ごと）;
+- 使用量ログ用ループ（60秒ごとに接続回数／購読数／KiB／静的取得数を記録）;
+- 時計保守タスク;
+- 初回プロフィール更新。
+
+各 `RegionShared` はそのリージョンのアカウント、ライブアカウント ID 集合、`Store`、
+ライブ／同期済みフラグ、スタミナ古びフラグ、ピン ms、停止シグナルを持ちます。
+グローバル接続と各リージョン接続は別々の監視タスクです。
+
+## エンドポイントとプロトコル
+
+定数（`protocol.rs`）:
+
+- `RELAY_HOST = relay.bitcraftsync.app`
+- WebSocket バイナリサブプロトコル `v2.bsatn.spacetimedb`
+- 購読 URL `wss://relay.bitcraftsync.app:<port>/v1/database/<db>/subscribe?compression=None`
+- グローバルデータベースはポート `3000` の `idc-global`、リージョンは `idc-<region>`
+- スキーマ URL `https://relay.bitcraftsync.app:<port>/v1/database/<db>/schema?version=9`
+
+接続の挙動:
+
+- WebSocket 接続タイムアウトと挨拶タイムアウトは20秒です。接続は User-Agent と
+  サブプロトコルヘッダーを送ります。
+- クライアント→サーバーのフレームは圧縮タグなしの生 BSATN。サーバーのフレームは先頭に
+  圧縮タグがあり、`0`（None）だけを受け付けます。メッセージが `decode:` で始まるか
+  `unsupported compression tag` を含むエラーは、スキーマ／デコード失敗としてキャッシュを
+  無効化する対象です。
+- 挨拶（`InitialConnection`）は identity と token を返しますが、token は永続化しません。
+  プロトコルは `Subscribe`、`Unsubscribe`（フラグ0: 削除した行を返さない）、
+  `SubscribeApplied`、`UnsubscribeApplied`、`SubscriptionError`、`TransactionUpdate` を
+  扱います。他のメッセージタグは `Other`、WebSocket の `Pong` はピン計測用に
+  `Other(255)` になります。
+- 行リストは v2 の行サイズヒントを使います: タグ0は固定長行、タグ1はオフセット表。
+  どちらもスキーマでデコードし、未知のテーブルや不正なオフセットはフレーム失敗です。
+- `craft_event` はイベントテーブルです。そのテーブルのトランザクション行はイベント
+  リスト（空なら挿入）から取り、`TableUpdate { table: "craft_event", events }` として
+  1回だけ転送します。キャッシュ状態には入りません。
+- ピン間隔は設定可能です: Go は通常30秒、リレーの応答時間表示中は5秒にします。接続
+  ループは最低1秒にクランプします。`QueryClient` は WebSocket ピンを送り、対応する
+  pong で RTT を記録します。表示するリレー応答時間はライブなリージョンの最後のピンの
+  うち最も遅い値です。
+
+<a id="schema-cache"></a>
+
+### スキーマキャッシュ
+
+`SchemaCache`（`schema.rs`）:
+
+- ディスクファイルはキャッシュディレクトリの `schema_<db>.json`。6時間未満なら新鮮です。
+  古いファイルも解析して、再取得や解析が失敗したときのフォールバックに使います。
+- 解析済みスキーマはデータベースごとにファイルのスタンプ（更新時刻＋サイズ）をキーに
+  メモリで共有するため、変わらないファイルは1回しか解析しません。
+- 取得はリクエストタイムアウト120秒で、有効な JSON をディスクに書きます。
+- 無効化はメモリとディスクの両方から削除します。デコード系フレームエラー、未対応の
+  圧縮タグ、必須リージョンクエリ集合（`player:` または `assets:`）の拒否で起こります。
+- `Schema::signature()` はソートしたテーブル名、主キーインデックス、カラム一覧、
+  解決済みの代数的型の形をハッシュします。型参照番号と型名は無視するため、リージョンごとの
+  番号の違いは署名を変えません。静的データの古さ判定は各パーツの署名をこの署名と
+  比較します。
+
+## クエリ計画
+
+`RegionShared::desired_queries(base_only)` はリージョンの論理クエリセットの
+`BTreeMap<String, Vec<String>>` を作ります。ハブの現在の `Fetch`、サーバー時刻、
+リージョンのアカウント、ライブアカウント ID、`Store` を使います。
+
+### 基本セット（初回同期前に購読）
+
+**ライブな**追跡中アカウントごと（`live_ids` は通常、メインリージョンがこのリージョン
+であるアカウントの集合で、アセット専用メンバーは除外されます。`None` は全アカウントを
+ライブとして扱います）:
+
+- `player:<id>`: 常に `player_state`、`stamina_state`、`mobile_entity_state`、
+  `character_stats_state`、`player_action_state`、`mounting_state`、
+  `active_buff_state`、`craft_event`（`actor_entity_id = id`）。任意で
+  `Fetch.satiation` なら `satiation_state`、`Fetch.health` なら `health_state`。
+- `assets:<id>` をリージョンの全アカウント（ライブでもアセット専用でも）について:
+  `Fetch.passive` なら `passive_craft_state`、`Fetch.placeables` なら
+  `placeable_state`。どちらもなければセットを作りません。
+- `Fetch.spawns` かつライブアカウントが1つ以上なら `spawns`:
+  - `resource_state WHERE resource_id IN (非アクティブ gypsite pit ID)`
+  - `building_state WHERE building_description_id IN (mud hole ID)`。
+  記述子 ID 一覧は `internal/bitcraft/spawns.go` と同じ意図の移植定数（gypsite 対応と
+  mud hole 建物）です。
+
+`base_only=true` はこの基本セットだけを返します。初回接続は基本セットだけを購読し、
+基本スナップショット適用後に派生セットを追加します。
+
+### 派生セット（同期後）
+
+- `placeable-timers:<owner>`（`Fetch.placeables` のとき）: `placeable_state` 行を持つ
+  追跡中オーナーごとに、その設置物エンティティの `placeable_growth_timer WHERE
+  entity_id = ...` を照会します。
+- `building:<id>`（`passive` または `current` が必要とする建物）:
+  - `building_state WHERE entity_id = <id>`;
+  - `Fetch.current` のとき、その建物の `progressive_action_state` を次の条件から作った
+    フィルタ付きで照会:
+    - 追跡中アカウントの `player_action_state` クラフト行とスティッキークラフト行
+      （建物、レシピ、オーナー）;
+    - 2分以内の `last_craft` 項目;
+    - クラフトアクション行のレシピが利用不能（`None` または `< 0`）なら建物フィルタは
+      `unrestricted`;
+    - それ以外は既知プロジェクトの `entity_id = <known project>`、未解決レシピの
+      `recipe_id = <fallback recipe>`、リージョン全アカウント ID の
+      `owner_entity_id = <owner>` を条件に含めます。
+  - 建物にクラフトフィルタがなければ、リージョン全アカウント ID の `owner_entity_id`
+    へフォールバックします。
+- `claim:<id>`（`Fetch.passive` のとき）: パッシブクラフト建物の `building_state` 行が
+  参照するクレームについて、都市名用に `claim_state` を読みます。
+- `target:extract:<id>`、`target:build:<id>`、`target:terraform:<id>`
+  （`Fetch.current` のとき）: 追跡中アカウントの現在（またはスティッキー）のアクション
+  対象について、採集は `resource_health_state` ＋ `resource_state`、建築は
+  `project_site_state`、地形変更は `terraform_progress_state` を照会します。
+
+派生セットは元の行から必要な ID が分かったときだけ現れるため、クエリマップはプレイヤーの
+行動に合わせて変わります。
+
+### 派生セットの保持
+
+同期後は `Retention::plan` が調整前に希望セットを包みます:
+
+- `target:`、`building:`、`claim:`、`placeable-timers:` で始まるキーが派生です。
+  それ以外の基本キーは不要になったらすぐ削除します。
+- 派生キーが希望マップから消えると、以前のクエリを15秒間
+  （`DERIVED_RETENTION`）保持します。期限までに依然として不要なら削除します。
+  再び必要になれば期限をクリアして保持を続けます。
+- 接続ループは最も早い期限で起きて調整し、期限切れの保持セットを削除します。
+
+### 再計画のトリガー
+
+リージョンは次のときに再度調整します:
+
+- 任意の `Applied`、`Removed`、`Rejected` クライアントイベント;
+- 次のいずれかを含むトランザクション:
+  - アセットテーブル（`passive_craft_state`、`placeable_state`、
+    `placeable_growth_timer`）→ `prune_pending` も立てる;
+  - 基本再計画テーブル（`player_action_state`、`passive_craft_state`、
+    `placeable_state`、`building_state`）;
+  - 完了イベント（クラフト／採集／建築／地形変更）が出た;
+  - スティッキー作業数が変わった;
+  - バッチ前後にスティッキー作業があり、スティッキー入力
+    （`mobile_entity_state`、`player_state`、`resource_health_state`、
+    `resource_state`、`project_site_state`、`progressive_action_state`、
+    `terraform_progress_state`）が変わった。
+
+## クエリ状態機械
+
+`QueryState`（`query.rs`）は追加型クエリセットを調整し、アクティブセットから統合された
+行ビューを管理します。
+
+### 調整（reconcile）
+
+`reconcile(desired)`:
+
+- 希望クエリが一致しなくなった失敗キー記録を落とします。
+- 希望する `(key, queries)` ごとに:
+  - 同じクエリが `failed` に記録されていればスキップ（任意クエリの拒否は希望クエリが
+    変わるまでループで再試行しない）;
+  - キーの現在セットが廃止中（retiring）か、すでに同じクエリならスキップ;
+  - 現在セットがまだ `SubscribeApplied` 待ちなら待つ（`Applied` イベントが再調整を
+    起こす）;
+  - それ以外は新しいセット ID とリクエスト ID を割り当て、未適用・非アクティブの
+    セットを挿入してキーの現在セットにし、`Subscribe` を送る。
+- 不要になったキー: キー対応を消し、そのキーで廃止中でない各セットに `Unsubscribe` を
+  送って廃止中・送信済みにします。
+
+### SubscribeApplied / UnsubscribeApplied / エラー
+
+- **SubscribeApplied:** セットが現在セットで廃止中でなければ、新しいシーケンス番号で
+  その行を読み込み、影響する全キーについて新しいセットと同キーの以前のアクティブセットの
+  統合前後を記録します。以前のアクティブセットを廃止中にして `Unsubscribe` を送り、
+  新しいセットをアクティブにして `Applied { key, tables }` の差分を返します。
+  現在セットでない、またはすでに廃止中のセットの適用は無視します。
+- **UnsubscribeApplied:** セットがまだアクティブ（たとえばエラー応答やフォールバック）なら
+  削除して影響キーの差分を取り `Removed` を返します。すでに非アクティブなら単に削除して
+  イベントなしです。
+- **SubscriptionError:** セットを削除し、`(key, queries)` を `failed` に記録します。
+  このペアはそのキーの希望クエリが変わるまでスキップされます。セットがアクティブだった
+  場合は、そのセット専有の行を除く差分を作ります。同じキーの残っているアクティブで
+  廃止中でないセットのうち最も新しい ID のセットにキーを戻し、なければキーを消します。
+  `Rejected { key, tables, error }` を返します。グローバル接続ではキーは
+  translations/user/region になり得ます。リージョンでは `player:*` と `assets:*` が
+  必須（切断＋スキーマ無効化）、それ以外は任意（ログ＋失敗記録）です。
+
+### 所有権と統合
+
+- 各アクティブセットは `(table, key)` ごとに行を所有し、適用またはトランザクションごとの
+  シーケンス番号を持ちます。
+- 統合行は最も高いシーケンスのアクティブ所有行を選び、同率なら小さいセット ID を
+  優先します。
+- `full_tables()` は全アクティブセットの統合結果を返します（初回スナップショットや
+  再接続後）。
+- トランザクションではアクティブなクエリセットの更新だけを適用します。クライアントは
+  影響キーの統合前状態を記録し、各アクティブセットの所有行マップを更新して（削除、
+  その後に挿入、新しいシーケンス）、統合差分を返します。`craft_event` 行が来ていれば
+  まとめて1回、イベントテーブル更新として追加します。
+- 複数セットにまたがる行は、別のアクティブセットがまだ所有していれば片方のセットを
+  外しても残ります。`SubscribeApplied` による置換は、新しいセットが適用されるまで
+  古いセットをアクティブに保ち、その後に廃止します。
+- `all_desired_applied(desired)` は、失敗記録のない各希望キーが現在のアクティブ・
+  適用済み・非廃止中のセットで正確にそれらのクエリを持ち、かつ別の現在所有者として
+  アクティブなセットが残っていないことを要求します。
+
+## リージョン接続ループ
+
+`run_region_connection` の手順:
+
+1. `idc-<region>` のスキーマを読み込み、WebSocket 接続、ハンドシェイク。
+2. トラフィックラベル `region:<region>` で `QueryClient` を作る。
+3. `synced=false` で**基本**希望マップ（`base_only=true`）を調整する。
+4. ピンタイマー、リージョンの調整通知、保持期限、受信メッセージのいずれかを待つ。
+5. メッセージは `QueryClient::handle_message` に通し、返った送信操作（購読／購読解除の
+   応答／エラー）をすぐ送ります。クライアントイベントに応じて更新:
+   - `Ping`: イベントなし。
+   - `Transaction`: `synced` のときだけ適用。`apply_live_update` が
+     `store.apply_with`、`detect_spawns`、`detect_events`（同期済み時）、完了イベントで
+     スティッキー作業のクリア、イベント送信を行い、再計画が必要かを返します。
+     アセットに触れるトランザクションは `prune_pending` を立てます。
+   - `Applied`: 常に再計画。同期前は、空でない基本マップに対して
+     `all_desired_applied(base)` が真になったら `full_tables()` を取って
+     `handle_initial_snapshot` を呼び（後述）、`synced=true`、`prune_pending=true`、
+     bytes read の加算、時計同期要求を行います。同期後は差分を
+     `apply_snapshot_tables`（`store.apply_with` を使い、アセットに触れたかを返す）で
+     適用し、アセットに触れていれば prune pending を立てます。
+   - `Removed`: 再計画。同期済みならスナップショットテーブルを適用し、アセットに触れたら
+     prune pending を立てます。
+   - `Rejected`: 再計画。必須キー（`player:`/`assets:`）はスキーマを無効化して接続を
+     閉じ、エラーを返します。任意キーはログに残します。同期済みで返されたテーブルが
+     あれば適用し、prune pending を更新します。
+6. 再計画が必要なら `reconcile_region` を呼びます: 同期前は基本マップを、同期後は希望
+   セットに保持を適用して調整します。`synced && prune_pending &&
+   all_desired_applied(desired)` ならフラグをクリアし、このストアのアクティブなアセット
+   所有者でアセットリージョンを取り除く `spawn_prune_assets` を起動します。
+
+`handle_initial_snapshot` はバッチ時刻に `server_now()` を使い、現在の静的ビューで
+`store.replace_with` を呼びます。その後、リージョンのライブ集合にないアカウントの
+スティッキー作業を落とし、切断で `stamina_stale` が立っていれば `stamina_low` を
+クリアし、`synced=true, live=true` にします。テーブル数と行数をログに出し、時計同期を
+要求します。初回スナップショットはイベントを生みません。
+
+### 再接続とバックオフ
+
+`run_region` は `run_region_connection` を監視します:
+
+- 接続が終了すると `live=false`、`synced=false`、`stamina_stale=true`、`ping_ms=0` に
+  します。`Store` の中身は次の初回スナップショットが置き換えるまでメモリに残ります。
+- 接続が30秒以上生きていたらバックオフ基準を5秒に戻し、そうでなければ基準を2倍にして
+  最大60秒にします（`next_backoff`: 5秒未満は5秒、それ以外は `min(d*2, 60s)`）。
+- 待機は現在のサブ秒ナノ秒を使って±40%のジッターをかけ（`jitter`: spread は基準の40%）、
+  hub またはリージョンの停止で中断できます。
+- 次の試行でリージョンのスキーマを再読込します（無効化されていなければ新鮮なキャッシュ）。
+
+<a id="global-connection"></a>
+
+## グローバル接続
+
+`run_global` は同じバックオフで `idc-global` への1接続を監視します。
+`global_desired_for(accounts, identities, locale)` が作るもの:
+
+- ゲーム言語が有効で `en` でないときの `translations:<locale>`:
+  `translation_corrections WHERE lang = '<locale>'`;
+- 全追跡中アカウントの `user:<id>`: `user_state WHERE entity_id = <id>`;
+- 追跡中アカウントの既知 identity ごとの `region:<identity>`:
+  `user_region_state WHERE identity = <identity>`。
+
+`run_global_connection` は初回マップを購読し（identity が届くたびにそのクエリを追加）、
+`settle_global` を呼びます: 希望セットがすべて適用されると hub の `global_live=true` に
+し、その接続で1回だけ時計同期を要求します。メッセージイベントごとにテーブルを更新:
+
+- `translation_corrections`: `handle_global_tables` → `apply_translation_corrections`
+  （translations キーの `Applied` イベントでは replace=true）。変更は静的翻訳ビューに
+  反映されます（[静的ゲームデータ](static-data.ja.mdx) 参照）。
+- `user_state`: 挿入は現在追跡中のアカウントについて
+  `global_identities[entity_id] = identity` を更新します。削除はリージョン移行で
+  `user_state` が削除・再挿入されることがあるため意図的に無視します。削除アカウントの
+  identity は `sync_regions` が落とします。
+- `user_region_state`: 挿入は identity → 正の `region_id` を記録し、一致する追跡中
+  identity の各アカウントに `update_account_region(id, region)` を呼びます。グローバル
+  からのリージョン更新は、5分間は競合するプロフィール API 結果より優先されます
+  （`global_region_at`）。
+
+処理後、グローバルループは希望マップを再度調整し、新しい identity、アカウント、言語を
+拾います。ゲーム言語やアカウント一覧の変更は `global_reload` を通知して即座に調整します。
+
+## アカウント、リージョン、移行
+
+`sync_regions` はアカウントと `Fetch` からリージョン所属を作り直します:
+
+- 各アカウントはメインリージョン（`region`、ライブフラグ true）に所属します。
+- `Fetch.passive || Fetch.placeables` なら、`asset_regions` も追加します（ライブフラグ
+  false、メインリージョンを除いて重複排除）。
+- 不要になったリージョンはタスクを停止し、既存リージョンはアカウント／ライブ集合を
+  更新し、新しいリージョンは `RegionShared` とタスクを起動します。ポートはメタデータ
+  キャッシュか `3000 + region` のフォールバックから取ります。
+- 追跡外アカウントの identity を `global_identities` から落とし、グローバル接続に
+  再読込を通知します。
+
+`apply_account_region(id, region, from_global)`:
+
+- 0以下のリージョンは拒否。
+- `from_global` なら `global_region_at[id] = now` を記録。グローバル由来でなく
+  （プロフィール更新）グローバル接続がライブでリージョンが変わる場合、
+  `global_region_at[id]` が5分未満なら更新を無視します。
+- 同じリージョン: `asset_regions` にあれば削除し、変化したかを返します。
+- リージョン変更: 古いリージョンは次のいずれかならアセットリージョンとして残します:
+  `Fetch.passive` か `Fetch.placeables` のどちらかがオフ（隠れたテーブルグループは
+  アセットがないことを証明できない）、古いリージョンストアがまだ同期前、またはその
+  アカウントにアクティブなアセット（`passive_craft_state` 行、または対応する
+  `placeable_growth_timer` を持つ `placeable_state`）がある。それ以外は
+  `asset_regions` から落とします。新しいリージョンは `asset_regions` から除いて
+  メインリージョンにします。
+
+`prune_asset_regions_with(region, active)` は調整後にストアが完全同期されているとき
+呼ばれます:
+
+- `Fetch.passive` または `Fetch.placeables` がオフなら即座に戻ります。隠れた
+  テーブルグループのストアはアセットが消えた証明にならないためです。
+- それ以外は、このリージョンを `asset_regions` に持つアカウントについて、今やメイン
+  リージョンであるか `active` 所有者でないアカウントからそのリージョンを削除します。
+  アカウント一覧が変わったら同期し、`onAccounts` で永続化します。
+
+プルーニングが使う「アクティブ所有者」の計算には、`passive_craft_state` 行を持つ所有者と、
+対応する `placeable_growth_timer` 行がある `placeable_state` を所有する所有者が含まれます。
+
+プロフィール更新（起動時と30分ごとの `refresh_profiles`）は `/player/{id}` を追跡中
+アカウントごとに照会し、変わったユーザー名を更新し、リージョンを
+`apply_account_region(..., from_global=false)` で適用します。変更は同期・永続化されます。
+
+## メタデータ、検索、プロフィールの HTTP
+
+`api.rs` は固定のリレーベースを使い、JSON エンドポイントには User-Agent と
+`x-app-identifier: BitCraft_Monitor` を送ります:
+
+- **ポート（`/health`）:** `sources["idc-<region>"].port` を解析。メモリに6時間
+  キャッシュ。使えない応答なら組み込みのリージョン／ポート表（既知リージョンは
+  `3000 + region`）にフォールバックし、失敗を返します。`refresh_meta` はポートが
+  変わったリージョンタスクを再起動します。
+- **リージョン名（`/leaderboard/options`）:** `regions[].region` と `.name` を解析。
+  空でなければメモリに6時間キャッシュ。メタデータループは `refresh_meta`（ポートと名前を
+  並列）を実行し、成功なら6時間後、失敗なら60秒後から `retry_delay` で間隔を増やします
+  （60秒 → 5分 → 15分 → 6時間）。ポートと名前のキャッシュは独立です。
+- **検索（`/player?name=...`）:** クエリをトリムし64文字へ切り詰め、2文字以上を要求。
+  小文字化クエリごとに60秒キャッシュ（64件で全消去）、最大50人を返します。
+  `entity_id` は数値／文字列から、ほかに username、region、signed_in、
+  last active/login タイムスタンプを解析します。
+- **プロフィール（`/player/{id}`）:** エラー項目を含めて60秒メモリキャッシュし、
+  1人分を解析。失敗時はその1分間キャッシュ済みエラーを返し続けます。
+
+`Hub::add_account` は重複を拒否し、アセットリージョンとウィンドウキーが空のアカウントを
+追加し、リージョンを同期してコールバックで永続化します。`remove_account` はアカウントと
+identity を消して同期・永続化します。`move_account` は対象インデックスを一覧範囲に
+クランプし、取り出して再挿入します（同じなら変化なし）。変わった場合だけ永続化します。
+`set_account_window_key` は変わったキーを更新して永続化し、リレークエリは変えません。
+
+## サーバー時計
+
+<a id="server-clock"></a>
+
+- `server_now()` = ローカル Unix マイクロ秒 ＋ `server_offset_micros`。
+- `request_clock_sync(port, db)`:
+  - 同期中、または最後の成功から5分未満なら何もしない;
+  - 5回連続で `GET /v1/database/<db>/unstable/timestamp` を5秒タイムアウト付きで
+    呼び出し、アプリヘッダーを送る;
+  - 各サンプルで `rtt = t1 - t0`、`offset = server_micros - (t0 + rtt/2)` を計算し、
+    最小 RTT のオフセットを採用;
+  - 成功したら `server_offset_micros` を更新。オフセットが変わった場合だけ
+    `rebase_idle_clocks()` を呼び、全リージョンストアの放置基準時刻を新しい
+    `server_now()` に設定し、オフセット ms をログに出す;
+  - 失敗はログを出し、古いオフセットのまま。
+- 要求元: 最初のリージョン初回スナップショット、グローバル接続の確立、および60秒ごとの
+  `clock_task`（同期未成功、または最後の同期から6時間以上経過していれば、接続中の
+  最初のリージョンで再試行）。
+- 導出 ETA、残り時間、放置時刻、移動猶予、イベント時刻はサーバー調整済み時刻を使います。
+  クールダウンと履歴時刻は通知受理時のローカル壁時計を使います。
+
+## 通信量の計測
+
+`Traffic`（`traffic.rs`）は接続ラベル（`region:<id>`、`global`）ごとに記録します:
+
+- メッセージ種別ごとの受信バイト数とフレーム数、クエリセットキー／テーブルごとの
+  バイト数と行数（スナップショット行、挿入、削除、イベント）、セットに帰属しない
+  フレームオーバーヘッド;
+- 送信バイト数（接続の書き込みバイト差分）、キーごとの購読／購読解除回数とクエリ SQL の
+  バイト長。
+
+`QueryClient` は操作とフレームを自動記録します。`Hub` はログ使用量行用に
+接続回数、購読数、読み取り KiB、静的取得数の累積カウンタを持ちます。
+`Traffic::reset`、`totals`、`report` は無視されるライブ計測テストで使われます
+（環境変数とコマンドは
+[ARCHITECTURE.md](../../ARCHITECTURE.md#live-relay-tests) を参照）。`lib.rs` の
+シナリオは `Fetch` を切り替えて接続／キー／テーブルごとのバイト報告を出力します。
+通常のアプリは通信量データを送信せず、60秒ごとの使用量概要をローカルログに出すだけです。
+
+## ソースマップ
+
+| 対象 | コード |
+| --- | --- |
+| Hub ライフサイクル、メタデータ、プロフィール、静的ビュー、翻訳、時計、スナップショット組み立て | [hub.rs](../../internal/backend/rust/src/hub.rs) |
+| リージョン／グローバルループ、クエリ計画、保持、プルーニング、ライブ更新処理 | [region.rs](../../internal/backend/rust/src/region.rs) |
+| クエリセット状態機械と行の所有・統合 | [query.rs](../../internal/backend/rust/src/query.rs) |
+| BSATN v2 フレーミングとメッセージデコード | [protocol.rs](../../internal/backend/rust/src/protocol.rs)、[bsatn.rs](../../internal/backend/rust/src/bsatn.rs)、[value.rs](../../internal/backend/rust/src/value.rs) |
+| スキーマ取得／キャッシュ／署名 | [schema.rs](../../internal/backend/rust/src/schema.rs) |
+| リレー HTTP API と時計サンプリング | [api.rs](../../internal/backend/rust/src/api.rs) |
+| 開始前オプションと無視されるライブテスト | [lib.rs](../../internal/backend/rust/src/lib.rs) |
+| 設定からの Fetch 計算 | [prefs.go](../../prefs.go) |
+| 通信量計測 | [traffic.rs](../../internal/backend/rust/src/traffic.rs) |
+| 計画・統合・拒否・保持のテスト | [region.rs](../../internal/backend/rust/src/region.rs)、[query.rs](../../internal/backend/rust/src/query.rs)、[hub.rs](../../internal/backend/rust/src/hub.rs) |

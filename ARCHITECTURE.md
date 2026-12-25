@@ -951,3 +951,23 @@ Links are relative to the repository root.
 - [Native module development notes](internal/backend/AGENTS.md)
 - [Changelog](CHANGELOG.md)
 - [GitHub repository](https://github.com/hu-ja-ja/BitCraft_Monitor)
+
+Specialized documents:
+
+- [Notification Reference](docs/notifications.mdx) — triggers, thresholds,
+  re-arm rules, cooldown, shared filters, deferred events, badges, history.
+- [Display and Window Reference](docs/display.mdx) — card sections, status
+  priority, passive-craft/history windows, lock and input regions.
+- [Settings, Filters, and Persistence](docs/settings.mdx) — defaults, ranges,
+  per-account overrides, migrations, fetch narrowing, reset steps.
+- [Data, Network, and Local Files](docs/data-and-privacy.mdx) — endpoints,
+  request contents, local files, logs, offline behavior, privacy boundaries.
+- [State Derivation, Idle Detection, and Event Internals](docs/dev/state-and-events.mdx)
+  — store memory, sticky work, account views, exact event rules, snapshot checks.
+- [Relay Engine, Subscription Planning, and Traffic](docs/dev/relay-engine.mdx)
+  — query planning, additive set state machine, reconnects, region migration,
+  server clock, traffic accounting.
+- [Static Game Data and Localization](docs/dev/static-data.mdx) — parts, parsing,
+  cache, staleness, translation precedence, catalog delivery.
+- [Adding a Feature](docs/dev/adding-features.mdx) — cross-layer checklist for
+  relay fields, notifications, settings, static data, and windows.

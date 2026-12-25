@@ -1,0 +1,341 @@
+# 静的ゲームデータとローカライズ
+
+このドキュメントは、BitCraft Monitor が静的ゲームデータを取得・検証・キャッシュ・統合・
+翻訳する方法と、翻訳済みビューがネイティブカタログを通じて UI に届くまでを説明します。
+接続やクエリ実行全般は [リレーエンジン](relay-engine.ja.mdx)、ユーザーがゲームデータ言語を
+変える方法は [設定・フィルタ・保存](../settings.ja.mdx) を参照してください。
+
+ソース: [static_parse.rs](../../internal/backend/rust/src/static_parse.rs)、
+[translate.rs](../../internal/backend/rust/src/translate.rs)、
+[game.rs](../../internal/backend/rust/src/game.rs)、
+[hub.rs](../../internal/backend/rust/src/hub.rs)、
+[internal/bitcraft](../../internal/bitcraft/static.go)、
+[internal/bitcraft/facade.go](../../internal/bitcraft/facade.go)。
+
+## パーツ
+
+静的データは、独立してバージョン管理される7つのパーツに分かれます。各パーツは
+`StaticPart { name, version, queries }` です。パーツの `version` は解析後の形が変わったとき
+に上げ、古いキャッシュのスナップショットを再取得させます。
+
+| パーツ | バージョン | クエリ（テーブル） |
+| --- | --- | --- |
+| `items` | 1 | `item_desc`、`cargo_desc` |
+| `places` | 3 | `building_desc`、`placeable_desc`、`placeable_growth_desc`、`placeable_interaction_desc`、`placeable_placement_desc` |
+| `world` | 1 | `resource_desc`、`buff_desc`、`buff_type_desc`、`character_stat_desc` |
+| `construction` | 1 | `construction_recipe_desc`、`terraform_recipe_desc` |
+| `recipes` | 1 | `crafting_recipe_desc` |
+| `spawns` | 1 | `extraction_recipe_desc` |
+| `buff_origins` | 1 | `food_desc`、`equipment_desc`、`building_buff_desc`、`environment_debuff_desc`、`teleport_item_desc`、`combat_action_desc`、`ability_custom_desc` |
+
+パーツは最低条件（`StaticPart::has`）を満たすと存在扱いになります:
+
+- `items`: items と cargo のマップが非空;
+- `places`: buildings、placeables、growth マップ、tags、tiers、placed 集合が非空;
+- `world`: resources、buffs、stat names が非空、カテゴリ付きバフが1つ以上、名前付きバフ
+  すべてに raw name がある（ファミリー導出用）;
+- `construction`: constructions と terraforms が非空;
+- `recipes`: recipes が非空;
+- `spawns`: spawn-placeable 集合が非空;
+- `buff_origins`: buff-origin マップが非空。
+
+`static_complete` は7パーツすべてが `has` を満たすときだけ true です。
+
+## 古さの判定
+
+`static_stale_parts(base, now, schema_sig)` は次のいずれかでパーツを古いと返します:
+
+1. `StaticData` がない。
+2. `part.has(base)` が false（欠落／不完全）。
+3. `part_versions[part.name]` がコードのパーツバージョンと異なる（なしは0扱い）。
+4. 現在のスキーマ署名が渡され、パーツの保存署名（なければ旧形式の全体 `schema_sig`）が
+   非空で、スキーマ署名と異なる。
+5. パーツの取得時刻（`parts[name]`、旧形式は `fetched_at`）がない／0、または7日以上前
+   （`STATIC_PARTS_MAX_AGE_MICROS`）。
+
+ここで比較するスキーマ署名は、最初の候補リージョンのスキーマから取ります。そのスキーマ
+確認に失敗した場合は署名なしで古さを判定します。署名は構造的で、リージョンごとの型参照
+番号の違いは無視します（[リレーエンジン](relay-engine.ja.mdx#schema-cache) 参照）。
+
+## 静的データ更新ループ
+
+ハブは専用の静的データループを起動します。起動時:
+
+- `Hub::new` はキャッシュディレクトリの `static.json` を読み込もうとします。あれば正規
+  ベース `static_base` と初期 `static_view`（翻訳読込前は英語）の両方にし、
+  `catalog_version` を1にします。静的状態は完全なら `Ready`、不完全なら `Loading`。
+  なければ状態は `Loading` でベース／ビューはありません。
+
+各ループ反復は `refresh_static_if_needed()` を呼びます:
+
+1. `static.json` の状態と最初の静的リージョンのスキーマ署名から古いパーツを計算します。
+   候補リージョン（`static_ws_regions`）は順に、重複を除いた正のアカウントリージョン、
+   メタデータで分かった全ポートのリージョン、フォールバックのリージョン14で、最大3つ
+   までです。各リージョンは既知ポートか `3000 + region` を使います。
+2. 古いパーツがなければ成功を返します（ループは6時間休みます）。
+3. `static-attempt` スロットルファイルを確認し、前回の一括更新失敗から10分未満なら試行を
+   飛ばして残り待ち時間を返します。アプリ再起動をまたいでもリトライを抑制します。
+4. 候補リージョンに順に、残っているパーツを取得させます:
+   - そのリージョンのスキーマを読み込み、失敗ならログを出して次のリージョンへ;
+   - 一時的な購読 WebSocket を1本開き（`fetch_static_parts`）、残りパーツを追加型セット
+     として購読（セット／リクエスト ID は 1..n）;
+   - `SubscribeApplied` ごとに全テーブルを `parse_static` で解析し、`part.has(data)` なら
+     すぐに `on_part` へ渡し、違えば「no rows」エラーにします。`SubscriptionError` はその
+     パーツのエラーになります。他のメッセージは無視し、1メッセージのタイムアウトは
+     120秒です;
+   - 解析に成功したパーツは直ちに `apply_static_part`（後述）で統合・保存されるため、
+     後続の失敗で前のパーツが失われません。失敗パーツは残ります;
+   - 残ったパーツを次のリージョンで試します。デコード系エラーが出たらそのデータベースの
+     スキーマを無効化し、そのサイクルの残りのリージョン試行を止めます。
+5. 全パーツ成功なら `static-attempt` を削除し、更新成功として次回を6時間後にします。
+6. パーツが残るなら現在の Unix 秒を `static-attempt` に書きます。以前のベースがなく
+   何も読み込めていなければ `StaticFailed` を報告し、そうでなければ既存／部分データを
+   利用可能なまま残します（不完全なら `Loading`）。ループは `retry_delay` で
+   60秒、5分、15分、6時間の順にバックオフし、その後60秒に戻って繰り返します。
+
+`static_loop` は成功で失敗バックオフをリセットします。`static-attempt` の書き込みは
+単純な `std::fs::write` です。`static_fetches` は使用量ログ用に取得試行を数えます。
+
+### パーツの適用
+
+`apply_static_part(part, data, sig, cache_path)`:
+
+- 再構築ロックの下で現在のベースを複製し、`part.merge` でそのパーツの項目だけをコピー
+  します。ベースの `fetched_at = now`、`schema_sig = sig`、
+  `part_sigs[name] = sig`、`part_versions[name] = part.version`、
+  `parts[name] = fetched_at` を設定します。
+- 更新したベースと現在の `GameText`・補正オーバーライドから翻訳ビューを作ります。
+- `static_base`、`static_view` を置き換え、完全なら `Ready`、そうでなければ `Loading` に
+  し、`static_err` をクリアし、ラップする `catalog_version` を1増やします。
+- 内部ロックを外した後で**正規ベース**（翻訳ビューではない）を `static.json` に保存し、
+  保存失敗はログに出します。
+
+`set_static_failed(err)` は `static_base` がないときだけ効果があり、`StaticFailed` と
+エラーを記憶します。
+
+## 解析されるデータ
+
+`parse_static` は1パーツの購読応答のテーブルから一時的な `StaticData` を作ります。
+構造体は [game.rs](../../internal/backend/rust/src/game.rs) にあり、キャッシュ互換性のため
+`#[serde(default)]` を持ちます。
+
+| テーブル | 解析データ |
+| --- | --- |
+| `crafting_recipe_desc` | レシピ: id、名前テンプレート、時間（`time_requirement`）、アクション数（`actions_required`）、出力（`crafted_item_stacks`）、入力（`consumed_item_stacks`） |
+| `item_desc`、`cargo_desc`、`building_desc` | ID → 名前マップ |
+| `placeable_desc` | 設置物マップ、記述子 ID ごとの生タグ、段階 |
+| `extraction_recipe_desc` | `spawn_placeables`: `spawned_placeables` の非ゼロ設置物 ID（chance があり `<= 0` の項目は除外） |
+| `placeable_growth_desc` | `placeable_id` ごとに、`outcomes_v_2`（なければ `outcomes`）の結果があるか、および変換対象（0と自分自身は除外） |
+| `placeable_placement_desc` | 非ゼロの `placed_placeable_id` から `placeable_placed` 集合 |
+| `placeable_interaction_desc` | `placeable_id` ごとの相互作用動詞; `on_destroy_spawned_placeable_id` と `on_destroy_outcomes` の相互作用変換対象 |
+| `resource_desc` | 資源: 名前、`max_health` |
+| `buff_desc` ＋ `buff_type_desc` | バフ: 元の説明／名前、バフ種別名（`buff_type_desc` の先読みから）、カテゴリ（`classify_buff`）、有益フラグ、アイコン、ステータス |
+| `construction_recipe_desc` | 建築: 名前、アクション数、建物説明 ID |
+| `terraform_recipe_desc` | 高さの差 → アクション数 |
+| `character_stat_desc` | ステータス種別 → 表示名 |
+| `food_desc` | 各 `item_id` とバフ一覧から取得元 `food` |
+| `equipment_desc` | 取得元 `equipment`（アイテム ID、`equipment_buff_chance_per_hit`） |
+| `building_buff_desc` | 取得元 `building`（建物 ID） |
+| `environment_debuff_desc` | 取得元 `environment`（`resistance_unmet_text` を名前に） |
+| `teleport_item_desc` | 取得元 `teleport`（名前付き） |
+| `combat_action_desc` | 自分／対象バフの取得元 `action`（アクション名付き） |
+| `ability_custom_desc` | 取得元 `ability`（アビリティ名付き） |
+
+解析の詳細:
+
+- 行の stacks/stats/buff IDs はオブジェクト形とコンパクト配列形の両方を受け付けます
+  （`parse_stacks`、`parse_buff_stats`、`parse_buff_ids`）。欠落項目はパーツ全体を
+  失敗させず読み飛ばします。
+- アイコン（`parse_icon`）: `\uXXXX` の16進文字列は整数にし、1文字の文字列はその
+  コードポイント、それ以外は0です。UI はアイコンコードを汎用 Lucide アイコンに対応づけ、
+  ゲーム本来のアートワークは使いません。
+- バフのカテゴリ分類（`classify_buff`）: 非有益バフは `debuff`。有益なら種別名＋名前を
+  小文字化したキーワード一致で `food`、`potion`、`elixir`、`combat`、`work`、`other` を
+  返します。カテゴリ一覧の順は `food`、`elixir`、`potion`、`work`、`combat`、`debuff`、
+  `other` です（`BUFF_CATEGORIES`／Go `BuffCategories`）。
+- バフファミリー（`buff_family_base`、`buff_family_key`）: `Level N`、`Deluxe`、
+  品質／段階接頭辞、ローマ数字／T番号接尾辞、特殊パターンを除去し、バフ種別による
+  上書き（`Teas`、`Wonder Buffs`、`Arrows`、お守り、楽器、Rez Sickness、
+  Defense Buffs、Smithing Damage など）を適用します。ファミリーキーは
+  `buff:<category>:<slug>`、slug が空なら `buff:<id>` です。Go は
+  `internal/bitcraft/buffs.go` で同じファミリーキーを再現し、フィルタキーがアクティブ
+  バフと一致するようにしています。
+- `record_placeable_transition` は0でも自分自身でもない対象だけを保存し、取得元ごとに
+  重複を除きます。
+
+### 設置物の派生メタデータ
+
+- `final_placeable_ids()` は完了形の設置物を見つけます:
+  - 成長変換と相互作用変換の有向グラフと逆辺を作る。
+  - 設置済み、スポーン設置物、成長変換の取得元、または変換の対象（incoming）なら
+    到達可能とする。
+  - 設置物マップに存在する到達可能な終端（外向き変換なし）から開始し、逆辺をたどって
+    終端に到達できる前駆体をすべて印付ける。
+  - 結果には、到達可能で、終端であるか、終端に到達できない成長対象（循環する反復可能な
+    形）を含める。到達不能な記述子と非終端の中間形は除外。
+- `care_placeable_ranks()` は家畜状態を返します: タグがちょうど `Tameable Animal` で
+  相互作用変換を持つ記述子を、動詞で順位付けします（`Feed` = 1、`Give Water` = 2、
+  `Give Medicine` = 3、それ以外 = 4）。ID／順位でソートします。Go では
+  `PlaceableCare` として公開します。
+- `PlaceableGrowth[id]` は `placeable_growth_desc` に現れた記述子に存在し、結果があれば
+  true、消滅だけなら false です。欠落は不明を意味し、UI はメタデータが更新されるまで
+  不明扱いの文言を使います。
+- `placeable_growth_transforms` はイベント時に、完了した成長タイマーを同じトランザクション
+  で挿入された結果記述子へ対応づけるのに使います。
+
+### スポーンメタデータ
+
+- `spawn_data_ready` は `spawn_placeables` が非空になると true です。
+- `spawn_placeable(id)` は ID が `spawn_placeables` にあり、設置物タグが廃止スポーン
+  グループ（`Summer Shell`、`Forageable`、`Treasure`、`Wild Equous`、`Ore`、
+  `Rare Tree Drop`）でないことを要求します。
+- Gypsite pit（非アクティブ資源 → アクティブ段階資源）と mud hole（建物説明 ID → 段階）の
+  対応は固定の移植定数で、`internal/bitcraft/spawns.go` が同じものを持ちます。個人
+  スポーンの `spawn_group` は設置物の生タグで、既定は `Other` です。
+- スポーングループのラベルは `StaticData::localized` で導出します。組み込みグループは
+  グループ内の全スポーン記述子の翻訳名から、`Trophy Fish` はラベル元から、その他の
+  グループは翻訳済み生タグから作ります。グループラベルの導出はローカライズされた設置物／
+  資源／建物名から計算します。
+
+### レシピ名
+
+`StaticData::recipe_name` はレシピのテンプレートから始め、`{0}`、`{1}`、`{2}`、`{3}` を
+出力／入力スタックの表示名で置き換えます（`item_type == 1` は cargo 名があればそれ、
+なければ item 名）。未解決の `{` が残った場合は、最初の出力の表示名があればテンプレート
+全体を置き換えます。
+
+## ローカライズのパイプライン
+
+対応ゲーム言語（`GAME_LOCALES`）: `en`、`de`、`es`、`fr`、`jp`、`pl`、`pt-BR`、
+`ru`、`zh-Hans`、`zh-Hant`。`en` は CSV を取得せず正規の英語文字列を使います。
+UI では `jp` を BCP-47 の `ja` として表示し、それ以外はコードを UI 言語選択の表示名で
+表示します。
+
+実行時ビューには優先順に3つの層があります:
+
+1. **アクティブ言語のリレー翻訳補正:** `idc-global` の `translation_corrections` 行のうち
+   `lang` がアクティブ言語に一致し `string_index > 0` のもの。補正は CSV の
+   インデックス→元文字列表を通して元文字列に対応づけ、その元文字列の翻訳を置き換えます。
+   空の翻訳は無視され、既存の補正は削除されます。
+2. **Brico CDN がミラーする公式ローカライズ CSV:**
+   `https://cdn.brico.app/I18N/<locale>.csv`。ヘッダー行と3列未満の行、空の source／
+   translation の行を読み飛ばし、同じ source には最初の翻訳を採用し、正の文字列 ID を
+   元文字列に対応づけて記録します。翻訳が1つもなければ解析エラーです。
+3. **静的ベースの元の英語文字列。**
+
+補正は CSV ベースが読み込まれているときだけ適用されます（`translated_view` は
+`GameText` がなければベースをそのまま返す）。補正は CSV の文字列インデックスで解決する
+ためです。
+
+### ゲームテキストの読込とキャッシュ
+
+`load_game_text`:
+
+- 空／`en`／無効な言語では何も返しません。
+- `%LOCALAPPDATA%\BitCraft Monitor\game_text_<locale>.csv` を使います。
+- キャッシュファイルが7日より新しければそのまま使います。古ければ解析結果をフォール
+  バックに残して取得を試みます。
+- 取得はタイムアウト90秒、User-Agent 付き、成功ステータス、空でない、8 MiB 以下を
+  要求します。URL パスは言語コード用にパーセントエンコードします。
+- 取得／解析失敗時は古いキャッシュの解析結果があれば返し、なければ何も返しません
+  （英語ベースのまま）。成功した取得は CSV ファイルを直接書きます。
+
+### 言語切替とビュー再構築
+
+Hub は `translation: TranslationState { locale, base: Option<GameText>, overrides,
+corrections }` と単調増加の `text_seq` を持ちます。
+
+- `set_game_locale(locale)`:
+  - 空は `en` にする;
+  - `text_seq` を増やし、以前の非同期読込を破棄;
+  - 言語が変わったら保存済み補正をクリア;
+  - `en` か無効言語なら言語を設定し、ベース／上書きをクリアし、言語が変わっていれば
+    グローバル接続に再読込を通知して、静的に英語ビューを再構築して戻る;
+  - それ以外は言語を設定し、変わっていればグローバル再読込を通知し、非同期で
+    `load_game_text` を起動する。結果が返ったとき `text_seq` か言語が変わっていれば
+    破棄する。CSV が読めなければベース／上書きをクリアし、読めたらベースを保存して
+    現在の補正から上書きを再計算する。静的ビューを再構築する。
+- `apply_translation_corrections(table_update, replace)` は補正マップを行 ID で更新します
+  （削除は除去; 挿入は正でないインデックス、空の言語を無視し、空の翻訳なら既存を削除）。
+  置換（`replace=true`、translations クエリストの `SubscribeApplied` から）が来たら
+  最初に全補正をクリアします。アクティブ言語の補正が変わったかを返し、変化があれば
+  `rebuild_static_view` を起こします。
+- `rebuild_static_view` は `static_base`、現在の `GameText`、上書きから翻訳ビューを
+  再計算し、結果が空でも `catalog_version` を1増やします。
+- グローバル接続が現在の非英語言語の `translation_corrections` 購読を管理します
+  （[リレーエンジン](relay-engine.ja.mdx#global-connection) 参照）。
+
+`translated_view` は `StaticData::localized` でローカライズします: レシピ名（テンプレート）、
+アイテム、cargo、建物、設置物、資源、バフ表示名、バフ取得元名（ある場合）、ステータス名、
+建築名を翻訳します。またローカライズされた設置物グループラベル、スポーングループ
+ラベル、バフグループ／ファミリー表示名も再計算します。`raw_name` と生の
+`placeable_tags` はファミリー／グループキーとフィルタキーの入力になるため翻訳しません。
+グループラベルは参照用ラベルです。
+
+## カタログの Go への受け渡し
+
+- `Hub::catalog()` は現在の `static_view` から `build_catalog` で ABI 向けの `Catalog` を
+  作ります: レシピ、アイテム、cargo、建物、設置物、設置物タグ／段階／成長／最終形／
+  世話状態、スポーン設置物、資源、ステータスと取得元付きバフ、ステータス名、建築、
+  地形変更、バフグループ名、スポーングループラベル、設置物グループラベルのフラットな
+  一覧です。
+- `catalog_version` はパーツ適用と翻訳ビュー再構築のたびに増えます。Go の
+  `bitcraft.Hub.Snapshot` は各ネイティブスナップショットでバージョンを読み、変わって
+  いれば（非ゼロ）ネイティブ `Catalog()` を1回呼び、マップベースの `Static` を
+  [facade.go](../../internal/bitcraft/facade.go) の `buildStatic` で作り直します。次の
+  バージョン変化まで同じ `Static` ポインタを再利用します。
+- Go の `Static` はカタログにユーザー向けの派生を加えます:
+  - バフファミリーのまとめとフィルタ行（`BuffItems`）、カテゴリ／取得元ラベル、代表選択、
+    取得元の重複排除・並べ替え・ツールチップ整形;
+  - スポーンフィルタ項目とラベル（gypsite／mud hole の段階対応、共通接頭辞からの派生
+    グループ名 `SpawnItems`）、廃止／イベントリージョン除外;
+  - 設置物フィルタ項目（`PlaceableItems`。最終形 ID、世話状態、無視／廃止タグ除外、
+    グループ順）;
+  - `RecipeName`、`PlaceableName`、`ConstructionName`、`TerraformActions` などの表示用
+    補助。
+- Go 側の一部フィルタは移植した ID 集合でイベントリージョンの内容を隠します
+  （`internal/bitcraft/buffs.go`、`placeables.go`、`spawns.go`）。ゲームがリージョンを
+  追加／削除したときは Rust のゲーム定数と同期させてください。
+
+## 障害時のまとめ
+
+| 障害 | 挙動 |
+| --- | --- |
+| キャッシュなしで初回取得失敗 | `StaticFailed`、フッターは利用不可、名前は ID にフォールバック、10分マーカー／バックオフで再試行 |
+| 有効なキャッシュありで更新失敗 | キャッシュ／部分ベースが使えるまま残り、古いパーツは保留され後で再試行 |
+| 一部パーツ失敗、他は成功 | 成功パーツはすぐ統合・保存され、失敗パーツは後で再試行 |
+| 静的データ取得中のスキーマデコードエラー | そのデータベースのスキーマキャッシュを無効化・削除し、そのサイクルでは他リージョンを試さない |
+| 静的キャッシュ保存失敗 | ログのみ。メモリ上のベース／ビューは更新済みのまま |
+| CSV 取得／解析失敗 | 古いキャッシュテキストがあれば使用、なければ英語ベースのまま |
+| 無効なゲーム言語 | `en` にフォールバックし CSV を読まない |
+| 未知のバフ／設置物／資源／レシピ ID | 表示補助ごとに ID か空へフォールバックし、静的項目がないものはスキップ |
+
+## 静的データの変更
+
+<a id="changing-static-data"></a>
+
+解析項目を追加・変更するとき:
+
+1. `game.rs`/`static_parse.rs` の `StaticPart` クエリと解析構造体を更新する。キャッシュ
+   の形が変わるなら対象パーツの `version` を上げる。必須項目が変わるなら `has`/`merge`
+   も更新する。
+2. `StaticCacheFile`/`StaticCacheOut` と保存／読込コードにキャッシュ項目を追加し、古い
+   キャッシュの互換性のため `#[serde(default)]` を保つ。
+3. `internal/backend/backend.go` の ABI（`Catalog` と関連構造体）に項目を追加し、ネイティブ
+   バインディングを再生成する（`go tool mygo generate` または `mise run generate`。
+   `rust/src/mygo.rs` は手で編集しない）。`build_catalog` で対応づける。
+4. Go の `buildStatic` に対応項目を追加し、表示・フィルタ補助を必要に応じて追加する。
+5. 契約が変わるならこのドキュメントを更新し、Rust/Go のテストを足す
+   （`static_parse.rs`、`translate.rs`、`game.rs`、`internal/bitcraft/*_test.go` の
+   既存の解析／カタログ／キャッシュテスト参照）。
+
+## ソースマップ
+
+| 対象 | コード |
+| --- | --- |
+| パーツ定義、解析、キャッシュ、カタログ生成 | [static_parse.rs](../../internal/backend/rust/src/static_parse.rs) |
+| ゲームデータ構造、バフ／設置物／スポーンの派生、パーサー | [game.rs](../../internal/backend/rust/src/game.rs) |
+| ローカライズ CSV 解析、補正、キャッシュ | [translate.rs](../../internal/backend/rust/src/translate.rs) |
+| 静的更新ループ、言語切替、ビュー、カタログバージョン | [hub.rs](../../internal/backend/rust/src/hub.rs) |
+| Go カタログ変換と表示補助 | [facade.go](../../internal/bitcraft/facade.go)、[static.go](../../internal/bitcraft/static.go)、[buffs.go](../../internal/bitcraft/buffs.go)、[placeables.go](../../internal/bitcraft/placeables.go)、[spawns.go](../../internal/bitcraft/spawns.go) |
+| ネイティブカタログ ABI | [backend.go](../../internal/backend/backend.go) |

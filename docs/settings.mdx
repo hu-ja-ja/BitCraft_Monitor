@@ -1,0 +1,365 @@
+# Settings, Filters, and Persistence
+
+import { Aside } from '@astrojs/starlight/components';
+
+This page explains what each setting in the Settings window does, its default
+value, how per-account settings work, and where settings are stored or reset.
+
+For when notifications fire, read [Notification Reference](notifications.mdx).
+For what appears on screen, read [Display and Window Reference](display.mdx).
+
+## Opening Settings
+
+- Click the gear button in the overlay header.
+- Right-click the tray icon and choose "Settings...".
+- When no accounts are tracked yet, Settings opens automatically on startup.
+
+Settings has four tabs:
+
+| Tab | Contents |
+| --- | --- |
+| Accounts | Add, remove, and reorder players; window key; per-account settings |
+| Notifications | Notification kinds and thresholds, filters, suppression, click action |
+| Appearance | Overlay and history appearance, card contents, language |
+| About | Connection status, version, updates, licenses |
+
+## Common Tasks
+
+| Goal | Setting |
+| --- | --- |
+| Add a player | Accounts → Add player |
+| Reorder accounts | Accounts → drag the handle on the left of a row |
+| Focus the game when clicking a notification (or stop it) | Notifications → Click action |
+| Stop noisy buff or spawn notifications | Notifications → Notification filters |
+| Stop notifications repeating back to back | Notifications → Notification frequency → Suppression time |
+| Stop repeated idle reminders | Notifications → Notification frequency → turn off Snooze reminders while idle |
+| Show HP on cards | Appearance → Player card → Show HP |
+| Hide offline players | Appearance → Panel → Hide offline players |
+| Translate game names | Appearance → Language → Game data language |
+| Give one account different settings | Accounts → that account's "Notifications & display" → "Use custom settings for this account" |
+| Reset everything | See [Resetting settings](#reset) |
+
+## Accounts Tab
+
+### Registered Accounts
+
+- Each row shows an online dot, player name, custom-settings badge, region, and a
+  remove button.
+- Drag the handle on the left to reorder accounts in the overlay.
+- Remove asks for confirmation first. Removing an account also deletes its
+  custom settings, notification history, badges, passive-craft window, and
+  window key.
+- Open "Notifications & display" on a row to edit that account's custom
+  settings.
+
+### Add Player
+
+- Search by player name with at least two characters.
+- Results show player name, region, and online state.
+- "Add" tracks the player. Already tracked players show "Added" and cannot be
+  added twice.
+- Searches are limited to one per second to avoid hammering the relay.
+
+### Window Key
+
+The window key helps the app find the right game window when you click a
+notification. Usually you can leave it empty.
+
+- You can enter a Windows username (for example `Owner`), a bitcraft-preview
+  native instance name (for example `bitcraft1`), or a Sandboxie sandbox name
+  (for example `MyBox`).
+- Press Enter to save. Empty means automatic matching.
+- Use it when multiple game windows run under the same Windows user or automatic
+  matching picks the wrong window.
+
+## Notifications Tab
+
+### Notification Events
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| Satiation low | On | Notify below the share; default threshold 10% |
+| Stamina full | On | Notify when full; default minimum use 0% |
+| HP decreased | On | Notify on a drop; default minimum loss 0% |
+| Action finished | On | Crafting, building, terraforming, or gathering finished |
+| Passive crafts finished | On | A passive craft completed |
+| Travel finished | On | Travel ended |
+| Idle | Off | No activity for the set time; default idle time 30 seconds |
+| Buffs ended | Off | A buff expired |
+| Spawn alerts | Off | An extraction spawn appeared |
+| Finished, expired or changed | Off | Placeable growth, expiry, or animal care |
+
+- Percentages are whole numbers from 0 to 100. Non-numeric text is rejected.
+- Idle time is 1–86400 seconds; suppression time is 0–86400 seconds.
+- Buffs, spawns, and placeables each have a shared notification filter.
+
+### Notification Filters
+
+Notification filters are shared by all accounts and choose which buffs, spawns,
+and placeables stay silent. See
+[Notification Reference § Notification Filters](notifications.mdx#shared-filters).
+
+| Filter | Silenced by default |
+| --- | --- |
+| Buff filter | Gathering and crafting, combat, debuffs, other (food and drinks, potions, and elixirs alert) |
+| Spawn filter | Tree Stash, Tree Seed |
+| Placeable filter | Farmed Crop, Plantable Tree, Fishing Net, Fishing Trap, Sift, Scholar's Surveyor, Starlight Tailoring |
+
+- "Open" opens the filter window with search, click-to-toggle rows, and group
+  "Alert all" / "Silence all" buttons.
+- Search text resets when the filter window closes.
+- Filter settings for game-data groups not loaded yet are preserved.
+
+### Notification Frequency
+
+- **Snooze reminders while idle:** repeats every 30 seconds, up to 10 times, while
+  the same idle spell continues. Off by default. Activity stops reminders, and
+  only the first notification enters history.
+- **Suppression time:** the same notification is hidden if it repeats within this
+  many seconds. Default 15 seconds; 0 disables suppression; maximum 86400
+  seconds. Suppressed notifications create no history or badge.
+
+### Click Action
+
+- **Click notification to focus the game window:** when on, clicking a toast
+  brings the matching game window to the front. If no window matches, or the
+  option is off, the overlay is shown. On by default.
+- **Test notification:** checks that Windows notifications work. Tests do not
+  enter history or badges.
+
+## Appearance Tab
+
+### Overlay
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| Panel opacity | 80% | Range 35–100% |
+| Always on top | On | Applies to overlay, history, and passive-craft windows |
+| Click-through lock | Off | Locked: clicks pass to the game except the unlock button |
+| Reset position | — | Moves the overlay back to the top-right starting position |
+
+### Notification History
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| History window opacity | 80% | Range 35–100% |
+| Stack from bottom | On | On: newest at the bottom; off: newest at the top |
+| Open on startup | Off | Open the history window when the app starts |
+
+### Player Card
+
+These are the defaults for accounts without custom settings.
+
+| Setting | Default |
+| --- | --- |
+| Show notification badges on player cards | On |
+| Show satiation | On |
+| Show HP | Off |
+| Show current action | On |
+| Show passive crafts | On |
+| Show placeables | On |
+
+### Panel
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| Hide offline players | Off | Hides accounts known to be offline; connecting accounts stay visible |
+| Show relay ping | Off | Shows response time in the header; while shown, checks run more often |
+
+### Language
+
+- **Language:** UI language (System, English, or Japanese).
+- **Game data language:** language for names of items, recipes, buildings,
+  buffs, and similar game content. Default English. This does not change UI
+  button text.
+
+## About Tab
+
+- Relay connection state (Connected / Connecting / Disconnected).
+- Game data state (Ready / Loading / Unavailable).
+- App version, Check for Updates, and Licenses.
+
+## Per-Account Settings
+
+<a id="per-account-settings"></a>
+
+In the Accounts tab, open "Notifications & display" for an account and turn on
+"Use custom settings for this account" to give it its own settings.
+
+### Per-Account Options
+
+- Notification switches and thresholds (satiation, stamina, HP, action
+  finished, passive crafts, travel finished, idle, snooze, buffs ended, spawn
+  alerts, placeables finished).
+- Player card items (notification badges, satiation, HP, current action,
+  passive crafts, placeables).
+- Whether the account appears in notification history.
+
+### Always Shared
+
+- Notification filters (buffs, spawns, placeables).
+- Suppression time.
+- Notification click action.
+
+### Behavior
+
+- Turning custom settings on copies the current global values.
+- Turning it off removes the account's custom settings and returns to global
+  values.
+- Changing global settings does not affect accounts using custom settings.
+- Accounts without custom settings follow global changes immediately.
+- Removing an account deletes its custom settings too.
+
+## Reducing Notifications and Data Traffic
+
+<a id="fetch-narrowing"></a>
+
+The app avoids fetching data that no display or notification needs. If both "Show
+HP" and "HP decreased" are off for all accounts, HP data is no longer fetched.
+The full mapping:
+
+| When these settings are off | Data no longer fetched |
+| --- | --- |
+| HP display and HP notification off | HP values |
+| Satiation display and satiation notification off | Satiation values |
+| Current action display and action notification off | Extra data for current action targets and progress |
+| Passive craft display and passive notification off | Passive crafts plus their building and city data |
+| Placeables display, placeable notification, and spawn alerts all off | Owned placeable data |
+| Spawn alerts off | Extraction spawn lists |
+
+- If any account uses custom settings and still uses a feature, the data is
+  fetched.
+- Enabling spawn alerts also fetches the placeable data needed to classify
+  spawns.
+- Turning off HP or satiation fetching clears that notification's alert state.
+
+---
+
+## Advanced Details
+
+<a id="reset"></a>
+
+### Settings File Locations
+
+- Settings: `%APPDATA%\BitCraft Monitor\config.json`
+- Cache: `%LOCALAPPDATA%\BitCraft Monitor`
+- Logs: `%APPDATA%\BitCraft Monitor\logs\monitor.log`
+
+Settings are stored as JSON. Writes go to a temporary file first and then replace
+the real file, so a crash during writing is less likely to corrupt it.
+
+### Resetting Settings
+
+<Aside type="caution" title="Reset everything">
+To reset accounts and all settings, quit the app and delete
+`%APPDATA%\BitCraft Monitor\config.json`. This cannot be undone.
+</Aside>
+
+- **Recover a corrupt config:** if loading fails, the app renames the original
+  file to `config.json.bak` and starts with defaults. The `.bak` file is not read
+  automatically; copy values back manually if needed.
+- **Delete caches only:** delete `%LOCALAPPDATA%\BitCraft Monitor`. Accounts and
+  settings stay; game data, translations, and similar caches are refetched.
+- MyGo separately stores window positions and some UI-language state.
+
+### Config Fields
+
+Top-level fields:
+
+| Field | Meaning | Default |
+| --- | --- | --- |
+| `version` | Config format version | `7` |
+| `accounts` | Tracked account list | empty |
+| `notifications` | Global notification settings and shared filters | below |
+| `panel` | Overlay, card, and history settings | below |
+| `account_prefs` | Per-account settings (only accounts using them) | absent |
+| `locale` | UI language; empty means System | `""` |
+| `game_locale` | Game data language | `"en"` |
+
+Fields in each `accounts` entry:
+
+| Field | Meaning |
+| --- | --- |
+| `entity_id` | Player entity ID |
+| `username` | Player name |
+| `region` | Current region |
+| `asset_regions` | Regions kept under watch for passive crafts or placeables |
+| `window_key` | Manual window key for notification clicks |
+
+Fields in `notifications`:
+
+| JSON | UI label | Default |
+| --- | --- | --- |
+| `stamina` / `stamina_min_use` | Stamina full / Min use | `true` / `0` |
+| `health` / `health_min_loss` | HP decreased / Min loss | `true` / `0` |
+| `satiation` / `satiation_threshold` | Satiation low / Threshold | `true` / `10` |
+| `passive` | Passive crafts finished | `true` |
+| `placeable` | Finished, expired or changed | `false` |
+| `active` | Action finished | `true` |
+| `travel` | Travel finished | `true` |
+| `buffs` | Buffs ended | `false` |
+| `idle` / `idle_seconds` / `idle_snooze` | Idle / Idle time / Snooze reminders | `false` / `30` / `false` |
+| `spawns` | Spawn alerts | `false` |
+| `notify_cooldown_seconds` | Suppression time | `15` |
+| `silenced_buffs` | Buff filter (silenced keys) | `["category:work","category:combat","category:debuff","category:other"]` |
+| `silenced_spawns` | Spawn filter | `["group:Tree Stash","group:Tree Seed"]` |
+| `silenced_placeables` | Placeable filter | groups after Tameable Animal |
+| `focus_game` | Click notification to focus the game window | `true` |
+
+Fields in `panel`:
+
+| JSON | UI label | Default |
+| --- | --- | --- |
+| `opacity` | Panel opacity | `0.8` |
+| `always_on_top` | Always on top | `true` |
+| `locked` | Click-through lock | `false` |
+| `positioned` | Initial position applied (internal) | `false` |
+| `health` | Show HP | `false` |
+| `satiation` | Show satiation | `true` |
+| `hide_offline` | Hide offline players | `false` |
+| `ping` | Show relay ping | `false` |
+| `show_current` | Show current action | `true` |
+| `show_passive` | Show passive crafts | `true` |
+| `show_placeables` | Show placeables | `true` |
+| `show_notify_badges` | Show notification badges on player cards | `true` |
+| `history_opacity` | History window opacity | `0.8` |
+| `history_bottom_up` | Stack from bottom | `true` |
+| `history_open_on_start` | Open on startup | `false` |
+
+Each account in `account_prefs` has `notifications` (same fields as global except
+suppression, filters, and click action), `display`, and `show_history`. Only
+accounts present in this map use custom settings.
+
+### Filter Key Formats
+
+- Buffs: individual `buff:<category>:<slug>`, category `category:<category>`.
+  Level, tier, and numbered variants fold into one family key.
+- Spawns: individual `placeable:<id>`, `resource:<id>`, `building:<id>`; group
+  `group:<group name>`.
+- Placeables: individual `placeable:<id>`; group `group:<tag>`.
+
+Lists store silenced keys. Silencing a whole group stores one group key; partial
+silencing stores individual item keys. An explicitly saved empty list stays empty
+across restarts.
+
+### Load-Time Normalization and Migrations
+
+<a id="load-time-normalization-and-migrations"></a>
+
+When loading config:
+
+1. Fields missing from the file take their current default values.
+2. These values are clamped automatically:
+   - invalid UI language → System (empty);
+   - invalid game data language → `en`;
+   - panel and history opacity → 35–100%;
+   - satiation threshold, stamina minimum use, HP minimum loss → rounded to
+     0–100%;
+   - idle time → 1–86400 seconds;
+   - suppression time → 0–86400 seconds.
+3. Older config versions receive one-time fills (current version is 7):
+   - default fills for history opacity, history order, and suppression time;
+   - placeable notifications reset to off (the old default used to be on);
+   - old per-account settings receive satiation, idle time, and history
+     visibility defaults.
+4. The config is saved with the current version number.

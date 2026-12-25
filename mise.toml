@@ -1,6 +1,8 @@
 [tools]
 go = "1.27.5"
 mr-boxington = "2.5.1"
+node = "26.14.0"
+pnpm = "12.14.0"
 rust = { version = "1.100.1", targets = ["x86_64-pc-windows-msvc"], components = ["clippy", "rustfmt", "rust-src"], mr_boxington = true }
 
 [tasks.dev]
@@ -49,3 +51,23 @@ run = [
 [tasks.generate]
 description = "Generate mygo bindings and locales"
 run = "go tool mygo generate"
+
+[tasks."docs:install"]
+description = "Install docs site dependencies"
+run = "pnpm --dir site install --frozen-lockfile"
+
+[tasks."docs:sync"]
+description = "Generate docs site content from docs"
+run = "pnpm --dir site run sync"
+
+[tasks."docs:dev"]
+description = "Run the docs site locally"
+run = "pnpm --dir site run dev"
+
+[tasks."docs:build"]
+description = "Build the docs site"
+run = "pnpm --dir site run build"
+
+[tasks."docs:preview"]
+description = "Preview the built docs site"
+run = "pnpm --dir site run preview"

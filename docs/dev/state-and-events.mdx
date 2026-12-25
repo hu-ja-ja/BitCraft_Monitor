@@ -1,0 +1,607 @@
+---
+tableOfContents:
+  minHeadingLevel: 2
+  maxHeadingLevel: 2
+---
+
+# State Derivation, Idle Detection, and Event Internals
+
+This is a developer deep-dive into how the Rust backend turns subscribed relay
+rows into account views and notification candidates, and how the Go side
+derives the remaining snapshot-based candidates. The user-visible rules are in
+[Notifications](../notifications.mdx); the architectural boundaries are in
+[ARCHITECTURE.md](../../ARCHITECTURE.md); relay query planning is in
+[Relay Engine](relay-engine.mdx).
+
+Source of truth for most rules here: [store.rs](../../internal/backend/rust/src/store.rs),
+[derive.rs](../../internal/backend/rust/src/derive.rs),
+[model.rs](../../internal/backend/rust/src/model.rs), and
+[notify.go](../../notify.go). Tests next to those files encode the edge cases;
+keep them passing when changing these rules.
+
+## Row Memory and Batch Application
+
+Each region owns one `Store` (main region plus per-asset-region stores for
+passive crafts/growable placeables). A `Store` keeps:
+
+- `tables`: current rows by table name and numeric row key;
+- `craft_project`: account → current `progressive_action_state` entity ID;
+- `last_craft`: account → last craft building/recipe and timestamp;
+- `completed`: completed project/building site ID → completion time (kept for
+  one hour);
+- `stamina_low`: account → lowest stamina in the current non-full cycle;
+- `sticky`: account → last unpaused work row, mobile position snapshot, and
+  resolved craft project;
+- `last_active`, `last_stamina_change`, `last_health_change`: idle anchors in
+  server-adjusted microseconds.
+
+Row keys are table-specific (`value.rs: row_key`): `player_action_state` uses
+`auto_id`, `placeable_growth_timer` uses `scheduled_id`, and other tables use
+`entity_id`. Query-level ownership uses string keys (`query.rs:
+row_key_string`) with special cases for `user_region_state` (identity),
+`player_action_state` (`auto_id`), and `placeable_growth_timer` (`scheduled_id`).
+
+Both batch entry points stamp the batch with the **server-adjusted time** when
+the caller did not supply one (`now_micros` fallback):
+
+- **`Store::replace_with`** is the initial snapshot path (also used by tests).
+  It rebuilds the table map from inserts, then runs
+  `apply_idle_snapshot_locked` against the old/new tables, then replaces the
+  tables and runs `apply_sticky_snapshot_locked` using the previous craft
+  project associations. `craft_event` rows are skipped as cached state. It
+  does **not** call `detect_events`/`detect_spawns`; the initial snapshot
+  establishes state rather than replaying a burst of notifications.
+- **`Store::apply_with`** is the live delta path. For each table update it
+  computes before/after `Change`s, handles `craft_event` rows separately, then
+  calls `note_craft`, `note_craft_project`, `apply_sticky_changes_locked`, and
+  `note_idle_activity_locked`. Live deltas after the initial snapshot feed
+  event detection. Query-set replacement/removal snapshots after sync also use
+  `apply_with` but do not run event detection.
+
+`craft_event` handling: table events (or inserts when events are empty) are
+passed to `note_craft_event`, which records `actor_entity_id → target_entity_id`
+in `craft_project` when both exist and target is non-zero.
+
+### Craft project association
+
+`note_craft` runs on every `player_action_state` change: if either the after or
+before row is a craft action with building target and recipe, it stores
+`last_craft[account] = {building, recipe, at}`. Entries older than the 2-minute
+window are ignored by later queries/attribution.
+
+`note_craft_project` runs after all changes in a batch: if there are
+`progressive_action_state` changes and craft `player_action_state` changes in
+the same batch, and exactly one progressive project matches the building and
+recipe, it maps the account to that project. Live `craft_event` rows also map
+actors to targets.
+
+When resolving a craft project in a view or event:
+
+1. Use the account's stored `craft_project` if its row still matches
+   building/recipe.
+2. Otherwise search all `progressive_action_state` rows matching building/recipe.
+   A row owned by the account wins immediately; otherwise the row with the
+   latest `lock_expiration` timestamp is chosen. If an explicit project ID was
+   passed (sticky work), that row is checked first and must match.
+
+### Sticky work
+
+Sticky work keeps a last work action visible after it stops, until its target
+is finished/removed or the character moves/offline. Work actions are
+`ACTION_EXTRACT` (4), `ACTION_BUILD` (7), `ACTION_TERRAFORM` (12), and
+`ACTION_CRAFT` (20). A work row is paused when `client_cancel` is true or
+`last_action_result` enum tag is 3.
+
+- On `player_action_state` changes for an account, the base action layer is
+  preferred (layer 0, else the upper body row). If it is an unpaused work row,
+  it becomes the account's sticky work, capturing the current mobile position
+  and resolving the craft project for craft actions. A paused work row or a
+  missing action row does not replace existing sticky work.
+- Position tolerance: `MOVE_TOLERANCE = 500.0` units; a dimension change
+  between two non-zero dimensions also counts as movement. Movement or deletion
+  of `mobile_entity_state` removes sticky work. A `player_state` deletion or
+  `signed_in=false` removes it; switching accounts/regions out of a store's live
+  set also drops it.
+- The sticky target is removed if it disappears from the corresponding current
+  table (resource health/state for extract, project site for build/terraform
+  progress for terraform, progressive action project for craft) and is no
+  longer present after the batch. Craft sticky also re-syncs its project ID if
+  the account's associated project now matches.
+- Initial snapshot processing rechecks movement from the previous position (if
+  known), updates an unknown saved position, removes offline sticky work, and
+  revalidates craft project rows. If an old craft project no longer exists,
+  its sticky work is dropped.
+- Completion events clear sticky work (`Store::clear_sticky`), except when the
+  account already has a new unpaused work row. `Hub::snapshot` also calls
+  `clear_finished_sticky` for each account's main store once per frame, which
+  clears stale sticky state when the action target is finished or gone.
+
+### Idle activity memory
+
+See [Idle time](#idle-time) below for the full rule set. The store-side writes
+are:
+
+- **Initial snapshot (`apply_idle_snapshot_locked`)** iterates over all IDs
+  present in idle maps or old/new `player_state`:
+  - If the new `player_state` is absent or not signed in, all three idle maps
+    for that account are removed.
+  - If there is no previous `last_active`, the old state was not signed in, or
+    either recovery map is missing, all three anchors are set to the snapshot
+    time (`at`).
+  - Otherwise, if `mobile_entity_state` differs at all or
+    `player_action_state` rows differ per layer, `last_active = at`.
+  - If health crossed from `<= 0` to `> 0`, `last_active = at`; otherwise a
+    changed health row with an active health-effect buff sets
+    `last_health_change = at`.
+  - A changed stamina row with an active stamina-effect buff sets
+    `last_stamina_change = at`.
+  - The account's old buff state is not considered; the new buff row and the
+    snapshot time decide whether a buff is active.
+- **Live delta (`note_idle_activity_locked`)** ignores changes where before ==
+  after:
+  - `mobile_entity_state` change → `last_active = at`;
+  - `player_action_state` insert/update/delete → `last_active = at` for the
+    account ID in the after (or before) row;
+  - `player_state` insert/delete or `signed_in` change → `last_active = at`;
+  - `stamina_state` change while the account has an active stamina-effect buff
+    → `last_stamina_change = at`;
+  - `health_state` change: revival (`<= 0` → `> 0`) sets `last_active = at`;
+    otherwise if a health-effect buff is active, sets `last_health_change = at`.
+  - Anchors only move forward (`max(existing, at)`).
+- **Buff activity check** (`has_active_effect_buff`): requires static data, an
+  `active_buff_state` row, and at least one active buff entry (start timestamp
+  > 0, end time missing/negative or `now < end`) whose static `BuffStats` include
+  a configured stat type. `STAMINA_BUFF_STATS = [1, 3, 48]`,
+  `HEALTH_BUFF_STATS = [0, 2, 47]`.
+- **Clock rebase (`Store::rebase_idle(at)`)**: when the hub clock offset
+  changes, all values in the three idle maps are set to the new server `now`.
+  This avoids a jump creating a false long idle period; it also restarts the
+  current idle countdown for all accounts.
+- **Reconnect**: region disconnect marks `stamina_stale`; the next initial
+  snapshot clears `stamina_low` after replacement (and idle snapshot logic above
+  handles signed-out or missing state). The region store itself is retained.
+
+## Account View Derivation
+
+`build_account_view` produces a fresh view per account per snapshot. It uses
+the **main region store** for vitals, current action, buffs, travel, death, and
+idle; passive crafts and placeables merge the main store plus all asset-region
+stores. If no store exists, it returns a default view with only identity/region
+fields.
+
+### Presence, vitals, and maxima
+
+- `has_data` is true if `player_state` exists or any of `stamina_state`,
+  `satiation_state`, `health_state`, `character_stats_state`, or
+  `mobile_entity_state` exists for the account.
+- `online` is `player_state.signed_in == true`; if `player_state` is absent it
+  remains false even when other rows exist.
+- `connected` is filled by `Hub::snapshot` from the main region's live flag (not
+  the asset-region stores). The account is only `connected` when its main
+  region connection is live.
+- Vitals read `stamina` from `stamina_state`, `satiation` from
+  `satiation_state`, and `health` from `health_state` (default 0).
+- Maxima come from `character_stats_state.values`: index 0 = max health,
+  index 1 = max stamina, index 51 = max satiation (`MAX_SATIATION_STAT = 51`).
+
+### Travel and movement
+
+- `travel_state` looks at `player_action_state` rows with
+  `ACTION_PLAYER_MOVE` (22) or `ACTION_DEPLOYABLE_MOVE` (23). Deployable
+  movement counts only when `mounting_state.deployable_slot == 0`. Base layer
+  (0) wins if present; otherwise the last scanned movement row.
+- End time is `start_time + duration` (milliseconds → microseconds). A travel
+  record is returned only while `now <= end + TRAVEL_GRACE_MS` where
+  `TRAVEL_GRACE_MS = 3000`; it contains `walking: true` and `ends_at_micros`.
+  This 3-second visibility grace is separate from Go's 2-second arrival
+  notification grace.
+
+### Death, stun, and knocked out
+
+A death action row (`action_type == ACTION_DEATH`, 17) determines death state:
+
+| Condition | Stunned | Knocked out | Idle effect |
+| --- | --- | --- | --- |
+| Death row with no usable end (`action_end_ms` missing, `duration < 0`) | false | true | suppressed (`IdleSince = 0`) |
+| Death row with end in the future (`now < end`) | true | false | suppressed |
+| Death row with end passed (`now >= end`) | false | true | idle clock counted from `end` |
+| No death row, health `<= 0` | false | false | suppressed |
+| Otherwise | false | false | normal |
+
+`action_end_ms` requires a `start_time` and a non-negative `duration`, so
+negative/absent durations fall into the suppressed branch. Attack status is
+independent: any attack action row makes `attacking = true`.
+
+### Current action and paused sticky work
+
+`current_action` resolves the displayed job:
+
+1. If attacking, return nothing.
+2. Read the selected action row (base layer preferred). If it is an unpaused
+   work action, resolve it as an active action. If it is any other non-`NONE`
+   action, return nothing.
+3. Otherwise fall back to sticky work. If there is none or it cannot resolve,
+   return nothing. If the sticky target is finished, return nothing (the hub
+   clears it on the next snapshot). Otherwise return the resolved action with
+   `Paused = true`.
+
+Resolution per action type:
+
+- **Extract:** target ID required; progress = `resource_health_state[target].health`;
+  name and max health come from `resource_state[target].resource_id` via static
+  resource data (empty/missing if unavailable).
+- **Build:** target ID required; recipe comes from the action row's optional
+  `recipe_id`, falling back to `project_site_state[target].construction_recipe_id`;
+  progress = site `progress`; name/max from static construction data when
+  found. Progress max is the construction recipe's action count.
+- **Terraform:** target and `recipe_id` (height difference) from the action row;
+  max = static terraform action count for that difference; progress =
+  `terraform_progress_state[target].progress` clamped at 0 below.
+- **Craft:** recipe ID and optional target from the action row; name from static
+  recipe; project resolution as described above; progress/max are project
+  `progress` and `recipe.actions * craft_count` when both actions and count are
+  positive. If no project is found, only the recipe name/target are shown.
+- Other action types do not resolve to `CurrentAction`; Go renders a status
+  line instead where applicable.
+
+`sticky_action_finished` rules: extract finishes when target health `<= 0`
+(missing resource health row does not finish it); build finishes when project
+site progress reaches construction actions (missing recipe/site does not);
+craft finishes when project progress reaches `recipe.actions * craft_count`
+(missing project/recipe/count does not); terraform finishes when its action row
+has no target. Missing targets count as finished.
+
+### Passive crafts
+
+For each store and each `passive_craft_state` row owned by the account:
+
+- Status enum: `0` queued, `1` processing, `2` complete.
+- Processing rows get ETA from row `timestamp` + static recipe `time` seconds;
+  remaining is `(eta - now)` in ms.
+- Building name comes from the row's building entity → `building_state` →
+  `building_description_id` → static building name.
+- City comes from the craft building's `claim_entity_id` → `claim_state.name`;
+  city ID is 0 when the building is unknown or unclaimed. Each entry also
+  carries the store region.
+- Entries are merged by `(city_id, recipe_id, status)`: counts add, and the
+  entry with the larger remaining time (the latest ETA) is kept.
+- Sort order: resolved city names first (`city_id != 0 && city != ""`), then
+  claim ID without a name, then outside-city (`city_id == 0`); within those,
+  city name, city ID, status, ETA (processing only), then recipe name.
+
+The Go card preview further merges across statuses for the same city and recipe
+(counts add, keep the longest remaining); the list window keeps status rows
+separate. Both use the same city label fallbacks (`City <id>`, `Outside city`,
+region suffix).
+
+### Placeables
+
+For each store, index `placeable_growth_timer` rows by entity ID, then scan
+`placeable_state` owned by the account. A placeable is included only when it has
+a matching timer with a usable fixed-time `ScheduleAt` (`scheduled_at` variant
+1; repeating intervals are ignored). Remaining time is `(scheduled_at - now)/1000`
+and may be negative. Entries merge by descriptor ID across stores: counts add,
+and the entry with the largest remaining time is kept. Sort by remaining time,
+then name. Name comes from static placeable data (empty until loaded).
+
+### Active buffs
+
+From `active_buff_state` entries (`buff_id`, start timestamp, duration, optional
+values):
+
+- Entries with missing/zero start time are ignored (inactive placeholders).
+- Buff ID 11 (Carrying Cargo) is skipped. Unknown static buff descriptions,
+  empty names, and unknown static data are skipped.
+- Expiry = start seconds × 1e6 + duration seconds × 1e6. A negative duration is
+  persistent (no expiry). Timed buffs with `now >= end` are omitted; remaining
+  time is `(end - now)/1000`.
+- Stats come from static buff stats; an active entry's `values[i]` overrides the
+  static value when present. Stats with an empty static stat name are skipped.
+  Category uses static category if present, otherwise `classify_buff`; family
+  key uses `buff_family_key` (`buff:<category>:<slug>`, fallback `buff:<id>`).
+- Ordering: beneficial first, timed before persistent, shorter remaining time
+  first, then name ascending.
+
+Static buff data updates rebuild the stored static view; buff badges/history
+follow the current game-data language.
+
+## Idle Time
+
+### Rust: computing `IdleSince`
+
+`idle_since` returns 0 in these cases: account offline, death suppression, or no
+valid activity anchor. Knocked out returns `min(knocked_out_since, now)` (clamped
+to now if in the future). Normally:
+
+1. If there is a current **unpaused** action, travel walking, or attacking,
+   `IdleSince = 0`. (Paused sticky work does not count as working, but it also
+   has no active server action row in the active-action check.)
+2. `has_active_action` walks the account's action rows:
+   - skip `ACTION_NONE` and `ACTION_DEATH`;
+   - for movement actions, active if the leg end exists and
+     `now <= end + 3 s`; otherwise skip it;
+   - skip paused work rows (`client_cancel` or `last_action_result == 3`);
+   - any other remaining action row means active.
+3. Require a non-zero `last_active` anchor.
+4. Take the maximum of `last_active`, `last_stamina_change`,
+   `last_health_change`, and `last_move_end` (the latest end time over all
+   current movement action rows).
+5. If that maximum is in the future, clamp the result to `now`.
+
+In short: activity anchors + death rules determine the start, while current
+work/travel/attack/active rows temporarily hide the idle clock by returning 0
+instead of moving the anchor.
+
+### Go: threshold, re-arm, and snooze
+
+`notifyIdleAccounts` runs on every one-second snapshot and passes
+`snap.Accounts` and `snap.Now` (server-adjusted) to `idleDue`, with per-account
+prefs from the config. The state map is keyed by account ID and stores:
+
+```go title="notify.go"
+type idleAlert struct {
+    since   time.Time // the IdleSince spell this state belongs to
+    next    time.Time // next snooze reminder, zero if none scheduled
+    repeats int       // snooze reminders already sent for this spell
+}
+```
+
+Rules in `idleDue`:
+
+- No data, offline, or zero `IdleSince` → remove the account state.
+- Prefs disabled or `Seconds <= 0` → remove state (so enabling later starts
+  fresh).
+- State whose `since` differs from the current `IdleSince` → remove it (a new
+  idle spell starts fresh).
+- Disconnected accounts are skipped after that validation: state and the
+  scheduled `next` time are kept, no repeats are counted, and no notification
+  fires. Because `next` is not rebased, a reminder whose time has passed while
+  disconnected fires on the first connected tick; its next time is then set to
+  `now + 30s`.
+- First alert: if `now - IdleSince >= Seconds`, create state with
+  `since = IdleSince`; if snooze is on, `next = now + 30s`; return a non-repeat
+  notification.
+- Existing alert:
+  - Snooze off: clear `next`, no repeat.
+  - Snooze on and `next` is zero: if `repeats < 10`, schedule `next = now + 30s`
+    (this covers re-enabling snooze after it was turned off without resetting
+    repeats).
+  - Before `next`: wait.
+  - At/after `next`: if `repeats >= 10`, clear `next` and stop; otherwise
+    increment `repeats`. When the 10th reminder is sent, `next` is cleared (no
+    more reminders); earlier reminders schedule `next = now + 30s`.
+- Any alert in the map whose account was not eligible this tick is removed.
+- `notifyIdleAccounts` calls `notifyAt` with `record = !Repeat` and wall-clock
+  `time.Now()`. Repeats therefore skip badge/history but still use the shared
+  cooldown under `bc/idle/<account>`; the first notification records history
+  and badge. The first notification's history timestamp and cooldown time are
+  local clock at acceptance, while threshold checks use server-adjusted
+  snapshot time.
+
+Constants: `idleSnoozeInterval = 30s`, `idleSnoozeLimit = 10`.
+
+## Event Detection
+
+`detect_events` runs in the region task **after** `store.apply_with` on a live
+delta and only when the region is synced (not on initial snapshots and not on
+query-set replacement snapshots). It receives the batch changes, a mutable
+store, static data, tracked account IDs, and server-adjusted `now`. Most
+candidates are only emitted for tracked accounts. Multiple candidates are
+coalesced in Maps/Sets where noted.
+
+`detect_spawns` runs before event detection on the same live delta changes. See
+[Spawn detection](#spawn-detection).
+
+### Candidate summary
+
+| Event kind | Trigger | Attribution | Suppression / coalescing |
+| --- | --- | --- | --- |
+| `StaminaFull` | `stamina_state` tracked row with before and after present; refill crossing to full | table row key | Low-water mark cycle; no event on snapshot replace |
+| `SatiationChanged` | tracked `satiation_state` before/after present, value changed, max > 0 | row key | Value diff only |
+| `HealthChanged` | tracked `health_state` before/after present, value changed, max > 0 | row key | `loss = before - after` |
+| `PassiveDone` | tracked `passive_craft_state` enters `Complete` | `owner_entity_id` | Coalesced per (owner, recipe); skipped while another row for that owner+recipe is queued/processing |
+| `PlaceableGrown` | deletion of `placeable_state` or `placeable_growth_timer` whose timer time has passed | owner of placeable row | Dedup per placeable entity; outcome descriptor remap; coalesced per (owner, outcome id) |
+| `CraftDone` | `progressive_action_state` reaches `recipe.actions * craft_count` | owner plus project workers | Delete/re-complete within 1 hour suppressed; one per account per completion |
+| `BuildDone` | `project_site_state` reaches `construction.actions` | accounts with matching build action | Delete/re-complete within 1 hour suppressed |
+| `TerraformDone` | terraform transition completes a stage | accounts with matching terraform action | Specific before/after predicate below |
+| `GatherDone` | resource health drops from positive to zero/deleted | extractor targeting the node | Skipped when no tracked extractor is found |
+| `EventSpawn` | newly inserted spawn row | owner/extractor | See spawn section |
+
+### Stamina refill cycle
+
+`Store::stamina_refill` tracks the lowest stamina since the last full bar:
+
+- If `before < max && after >= max`: the bar became full. `low` is the stored
+  low mark if it is `<= before` (otherwise `before`), the low mark is cleared,
+  and `used = max - low` is returned with `full = true`.
+- If `after >= max`: clear the low mark (no event).
+- If `before >= max`: start a new cycle with `low = after` (leaving full).
+- Otherwise keep the lower of the stored mark (or `before` when no useful mark
+  exists) and `after`.
+- On a new region connection after a disconnect, `stamina_low` is cleared so a
+  stale pre-outage value is not counted as use; measurement starts from the
+  first observed change after the reconnect snapshot.
+
+The candidate's `Value` is the new stamina and `Max` is max stamina. Go applies
+`stamina_min_use` to `used/max`.
+
+### Passive craft candidate
+
+- Only `after` rows with status `Complete` are considered; if `before` was
+  already `Complete`, nothing is emitted.
+- Coalesced per `(owner, recipe)` within a batch. Building name/description are
+  captured from the building state/static data for the notification body.
+- After collecting candidates, for each one: if the store has any row for that
+  owner and recipe in `Queued` or `Processing`, drop the candidate. Otherwise
+  emit with `count = completed row count for that owner+recipe` (minimum 1).
+
+### Placeable growth candidate
+
+- Triggered only by deletions (`after` absent):
+  - `placeable_state` deletion: uses the deleted row; the timer is read from
+    this batch's timer-before rows first, otherwise from the current store.
+  - `placeable_growth_timer` deletion: uses the deleted timer; the placeable row
+    is read from this batch's `placeable_state` changes (before or after),
+    otherwise from the store.
+- The timer must have a fixed `ScheduleAt` time and `now >= scheduled_at`.
+  The row's owner must be tracked. Each placeable entity emits at most one
+  candidate per batch.
+- Outcome descriptor: if its source descriptor has static growth transforms
+  and a new `placeable_state` row inserted in the same batch for the same owner
+  has a descriptor in those targets, that inserted descriptor is used and marked
+  used (once). Otherwise the source descriptor is used.
+- Candidates are coalesced per `(owner, outcome descriptor)` with a count of
+  entities. Go then decides care/normal/expired wording and filters (see
+  [Notifications](../notifications.mdx#placeable-growth-expiry-and-animal-care)).
+
+### Craft completion
+
+`progressive_action_state` changes (insert/update/delete) where recipe static
+data exists, `recipe.actions > 0`, `craft_count > 0`, and
+`progress >= actions * craft_count`. Suppression:
+
+- If the row was deleted and the project key is already in the completed map
+  within the last hour, skip.
+- If both before and after exist and before progress was already at/above the
+  threshold, skip.
+- Otherwise find attributed accounts:
+  - the row owner (`owner_entity_id`) if tracked;
+  - tracked accounts currently or just-changed in `player_action_state` with a
+    craft action matching this building and recipe;
+  - tracked accounts whose `last_craft` entry matches building/recipe within 2
+    minutes;
+  - each candidate account is included only if its resolved craft project for
+    that building/recipe equals this project ID (using the current change's
+    project row as an extra match source).
+- Emit `CraftDone` for each account and mark the project completed at `now`.
+  Completion clears that account's sticky work in the region update handler.
+
+### Build completion
+
+`project_site_state` changes (after or before row) where a static construction
+recipe exists, `actions > 0`, and `progress >= actions`:
+
+- Skip deletion if the site key was completed within the last hour.
+- Skip when the before row's progress was already at/above `actions`.
+- Attribute to tracked accounts that currently or in this batch have a build
+  action targeting this site key (`player_action_state` rows from the store and
+  both before/after rows from the batch).
+- Emit and mark the site key completed at `now`.
+
+### Terraform completion
+
+Requires both before and after rows. It fires when:
+
+- `before.final_height_target != i16::MAX` and `before.progress >= 0`;
+- `after.final_height_target == before.final_height_target`;
+- `before.next_height_target == before.final_height_target`;
+- `before.next_height_target != after.next_height_target`;
+- `after.progress == 0`.
+
+Attribution uses tracked accounts with a terraform action targeting the
+terraform progress row key (store rows plus before/after action rows in the
+batch). No completion memory is used.
+
+### Gather depletion
+
+`resource_health_state` change where the before row had health `Some/positive`
+and the after state is absent or `<= 0`:
+
+- Owner resolution: first inspect `player_action_state` rows in the same batch
+  (before and after) for a tracked account with `ACTION_EXTRACT` targeting this
+  resource key; if none, scan the current store's action rows. No owner → no
+  event.
+- Name/id resolution: inspect `resource_state` rows in this batch first (before
+  and after), falling back to the current store row. (The batch helpers scan
+  resource_state changes for name/id values.)
+- Emit `GatherDone` with the resource entity as `Building`, resource ID, and
+  target name.
+
+## Spawn Detection
+
+`detect_spawns` opens a new `EventSpawn` for newly inserted rows only
+(`before` absent, `after` present):
+
+- **`placeable_state` insert:** owner must be tracked. If static data has spawn
+  metadata loaded, resolve the descriptor through `personal_spawn_ref` (must be
+  in `spawn_placeables` and not a retired spawn group); if not resolvable, skip.
+  If static data is not ready, emit with `SpawnRef{Placeable, descriptor ID,
+  empty group}` so Go can defer it. Event entity ID is the placed placeable's
+  row key; account ID is the owner.
+- **`resource_state` insert:** must match an inactive gypsite pit descriptor
+  from the static ported map. The active counterpart ID is used as the spawn
+  descriptor, group `gypsite_pit`, type resource. The account is a tracked
+  extractor found in `player_action_state` changes in the same batch
+  (`ACTION_EXTRACT`); if none, skip. Entity ID is the new resource row key.
+- **`building_state` insert:** building description must be a mud-hole
+  descriptor from the ported map; group `mud_hole`, type building, descriptor
+  ID is the description ID. Account is a tracked extractor from the same batch's
+  action changes; if none, skip. Entity ID is the new building entity key.
+- `gather` resources/buildings are not attributed from the store (only from
+  batch action changes); this avoids attributing unrelated existing extractors.
+- Go handles the deferred queue, `SpawnDataReady`, personal spawn resolution,
+  account switch, shared filter, and cooldown as described in
+  [Notifications](../notifications.mdx#spawn-alerts).
+
+## Go Snapshot-Derived Checks
+
+The one-second overlay loop compares the previous and new snapshot on the main
+thread. Order in the loop: flush deferred events, check travel, check buff end,
+check idle, then publish signals.
+
+### Travel
+
+`travelDue(prev, next, now, pending)`:
+
+- For each account in the next snapshot:
+  - if it is still walking, or not connected, missing data, or offline → remove
+    any pending entry;
+  - otherwise, if the previous snapshot for that account has
+    `travelEnded(prev.Travel, now)` (`Travel != nil && Walking && now >=
+    EndsAt`), schedule `pending[id] = now + 2s` if not already pending.
+- After scanning, any pending entry still present in the next snapshot whose
+  time is due (`now >= pending time`) is removed from the map and returned. The
+  caller turns each into `EventTravelDone` through `onEvents`, which checks the
+  account's `travel` switch and cooldown.
+- Accounts no longer visible in `next` have pending entries dropped, and
+  walking again before the grace cancels the pending arrival.
+
+### Buff end
+
+`buffsEnded(prev, next)` requires an account to be connected, have data, and be
+online in **both** snapshots. It collects buff IDs in the previous view absent
+from the current view, deduplicating repeated previous IDs.
+`buffEndNotices` drops the whole comparison if either snapshot's static state is
+not ready, then filters per account (`Buffs` switch and shared buff filter).
+Cooldown IDs are sorted ended buff IDs. See
+[Notifications](../notifications.mdx#buff-ended).
+
+### Idle
+
+Covered in [Idle time](#go-threshold-re-arm-and-snooze). The overlay loop calls
+`notifyIdleAccounts(snap.Accounts, snap.Now)` every tick, independent of whether
+relay rows changed.
+
+## Invariants and Test Map
+
+- Initial snapshots establish state without emitting completion/spawn/status
+  event bursts.
+- Query-set replacement snapshots apply to the store but do not run event
+  detection.
+- Idle anchors only move forward and are rebased on every clock-offset change.
+- Sticky work survives pauses but is dropped on movement, offline, target
+  loss, completion, or (for craft) project disappearance.
+- Go policy is the only place that turns candidates into user notifications;
+  suppression, filters, thresholds, deferral, badges, and history live there.
+
+Test locations:
+
+- Store/idle/event rules and many timeline cases:
+  [derive.rs tests](../../internal/backend/rust/src/derive.rs) including
+  `idle_*`, `stamina_full_event_and_refill_cycle`, `health_satiation_and_passive_events`,
+  `passive_crafts_split_by_city_*`, and `active_buffs_read_named_product_fields`.
+- Region/query planning tests: [region.rs](../../internal/backend/rust/src/region.rs),
+  [query.rs](../../internal/backend/rust/src/query.rs), [store.rs](../../internal/backend/rust/src/store.rs).
+- Go policy/detection tests: [app_test.go](../../app_test.go),
+  [notify_test.go](../../notify_test.go), [config_test.go](../../config_test.go),
+  [passive_test.go](../../passive_test.go), [history_test.go](../../history_test.go).

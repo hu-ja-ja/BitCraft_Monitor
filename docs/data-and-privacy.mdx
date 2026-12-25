@@ -1,0 +1,160 @@
+# Data, Network, and Local Files
+
+import { Aside } from '@astrojs/starlight/components';
+
+BitCraft Monitor reads public BitCraft data from the community-operated
+BitCraftSync relay and shows it on your PC.
+
+It does not log in to the game, read game memory, inject code, send game input,
+or run a server. This page explains what leaves your PC, what is stored on it,
+and what is safe to delete.
+
+## Summary
+
+- **No game account name or password is used.** No game login is needed.
+- **Only public relay requests and things like player-search text are sent.**
+- **No telemetry, usage analytics, or crash reports are sent.**
+- **Settings and logs stay on your PC.** You can delete them.
+
+## What Goes Over the Network
+
+### Endpoints
+
+The endpoints are fixed; you cannot enter a custom server.
+
+| Destination | Purpose | Main timing |
+| --- | --- | --- |
+| `https://relay.bitcraftsync.app` (BitCraftSync relay) | Region info, player search, profiles, schema, live game data | Startup, every few seconds to hours, on search |
+| `wss://relay.bitcraftsync.app:3000` (global connection) | Account identities, current regions, translation corrections | While running |
+| `wss://relay.bitcraftsync.app:<port>` (region connection) | Live state, crafts, placeables, and similar data for tracked accounts | While running |
+| `https://cdn.brico.app/I18N/<locale>.csv` | Official game translations | When game data language is not English |
+| GitHub Releases | Update check/download for installed builds (MyGo updater) | On update checks |
+
+### What Is Sent to the Relay
+
+- A User-Agent identifying the app (`BitCraft_Monitor/...`) and the header
+  `x-app-identifier: BitCraft_Monitor`.
+- Data request selectors containing tracked account entity IDs (which accounts
+  to watch).
+- Player search text, sent only when you search in Settings.
+- The selected game data language, when fetching translations.
+
+Relay connections use TLS. The server sends an identity and token during the
+handshake; the token is not written to disk.
+
+### What Is Not Sent
+
+- BitCraft account names, passwords, session tokens, or game credentials.
+- Game memory or screen contents.
+- Usage statistics, crash reports, or telemetry.
+- Input text other than player search.
+
+## Local Files
+
+`%APPDATA%` and `%LOCALAPPDATA%` are the current Windows user's folders. Settings
+and logs live in `%APPDATA%`; regenerable caches live in `%LOCALAPPDATA%`.
+
+<a id="local-files"></a>
+
+| File | Contents | If you delete it |
+| --- | --- | --- |
+| `%APPDATA%\BitCraft Monitor\config.json` | Accounts, notification/display settings, filters, language | Accounts and all settings reset |
+| `%APPDATA%\BitCraft Monitor\config.json.bak` | Backup of an unreadable config | Safe; not read automatically |
+| `%APPDATA%\BitCraft Monitor\logs\monitor.log` | Text operation log | Safe; recreated on next start |
+| `%LOCALAPPDATA%\BitCraft Monitor\static.json` | Static game data such as items, recipes, buildings | Refetched (about 11 MB) |
+| `%LOCALAPPDATA%\BitCraft Monitor\schema_<db>.json` | Cached relay schema | Refetched |
+| `%LOCALAPPDATA%\BitCraft Monitor\game_text_<locale>.csv` | Cached official game translations | Refetched |
+| `%LOCALAPPDATA%\BitCraft Monitor\static-attempt` | Last failed static fetch time (retry throttling) | Safe; retries immediately |
+| `%LOCALAPPDATA%\BitCraft Monitor\notification-icon.png` | Icon for Windows notifications | Recreated on next start |
+| `%LOCALAPPDATA%\BitCraftPreview\config.json` | Another app's config (`bitcraft-preview`), read-only here | Do not delete from BitCraft Monitor |
+
+Notes:
+
+- The `bitcraft-preview` config is read only when a notification is clicked, to
+  help find the game window. Only four fields from `native_mode.instances` are
+  used: `instance_id`, `local_username`, `overlay_nickname`, and `entity_id`.
+  Other contents (including encrypted passwords) are not read, and the file is
+  never written by BitCraft Monitor.
+- In memory only, lost on exit: current game state, search results, notification
+  history (up to 500 entries), card badges, notification suppression state, and
+  pending events. Window positions are stored separately by MyGo.
+- To use Windows notifications, the app writes a notification registration under
+  `HKCU\Software\Classes\AppUserModelId\app.hu-ja-ja.bitcraft-monitor`. The
+  uninstaller removes it.
+- For installed builds, the app updates its Start menu shortcut's notification
+  settings, but only if that shortcut already points to the running executable.
+
+## Logs
+
+- Logs are appended to `%APPDATA%\BitCraft Monitor\logs\monitor.log`.
+- Setting the environment variable `BITCRAFT_DEBUG` before starting enables more
+  detailed logging (relay diagnostics and startup settings).
+- Logs can contain file paths, player names and entity IDs, region numbers,
+  connection state, notification kinds, and window-matching details from toast
+  clicks (process IDs, Windows usernames, Sandboxie sandbox names).
+- Game passwords and relay tokens are not included.
+
+<Aside type="caution" title="Before sharing logs">
+Logs are not uploaded anywhere. When sharing logs for support, redact player
+names and Windows usernames first.
+</Aside>
+
+Useful details for support:
+
+- App version (Settings → About)
+- Relay state (Connected / Connecting / Disconnected)
+- Game data state (Ready / Loading / Unavailable)
+- The relevant lines before and after the problem in the log
+
+## Offline and Failure Behavior
+
+- **Relay unreachable:** current account values are unavailable or stale. The
+  header shows RECONNECTING or OFFLINE. Connections retry automatically with
+  waits from 5 to 60 seconds.
+- **Game data loading:** if cached data exists, names are shown from it while
+  updates run in the background. If there is no cache and fetching fails, the
+  overlay footer shows Unavailable and names fall back to IDs.
+- **Game updates change data structures:** the app discards and refetches the
+  schema cache. Parts that still cannot be read are degraded individually.
+- **Translations unavailable:** the app uses an older cached translation if
+  available, otherwise English.
+- **On exit:** notification history and badges are not saved. The next start
+  begins with an empty history.
+
+## Window Matching on Notification Click
+
+<a id="toast-click-window-matching-local-only"></a>
+
+When you click a notification, BitCraft Monitor finds the matching game window at
+that moment. This runs locally and sends nothing outside.
+
+1. It lists visible `BitCraft.exe` windows and reads the title, owning Windows
+   user, and Sandboxie sandbox name. Mod-loader consoles are ignored.
+2. It reads `%LOCALAPPDATA%\BitCraftPreview\config.json` fresh each time.
+3. It matches in this order:
+   - the account's manual Window key against Windows username or Sandboxie name
+     (must match exactly one window);
+   - the preview entity ID and configured username;
+   - the preview overlay nickname and configured username;
+   - a Sandboxie name equal to the player name;
+   - the one remaining window not used by another tracked account;
+   - the only game window when this is the only online tracked account.
+4. If nothing matches or the result is ambiguous, it shows the overlay instead of
+   focusing a random window.
+
+Before bringing a window forward, it re-checks the process ID and executable to
+make sure the handle was not reused by another program. Activation uses the same
+foreground-window technique as bitcraft-preview (thread input attachment,
+`SetForegroundWindow`, and an Alt-key/topmost fallback if needed). It sends no
+game input.
+
+## Privacy Considerations
+
+- BitCraftSync is community-operated. The app cannot guarantee the correctness of
+  data it serves. Like any server, the relay operator can see requests from the
+  app.
+- Settings and logs are ordinary user files and can potentially be read or
+  changed by other software running as the same Windows user.
+- The `bitcraft-preview` config belongs to another app. BitCraft Monitor reads
+  only the four fields above and never writes it.
+- There is no account system, cloud sync, or telemetry in this repository.
