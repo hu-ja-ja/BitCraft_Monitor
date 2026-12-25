@@ -30,7 +30,7 @@ check it against `go.mod`, `mise.toml`, `mygo.json`, and
 
 | Item | Value |
 | --- | --- |
-| Code state | commit [`4321e689`](https://github.com/hu-ja-ja/BitCraft_Monitor/commit/4321e68933325a1ffb4f963eb2bcfc407e02cb65c08a11b0533a7c71a83a2e05), 2026-12-22 |
+| Code state | commit [`c926a563`](https://github.com/hu-ja-ja/BitCraft_Monitor/commit/c926a563ab24b6d5cc55ad538ee9449fcb6f2c2fafe2e7486e838c339da7e015), 2026-12-23 |
 | Application version | `0.4.0`, from `mygo.json` |
 | UI and process | Go `1.27.5`, MyGo `v1.0.0-beta.14` |
 | Backend | Rust `1.100.1`, `cdylib` crate `backend`, tokio 1 |
@@ -203,7 +203,7 @@ before `Start` returns no players.
 
 - Start/stop ownership and callback registration.
 - Native-to-UI type conversion, including optional actions, travel, buffs,
-  grouped passive crafts and placeables, and idle timestamps.
+  passive crafts with city and region labels, placeables, and idle timestamps.
 - A versioned `Static` cache. A snapshot with a new catalog version triggers
   one `Catalog()` call and one map rebuild; subsequent frames reuse it.
 - Player-search and account operations exposed in the types the UI uses.
@@ -338,7 +338,8 @@ placeable data needed to classify them.
   churn while actions and sticky work are changing.
 
 Live updates are applied only after the initial snapshot. Action, asset,
-sticky-work, and completion changes can trigger another reconciliation.
+building, sticky-work, and completion changes can trigger another
+reconciliation.
 Connections use jittered exponential backoff from five seconds to one minute;
 a connection that stayed healthy for 30 seconds resets the backoff. Disconnects
 clear live/synced state and reset stale stamina cycles on the next snapshot.
@@ -379,12 +380,13 @@ not present as a current relay row:
 
 A batch produces before/after changes for `derive`. `build_account_view` then
 constructs a UI-ready view from the current rows and static data: online and
-connection state, vitals and maxima, current action and progress, passive
-crafts grouped by city, recipe and status, placeables, active buffs, travel,
-attack/stun/knocked-out state, and `IdleSince`. The card merges status rows per
-item, while the list window keeps them separate. Passive craft city names come
-from the craft building's `claim_entity_id` and the subscribed `claim_state`
-row.
+connection state, vitals and maxima, current action and progress, placeables,
+active buffs, travel, attack/stun/knocked-out state, and `IdleSince`. Passive
+crafts from the main and asset-region stores are merged by city, recipe, and
+status, and carry their city ID, city name, and region. City names come from
+the craft building's `claim_entity_id` and the subscribed `claim_state` row.
+The Go card preview merges status rows per city and recipe, while the
+per-account passive window keeps them separate.
 
 `detect_events` turns row transitions into notification candidates for stamina,
 health, satiation, passive crafts, placeables, crafting, gathering, building,
@@ -491,14 +493,22 @@ source.
 
 The overlay is a 400-pixel-wide, frameless, transparent, non-resizable window
 that skips the taskbar. Its height follows laid-out content. MyGo `StateKey`s
-restore window state for the overlay, Settings, and notification history.
+restore window state for the overlay, Settings, notification history, and each
+account's passive-craft window.
 
 The overlay does not rely on a rectangular click target. Its input region is
 rebuilt from the header, visible account cards, empty state, and footer so
 transparent gaps pass through to the game. Locking reduces input to the unlock
-button; the history window follows the same rule. Tray click toggles overlay
-visibility and the tray/right-click menu provides the remaining process
-actions.
+button; the history and passive-craft windows follow the same rule. Tray click
+toggles overlay visibility and the tray/right-click menu provides the remaining
+process actions.
+
+The history and passive-craft windows restore their height through their
+`StateKey` and resize only from a bottom knob that is hidden while locked. Each
+account's passive-craft window opens from the card's list button, follows the
+always-on-top and lock settings, and closes when the account is removed or
+passive-craft display is turned off. It reads the full account list, so hiding
+offline accounts does not close it.
 
 Settings are signals. A watcher applies side effects only when values change:
 window behavior, locale, fetch narrowing, ping cadence, notification badge
@@ -575,7 +585,9 @@ them:
 - **Travel done:** the last walking leg ended, followed by a two-second grace
   period so a new leg does not produce a false arrival.
 - **Idle:** `IdleSince` crosses the account's configured duration while the
-  account remains online and connected.
+  account remains online and connected. With idle snooze enabled, the same
+  spell repeats every 30 seconds up to 10 times; resumed activity re-arms it,
+  a new `IdleSince` restarts it, and a temporary disconnect keeps the record.
 - **Buff ended:** a buff disappears between two connected, online snapshots;
   both snapshots must have ready static data so a reload is not mistaken for
   an ending.
@@ -593,6 +605,9 @@ The rest of the path is shared:
    History can therefore follow later UI-language and game-locale changes.
 6. Show a card badge for 20 seconds, prepend to the 500-entry in-memory
    history, and enqueue the Windows toast.
+
+Idle snooze reminders pass through the same cooldown check but are toast-only:
+they add no badge or history entry.
 
 ```mermaid
 sequenceDiagram
@@ -789,14 +804,15 @@ signed.
 - Rust unit tests cover BSATN frame encoding and decoding, schema signatures
   and cache behavior, query-set replacement/overlap/error handling, region and
   global query planning, derived-set retention, store/derive transitions,
-  sticky and idle behavior, static parsing/catalogs/cache compatibility, and
-  translation handling.
+  passive-craft city/region grouping, sticky and idle behavior, static
+  parsing/catalogs/cache compatibility, and translation handling.
 - Go tests construct `App`, signals, native DTOs, and config stores directly;
   they do not need a visible overlay. Coverage includes preference-to-fetch
-  narrowing, alert re-arming and cooldowns, deferred events, travel/idle/buff
-  transitions, structured history, filter semantics, account overrides,
-  config migration and persistence, toast XML/launch arguments, shortcut
-  handling, and the complete window-matching ladder.
+  narrowing, alert re-arming, cooldowns, and idle snooze reminders, deferred
+  events, travel/idle/buff transitions, structured history, passive-craft city
+  grouping and per-account window lifecycle, filter semantics, account
+  overrides, config migration and persistence, toast XML/launch arguments,
+  shortcut handling, and the complete window-matching ladder.
 - `internal/bitcraft` tests verify native-to-UI time/type conversion and
   catalog-to-`Static` construction independently of a live relay.
 - `scripts/release.test.ps1` checks release-script validation without pushing
@@ -896,7 +912,8 @@ Links are relative to the repository root.
 | Entry point, single instance, directories, logging | [main.go](main.go) |
 | Process-wide signals, windows, overlay loop, tray | [app.go](app.go) |
 | Overlay composition and account cards | [overlay.go](overlay.go), [overlay_rows.go](overlay_rows.go), [controls.go](controls.go), [theme.go](theme.go) |
-| Click-through input regions and window sizing | [inputregion.go](inputregion.go) |
+| Passive-craft card preview and per-account list windows | [passive.go](passive.go) |
+| Click-through input regions and window sizing | [inputregion.go](inputregion.go), [resize_knob.go](resize_knob.go) |
 | Menus and buff tooltip windows | [menu.go](menu.go), [bufftip.go](bufftip.go), [buffbadge.go](buffbadge.go), [bufficons.go](bufficons.go) |
 | Settings views and account overrides | [settings.go](settings.go), [account_settings.go](account_settings.go), [search.go](search.go) |
 | Preference application and fetch narrowing | [prefs.go](prefs.go), [config.go](config.go) |
@@ -921,7 +938,7 @@ Links are relative to the repository root.
 | Rust package and dependency pins | [Cargo.toml](internal/backend/rust/Cargo.toml), [Cargo.lock](internal/backend/rust/Cargo.lock), [about.toml](internal/backend/rust/about.toml) |
 | UI i18n sources and generated catalog | [en.json](locales/en.json), [ja.json](locales/ja.json), [catalog_gen.go](locales/catalog_gen.go) |
 | Go live integration and facade tests | [live_test.go](internal/bitcraft/live_test.go), [facade_test.go](internal/bitcraft/facade_test.go) |
-| App-level tests | [app_test.go](app_test.go), [config_test.go](config_test.go), [notify_test.go](notify_test.go), [history_test.go](history_test.go), [windowfocus_test.go](windowfocus_test.go) |
+| App-level tests | [app_test.go](app_test.go), [config_test.go](config_test.go), [notify_test.go](notify_test.go), [history_test.go](history_test.go), [passive_test.go](passive_test.go), [windowfocus_test.go](windowfocus_test.go) |
 | UI automation build seam | [e2e_automation.go](e2e_automation.go) |
 | Build, packaging, updates | [mygo.json](mygo.json), [mise.toml](mise.toml), [installer.nsh](installer.nsh) |
 | Release scripts and workflows | [release.ps1](scripts/release.ps1), [release-lib.ps1](scripts/release-lib.ps1), [ci.yml](.github/workflows/ci.yml), [release.yml](.github/workflows/release.yml) |
