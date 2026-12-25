@@ -11,7 +11,7 @@ export default defineConfig({
     starlight({
       title: 'BitCraft Monitor',
       description:
-        'An unofficial Windows overlay for monitoring BitCraft accounts through the BitCraftSync community relay.',
+        'Windows overlay for monitoring multiple BitCraft accounts through the BitCraftSync community relay.',
       favicon: '/favicon.png',
       customCss: ['./src/styles/custom.css'],
       defaultLocale: 'root',
