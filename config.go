@@ -42,12 +42,13 @@ type Config struct {
 
 // AccountDisplayPrefs is one account's player card display settings.
 type AccountDisplayPrefs struct {
-	Health       bool `json:"health"`
-	Satiation    bool `json:"satiation"`
-	Current      bool `json:"show_current"`
-	Passive      bool `json:"show_passive"`
-	Placeables   bool `json:"show_placeables"`
-	NotifyBadges bool `json:"show_notify_badges"`
+	Health           bool `json:"health"`
+	Satiation        bool `json:"satiation"`
+	Current          bool `json:"show_current"`
+	Passive          bool `json:"show_passive"`
+	Placeables       bool `json:"show_placeables"`
+	NotifyBadges     bool `json:"show_notify_badges"`
+	DetachedBottomUp bool `json:"detached_bottom_up"`
 }
 
 // AccountNotificationPrefs is one account's notification event settings. The
@@ -130,6 +131,7 @@ type PanelPrefs struct {
 	HistoryOpacity     float64 `json:"history_opacity"`
 	HistoryBottomUp    bool    `json:"history_bottom_up"`
 	HistoryOpenOnStart bool    `json:"history_open_on_start"`
+	DetachedBottomUp   bool    `json:"detached_bottom_up"`
 }
 
 // accountNotificationPrefs returns id's custom notification settings, or the

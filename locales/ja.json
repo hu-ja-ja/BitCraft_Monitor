@@ -262,6 +262,8 @@
   "showPassiveCrafts": "パッシブクラフトを表示",
   "showPlaceables": "設置物を表示",
   "showNotifyBadges": "プレイヤーカードに通知バッジを表示",
+  "detachedBottomUp": "独立カードの下端を固定",
+  "detachedBottomUpHint": "オンにすると、内容が増えたとき上に広がります。オフでは上端を固定して下に広がります。",
   "notifyHistorySection": "通知履歴",
   "notifyHistoryOpacityLabel": "通知履歴の透明度",
   "notifyHistoryStackBottom": "下から積み上げる",

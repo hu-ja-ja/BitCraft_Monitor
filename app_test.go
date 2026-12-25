@@ -114,6 +114,7 @@ func newSettingsTestApp(t *testing.T) *App {
 		showPassive:          ui.NewSignal(true),
 		showPlaceables:       ui.NewSignal(true),
 		showNotifyBadges:     ui.NewSignal(true),
+		detachedBottomUp:     ui.NewSignal(false),
 		notifyStamina:        ui.NewSignal(true),
 		notifyStaminaMinUse:  ui.NewSignal(0.0),
 		notifyHealth:         ui.NewSignal(true),
@@ -167,7 +168,7 @@ func TestAccountSettingsPanelPersists(t *testing.T) {
 	}
 	texts := tt.Texts()
 	last := -1
-	for _, label := range []string{"満腹度低下", "スタミナ回復", "HP減少", "作業完了", "パッシブクラフト完了", "移動完了", "放置", "放置中はスヌーズ再通知", "バフ終了", "設置物の完了・消滅・状態変化", "満腹度を表示", "HPを表示", "現在の作業を表示", "パッシブクラフトを表示", "設置物を表示"} {
+	for _, label := range []string{"満腹度低下", "スタミナ回復", "HP減少", "作業完了", "パッシブクラフト完了", "移動完了", "放置", "放置中はスヌーズ再通知", "バフ終了", "設置物の完了・消滅・状態変化", "満腹度を表示", "HPを表示", "現在の作業を表示", "パッシブクラフトを表示", "設置物を表示", "独立カードの下端を固定"} {
 		i := indexOf(texts, label)
 		if i < 0 || i < last {
 			t.Fatalf("%q is missing or out of card order: %q", label, texts)
@@ -182,10 +183,11 @@ func TestAccountSettingsPanelPersists(t *testing.T) {
 	st.notifyIdleSeconds.Set(45)
 	st.notifyIdleSnooze.Set(true)
 	st.notifyTravelMin.Set(40)
+	st.detachedBottomUp.Set(true)
 	tt.Frame()
 	saved, ok := a.cfg.Get().AccountPrefs[42]
 	if !ok || saved.Display.Health || saved.Notifications.HealthMinLoss != 25 || saved.Display.Satiation || saved.Notifications.SatiationThreshold != 15 ||
-		!saved.Notifications.Idle || saved.Notifications.IdleSeconds != 45 || !saved.Notifications.IdleSnooze || saved.Notifications.TravelMinDistance != 40 {
+		!saved.Notifications.Idle || saved.Notifications.IdleSeconds != 45 || !saved.Notifications.IdleSnooze || saved.Notifications.TravelMinDistance != 40 || !saved.Display.DetachedBottomUp {
 		t.Fatalf("saved account settings = %+v, ok = %v", saved, ok)
 	}
 	st.custom.Set(false)

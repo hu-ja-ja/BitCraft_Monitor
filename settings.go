@@ -21,6 +21,7 @@ type prefs struct {
 	historyOpacity     float64
 	historyBottomUp    bool
 	historyOpenOnStart bool
+	detachedBottomUp   bool
 	alwaysOnTop        bool
 	locked             bool
 	showHealth         bool
@@ -119,6 +120,7 @@ func (a *App) settingsView() {
 			historyOpacity:     a.historyOpacity.Get(),
 			historyBottomUp:    a.historyBottomUp.Get(),
 			historyOpenOnStart: a.historyOpenOnStart.Get(),
+			detachedBottomUp:   a.detachedBottomUp.Get(),
 			alwaysOnTop:        a.alwaysOnTop.Get(),
 			locked:             a.locked.Get(),
 			showHealth:         a.showHealth.Get(),
@@ -654,6 +656,8 @@ func (a *App) accountSettingsPanel(st *accountSignals) {
 			switchRow(locales.ShowCurrentAction, st.showCurrent)
 			switchRow(locales.ShowPassiveCrafts, st.showPassive)
 			switchRow(locales.ShowPlaceables, st.showPlaceables)
+			switchRow(locales.DetachedBottomUp, st.detachedBottomUp)
+			ui.Text(locales.DetachedBottomUpHint()).Style(mutedStyle)
 		})
 	})
 }
@@ -869,6 +873,8 @@ func (a *App) appearanceTab() {
 			switchRow(locales.ShowCurrentAction, a.showCurrent)
 			switchRow(locales.ShowPassiveCrafts, a.showPassive)
 			switchRow(locales.ShowPlaceables, a.showPlaceables)
+			switchRow(locales.DetachedBottomUp, a.detachedBottomUp)
+			ui.Text(locales.DetachedBottomUpHint()).Style(mutedStyle)
 		})
 
 		settingsGroup(locales.PanelSection(), func() {

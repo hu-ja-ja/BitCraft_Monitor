@@ -13,6 +13,8 @@ import (
 
 type fakeDetachedWindow struct {
 	opts     mygo.WindowOptions
+	x        int
+	y        int
 	width    int
 	height   int
 	shown    int
@@ -36,7 +38,10 @@ func (f *fakeDetachedWindow) Close() {
 	}
 }
 func (f *fakeDetachedWindow) Bounds() mygo.Rectangle {
-	return mygo.Rectangle{Width: f.width, Height: f.height}
+	return mygo.Rectangle{X: f.x, Y: f.y, Width: f.width, Height: f.height}
+}
+func (f *fakeDetachedWindow) SetBounds(r mygo.Rectangle) {
+	f.x, f.y, f.width, f.height = r.X, r.Y, r.Width, r.Height
 }
 func (f *fakeDetachedWindow) SetSize(width, height int) {
 	f.width, f.height = width, height
@@ -206,6 +211,79 @@ func TestDetachedWindowsTrackOnePerAccount(t *testing.T) {
 	}
 	if _, ok := a.detached[8]; ok {
 		t.Fatal("removed account kept a detached signal")
+	}
+}
+
+func TestDetachedWindowGrowsUpAndPerAccountOverride(t *testing.T) {
+	a := newDetachedTestApp(t,
+		bitcraft.AccountView{EntityID: 7, Username: "Alice"},
+		bitcraft.AccountView{EntityID: 8, Username: "Bob"},
+	)
+	made := newFakeDetachedWindows(a)
+	a.setDetached(7, true)
+	a.setDetached(8, true)
+	alice, bob := (*made)[0], (*made)[1]
+	alice.x, alice.y, alice.height = 10, 100, 180
+	bob.x, bob.y, bob.height = 20, 200, 180
+
+	a.fitDetachedWindowHeight(7, 220)
+	if alice.x != 10 || alice.y != 100 || alice.height != 220 {
+		t.Fatalf("top-anchored grow = x%d y%d h%d, want x10 y100 h220", alice.x, alice.y, alice.height)
+	}
+
+	a.detachedBottomUp.Set(true)
+	a.syncInheritedAccountSettings()
+	a.fitDetachedWindowHeight(7, 260)
+	if alice.y != 60 || alice.height != 260 {
+		t.Fatalf("bottom-anchored grow = y%d h%d, want y60 h260", alice.y, alice.height)
+	}
+	a.fitDetachedWindowHeight(7, 200)
+	if alice.y != 120 || alice.height != 200 {
+		t.Fatalf("bottom-anchored shrink = y%d h%d, want y120 h200", alice.y, alice.height)
+	}
+
+	st := a.accountSignalsFor(8)
+	st.custom.Set(true)
+	st.detachedBottomUp.Set(true)
+	a.applyAccountSettings(8, st)
+	a.detachedBottomUp.Set(false)
+	a.syncInheritedAccountSettings()
+	a.fitDetachedWindowHeight(8, 240)
+	if bob.y != 140 || bob.height != 240 {
+		t.Fatalf("custom account bottom-anchored grow = y%d h%d, want y140 h240", bob.y, bob.height)
+	}
+	a.fitDetachedWindowHeight(7, 240)
+	if alice.y != 120 || alice.height != 240 {
+		t.Fatalf("global account after custom override = y%d h%d, want y120 h240", alice.y, alice.height)
+	}
+
+	st.custom.Set(false)
+	st.load(a.globalAccountSettingsPeek())
+	a.applyAccountSettings(8, st)
+	a.fitDetachedWindowHeight(8, 260)
+	if bob.y != 140 || bob.height != 260 {
+		t.Fatalf("custom off did not return to global = y%d h%d, want y140 h260", bob.y, bob.height)
+	}
+}
+
+func TestDetachedBottomUpSettingsPersist(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	s := loadSettings(path, testLogger())
+	if s.Get().Panel.DetachedBottomUp {
+		t.Fatal("new config grows detached cards upward")
+	}
+	s.SetAccounts([]bitcraft.Account{{EntityID: 7, Username: "Alice"}})
+	s.Update(func(c *Config) {
+		c.Panel.DetachedBottomUp = true
+		c.AccountPrefs = map[uint64]AccountSettings{7: {Display: AccountDisplayPrefs{DetachedBottomUp: true}}}
+	})
+	c := loadSettings(path, testLogger()).Get()
+	if !c.Panel.DetachedBottomUp || !c.AccountPrefs[7].Display.DetachedBottomUp {
+		t.Fatalf("detached growth settings after reload = panel %v account %+v", c.Panel.DetachedBottomUp, c.AccountPrefs[7])
+	}
+	s.Update(func(c *Config) { c.Panel.DetachedBottomUp = false })
+	if loadSettings(path, testLogger()).Get().Panel.DetachedBottomUp {
+		t.Fatal("downward detached growth did not persist")
 	}
 }
 

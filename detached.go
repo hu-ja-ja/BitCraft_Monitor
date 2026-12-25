@@ -23,6 +23,7 @@ type detachedWindowHandle interface {
 	Show()
 	Close()
 	Bounds() mygo.Rectangle
+	SetBounds(r mygo.Rectangle)
 	SetSize(width, height int)
 	SetTitle(title string)
 	SetInputRegion(regions []mygo.Rectangle)
@@ -243,7 +244,13 @@ func (a *App) fitDetachedWindowHeight(accountID uint64, h float32) {
 		return
 	}
 	st.height = height
-	st.win.SetSize(detachedCardWidth, height)
+	b := st.win.Bounds()
+	if a.accountDisplayPeek(accountID).DetachedBottomUp {
+		b.Y += b.Height - height
+	}
+	b.Width = detachedCardWidth
+	b.Height = height
+	st.win.SetBounds(b)
 }
 
 // allAccountsDetached reports whether every tracked account is shown in its

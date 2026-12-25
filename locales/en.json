@@ -262,6 +262,8 @@
   "showPassiveCrafts": "Show passive crafts",
   "showPlaceables": "Show placeables",
   "showNotifyBadges": "Show notification badges on player cards",
+  "detachedBottomUp": "Anchor detached cards at the bottom",
+  "detachedBottomUpHint": "On, the card grows upward as content increases. Off, it grows downward from the top.",
   "notifyHistorySection": "Notification history",
   "notifyHistoryOpacityLabel": "History window opacity",
   "notifyHistoryStackBottom": "Stack from bottom",

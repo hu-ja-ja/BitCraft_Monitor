@@ -32,6 +32,7 @@ type accountSignals struct {
 	showPassive        *ui.Signal[bool]
 	showPlaceables     *ui.Signal[bool]
 	showNotifyBadges   *ui.Signal[bool]
+	detachedBottomUp   *ui.Signal[bool]
 	showHistory        *ui.Signal[bool]
 }
 
@@ -69,6 +70,7 @@ func newAccountSignals(custom bool, v AccountSettings) *accountSignals {
 		showPassive:        ui.NewSignal(v.Display.Passive),
 		showPlaceables:     ui.NewSignal(v.Display.Placeables),
 		showNotifyBadges:   ui.NewSignal(v.Display.NotifyBadges),
+		detachedBottomUp:   ui.NewSignal(v.Display.DetachedBottomUp),
 		showHistory:        ui.NewSignal(v.ShowHistory),
 	}
 }
@@ -96,12 +98,13 @@ func (s *accountSignals) state() accountSettingsState {
 				Spawns:             s.notifySpawns.Get(),
 			},
 			Display: AccountDisplayPrefs{
-				Health:       s.showHealth.Get(),
-				Satiation:    s.showSatiation.Get(),
-				Current:      s.showCurrent.Get(),
-				Passive:      s.showPassive.Get(),
-				Placeables:   s.showPlaceables.Get(),
-				NotifyBadges: s.showNotifyBadges.Get(),
+				Health:           s.showHealth.Get(),
+				Satiation:        s.showSatiation.Get(),
+				Current:          s.showCurrent.Get(),
+				Passive:          s.showPassive.Get(),
+				Placeables:       s.showPlaceables.Get(),
+				NotifyBadges:     s.showNotifyBadges.Get(),
+				DetachedBottomUp: s.detachedBottomUp.Get(),
 			},
 			ShowHistory: s.showHistory.Get(),
 		},
@@ -137,6 +140,7 @@ func (s *accountSignals) load(v AccountSettings) {
 	s.showPassive.Set(v.Display.Passive)
 	s.showPlaceables.Set(v.Display.Placeables)
 	s.showNotifyBadges.Set(v.Display.NotifyBadges)
+	s.detachedBottomUp.Set(v.Display.DetachedBottomUp)
 	s.showHistory.Set(v.ShowHistory)
 }
 
@@ -178,12 +182,13 @@ func (a *App) globalAccountSettingsPeek() AccountSettings {
 			Spawns:             a.notifySpawns.Peek(),
 		},
 		Display: AccountDisplayPrefs{
-			Health:       a.showHealth.Peek(),
-			Satiation:    a.showSatiation.Peek(),
-			Current:      a.showCurrent.Peek(),
-			Passive:      a.showPassive.Peek(),
-			Placeables:   a.showPlaceables.Peek(),
-			NotifyBadges: a.showNotifyBadges.Peek(),
+			Health:           a.showHealth.Peek(),
+			Satiation:        a.showSatiation.Peek(),
+			Current:          a.showCurrent.Peek(),
+			Passive:          a.showPassive.Peek(),
+			Placeables:       a.showPlaceables.Peek(),
+			NotifyBadges:     a.showNotifyBadges.Peek(),
+			DetachedBottomUp: a.detachedBottomUp != nil && a.detachedBottomUp.Peek(),
 		},
 		ShowHistory: true,
 	}
@@ -242,21 +247,23 @@ func (a *App) accountDisplayFor(id uint64) AccountDisplayPrefs {
 	s := a.accountSignalsFor(id)
 	if !s.custom.Get() {
 		return AccountDisplayPrefs{
-			Health:       a.showHealth.Get(),
-			Satiation:    a.showSatiation.Get(),
-			Current:      a.showCurrent.Get(),
-			Passive:      a.showPassive.Get(),
-			Placeables:   a.showPlaceables.Get(),
-			NotifyBadges: a.showNotifyBadges.Get(),
+			Health:           a.showHealth.Get(),
+			Satiation:        a.showSatiation.Get(),
+			Current:          a.showCurrent.Get(),
+			Passive:          a.showPassive.Get(),
+			Placeables:       a.showPlaceables.Get(),
+			NotifyBadges:     a.showNotifyBadges.Get(),
+			DetachedBottomUp: a.detachedBottomUp != nil && a.detachedBottomUp.Get(),
 		}
 	}
 	return AccountDisplayPrefs{
-		Health:       s.showHealth.Get(),
-		Satiation:    s.showSatiation.Get(),
-		Current:      s.showCurrent.Get(),
-		Passive:      s.showPassive.Get(),
-		Placeables:   s.showPlaceables.Get(),
-		NotifyBadges: s.showNotifyBadges.Get(),
+		Health:           s.showHealth.Get(),
+		Satiation:        s.showSatiation.Get(),
+		Current:          s.showCurrent.Get(),
+		Passive:          s.showPassive.Get(),
+		Placeables:       s.showPlaceables.Get(),
+		NotifyBadges:     s.showNotifyBadges.Get(),
+		DetachedBottomUp: s.detachedBottomUp.Get(),
 	}
 }
 

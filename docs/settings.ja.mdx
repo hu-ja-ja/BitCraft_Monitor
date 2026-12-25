@@ -161,6 +161,7 @@ import { Aside } from '@astrojs/starlight/components';
 | 現在の作業を表示 | オン |
 | パッシブクラフトを表示 | オン |
 | 設置物を表示 | オン |
+| 独立カードの下端を固定 | オフ |
 
 ### パネル
 
@@ -193,6 +194,7 @@ import { Aside } from '@astrojs/starlight/components';
 - 通知のオン・オフとしきい値（満腹度、スタミナ、HP、作業完了、パッシブクラフト、
   移動完了、放置、スヌーズ、バフ終了、スポーン通知、設置物）
 - カードの表示項目（通知バッジ、満腹度、HP、現在の作業、パッシブクラフト、設置物）
+- 独立プレイヤーカードの広がる向き（上／下）
 - 通知履歴に表示するかどうか
 
 ### 全アカウント共通のもの
@@ -324,10 +326,11 @@ import { Aside } from '@astrojs/starlight/components';
 | `history_opacity` | 通知履歴の透明度 | `0.8` |
 | `history_bottom_up` | 下から積み上げる | `true` |
 | `history_open_on_start` | 起動時に開く | `false` |
+| `detached_bottom_up` | 独立カードの下端を固定 | `false` |
 
 `account_prefs` の各アカウントは `notifications`（抑制時間・フィルタ・クリック動作を
-除く）、`display`、`show_history` を持ちます。この項目があるアカウントだけが個別設定を
-使います。
+除く）、`display`（`detached_bottom_up` を含む）、`show_history` を持ちます。この項目が
+あるアカウントだけが個別設定を使います。
 
 ### フィルタキーの形式
 

@@ -37,6 +37,7 @@ type App struct {
 	historyOpacity     *ui.Signal[float64]
 	historyBottomUp    *ui.Signal[bool]
 	historyOpenOnStart *ui.Signal[bool]
+	detachedBottomUp   *ui.Signal[bool]
 	historyToday       *ui.Signal[string]
 	alwaysOnTop        *ui.Signal[bool]
 	showHealth         *ui.Signal[bool]
@@ -189,6 +190,7 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 		historyOpacity:     ui.NewSignal(c.Panel.HistoryOpacity),
 		historyBottomUp:    ui.NewSignal(c.Panel.HistoryBottomUp),
 		historyOpenOnStart: ui.NewSignal(c.Panel.HistoryOpenOnStart),
+		detachedBottomUp:   ui.NewSignal(c.Panel.DetachedBottomUp),
 		historyToday:       ui.NewSignal(time.Now().Format("2006-01-02")),
 		alwaysOnTop:        ui.NewSignal(c.Panel.AlwaysOnTop),
 		showHealth:         ui.NewSignal(c.Panel.Health),

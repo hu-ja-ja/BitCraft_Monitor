@@ -165,6 +165,7 @@ These are the defaults for accounts without custom settings.
 | Show current action | On |
 | Show passive crafts | On |
 | Show placeables | On |
+| Anchor detached cards at the bottom | Off |
 
 ### Panel
 
@@ -199,7 +200,7 @@ In the Accounts tab, open "Notifications & display" for an account and turn on
   finished, passive crafts, travel finished, idle, snooze, buffs ended, spawn
   alerts, placeables finished).
 - Player card items (notification badges, satiation, HP, current action,
-  passive crafts, placeables).
+  passive crafts, placeables, detached card growth direction).
 - Whether the account appears in notification history.
 
 ### Always Shared
@@ -333,10 +334,12 @@ Fields in `panel`:
 | `history_opacity` | History window opacity | `0.8` |
 | `history_bottom_up` | Stack from bottom | `true` |
 | `history_open_on_start` | Open on startup | `false` |
+| `detached_bottom_up` | Anchor detached cards at the bottom | `false` |
 
 Each account in `account_prefs` has `notifications` (same fields as global except
-suppression, filters, and click action), `display`, and `show_history`. Only
-accounts present in this map use custom settings.
+suppression, filters, and click action), `display` (including
+`detached_bottom_up`), and `show_history`. Only accounts present in this map use
+custom settings.
 
 ### Filter Key Formats
 

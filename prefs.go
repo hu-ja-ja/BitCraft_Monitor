@@ -31,6 +31,7 @@ func (a *App) persistPrefs() {
 		c.Panel.HistoryOpacity = a.historyOpacity.Peek()
 		c.Panel.HistoryBottomUp = a.historyBottomUp.Peek()
 		c.Panel.HistoryOpenOnStart = a.historyOpenOnStart.Peek()
+		c.Panel.DetachedBottomUp = a.detachedBottomUp.Peek()
 		c.Panel.AlwaysOnTop = a.alwaysOnTop.Peek()
 		c.Panel.Locked = a.locked.Peek()
 		c.Panel.Health = a.showHealth.Peek()
@@ -81,6 +82,7 @@ func (a *App) applyPrefs(p, prev prefs) {
 	a.historyOpacity.Set(p.historyOpacity)
 	a.historyBottomUp.Set(p.historyBottomUp)
 	a.historyOpenOnStart.Set(p.historyOpenOnStart)
+	a.detachedBottomUp.Set(p.detachedBottomUp)
 	a.applyLock(p.locked)
 	if a.locale.Peek() != p.locale {
 		a.locale.Set(p.locale)

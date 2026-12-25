@@ -3178,6 +3178,30 @@ func (msgs Messages) ShowNotifyBadges() string {
 	return Catalog.Format(msgs.locale, "showNotifyBadges", nil)
 }
 
+// DetachedBottomUp says "Anchor detached cards at the bottom"
+// in the language the app shows.
+func DetachedBottomUp() string {
+	return Catalog.Say("detachedBottomUp", nil)
+}
+
+// DetachedBottomUp says "Anchor detached cards at the bottom"
+// in the language of msgs.
+func (msgs Messages) DetachedBottomUp() string {
+	return Catalog.Format(msgs.locale, "detachedBottomUp", nil)
+}
+
+// DetachedBottomUpHint says "On, the card grows upward as content increases. Off, it grows downward from the top."
+// in the language the app shows.
+func DetachedBottomUpHint() string {
+	return Catalog.Say("detachedBottomUpHint", nil)
+}
+
+// DetachedBottomUpHint says "On, the card grows upward as content increases. Off, it grows downward from the top."
+// in the language of msgs.
+func (msgs Messages) DetachedBottomUpHint() string {
+	return Catalog.Format(msgs.locale, "detachedBottomUpHint", nil)
+}
+
 // NotifyHistorySection says "Notification history"
 // in the language the app shows.
 func NotifyHistorySection() string {
