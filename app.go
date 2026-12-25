@@ -85,6 +85,7 @@ type App struct {
 	notifyFocus          *ui.Signal[bool]
 
 	windowKeys    map[uint64]*ui.Signal[string]
+	detached      map[uint64]*ui.Signal[bool]
 	accountPrefs  map[uint64]*accountSignals
 	accountDrag   *ui.Signal[accountDragState]
 	accountGrab   uint64
@@ -97,31 +98,38 @@ type App struct {
 	searched      *ui.Signal[bool]
 	searchSeq     atomic.Int64
 
-	overlay              *mygo.Window
-	settingsWin          *mygo.Window
-	licensesWin          *mygo.Window
-	notifyHistoryWin     *mygo.Window
-	spawnFilterWin       *mygo.Window
-	buffFilterWin        *mygo.Window
-	placeableFilterWin   *mygo.Window
-	passiveWins          map[uint64]*passiveWindowState
-	passiveWindowFactory func(mygo.WindowOptions) passiveWindowHandle
-	passiveWorkAreaFn    func() mygo.Rectangle
-	tray                 *mygo.Tray
+	overlay               *mygo.Window
+	settingsWin           *mygo.Window
+	licensesWin           *mygo.Window
+	notifyHistoryWin      *mygo.Window
+	spawnFilterWin        *mygo.Window
+	buffFilterWin         *mygo.Window
+	placeableFilterWin    *mygo.Window
+	passiveWins           map[uint64]*passiveWindowState
+	passiveWindowFactory  func(mygo.WindowOptions) passiveWindowHandle
+	passiveWorkAreaFn     func() mygo.Rectangle
+	detachedWins          map[uint64]*detachedWindowState
+	detachedWindowFactory func(mygo.WindowOptions) detachedWindowHandle
+	detachedWorkAreaFn    func() mygo.Rectangle
+	tray                  *mygo.Tray
 
-	overlayCtx       *ui.Context
-	menuWin          *mygo.Window
-	buffTipWin       *mygo.Window
-	menuTray         bool
-	rootEl           ui.Element
-	headerEl         ui.Element
-	unlockEl         ui.Element
-	cardEls          map[uint64]ui.Element
-	emptyEl          ui.Element
-	footerEl         ui.Element
-	windowHeight     int
-	regionScheduled  bool
-	persistScheduled bool
+	overlayCtx           *ui.Context
+	menuWin              *mygo.Window
+	menuTray             bool
+	menuAccount          uint64
+	cardMenuOpenFn       func(accountID uint64, at ui.Point, parent *mygo.Window)
+	buffTipWin           buffTipWindow
+	buffTipParent        *mygo.Window
+	buffTipWindowFactory func(mygo.FlyoutOptions) buffTipWindow
+	rootEl               ui.Element
+	headerEl             ui.Element
+	unlockEl             ui.Element
+	cardEls              map[uint64]ui.Element
+	emptyEl              ui.Element
+	footerEl             ui.Element
+	windowHeight         int
+	regionScheduled      bool
+	persistScheduled     bool
 
 	searchRunning bool
 	searchLast    time.Time
@@ -173,7 +181,7 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 		cancel:             cancel,
 		snap:               ui.NewSignalFunc(initial, nil),
 		accounts:           ui.NewSignalFunc(initial.Accounts, nil),
-		visible:            ui.NewSignalFunc(initial.Accounts, nil),
+		visible:            ui.NewSignalFunc(visibleAccounts(initial.Accounts, c.Panel.HideOffline, c.DetachedAccounts), nil),
 		settingsAccounts:   ui.NewSignalFunc(settingsRows(initial.Accounts), nil),
 		settingsTab:        ui.NewSignal(0),
 		locked:             ui.NewSignal(c.Panel.Locked),
@@ -220,6 +228,7 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 		spawnFilterQuery:     ui.NewSignal(""),
 		notifyFocus:          ui.NewSignal(c.Notifications.FocusGame),
 		windowKeys:           map[uint64]*ui.Signal[string]{},
+		detached:             map[uint64]*ui.Signal[bool]{},
 		accountPrefs:         map[uint64]*accountSignals{},
 		accountDrag:          ui.NewSignal(accountDragState{}),
 		accountRowEls:        map[uint64]ui.Element{},
@@ -290,6 +299,9 @@ func (a *App) start() {
 		a.cfg.Update(func(c *Config) { c.Panel.Positioned = true })
 	}
 	a.applyLock(a.locked.Peek())
+	for _, id := range a.cfg.Get().DetachedAccounts {
+		a.openDetachedWindow(id)
+	}
 	a.createTray()
 
 	mygo.App.OnLocaleChanged(func(string) {
@@ -373,12 +385,12 @@ func (a *App) loop() {
 				a.notifyBuffsEnded(prev, snap)
 				a.notifyIdleAccounts(snap.Accounts, snap.Now)
 				a.notifyTick.Set(a.notifyTick.Peek() + 1)
-				visible := visibleAccounts(snap.Accounts, a.hideOffline.Peek())
+				visible := visibleAccounts(snap.Accounts, a.hideOffline.Peek(), a.cfg.Get().DetachedAccounts)
 				a.snap.Set(snap)
 				a.accounts.Set(snap.Accounts)
 				a.syncSettingsAccounts(snap.Accounts)
 				a.visible.Set(visible)
-				a.keepBuffTip(visible)
+				a.keepBuffTip(a.buffShownAccounts(visible, snap.Accounts))
 				a.scheduleRegion()
 			})
 		}
@@ -449,6 +461,7 @@ func (a *App) updateTitles() {
 		a.placeableFilterWin.SetTitle(locales.PlaceableFilterWindowTitle())
 	}
 	a.updatePassiveWindowTitles()
+	a.updateDetachedWindowTitles()
 	if a.tray != nil {
 		a.tray.SetToolTip(locales.AppTitle())
 	}

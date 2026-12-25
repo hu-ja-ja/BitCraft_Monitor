@@ -17,6 +17,7 @@ settings, read [Settings, Filters, and Persistence](settings.mdx).
 | Settings | Add accounts and change notification/display options | Overlay settings button or tray menu |
 | Notification history | Review notifications received this session | Overlay history button, tray menu, or startup setting |
 | Passive-craft list | Full passive-craft list for one account | The "All" button on a player card |
+| Detached player card | One player's card in its own headerless window | Right-click a card, or Settings → Accounts → "Show in separate window" |
 | Filter windows | Choose which buffs, spawns, or placeables do not notify | Settings → Notifications → Notification filters |
 
 ## Overlay
@@ -52,6 +53,22 @@ Each tracked account has one card. From top to bottom:
 
 HP display is off by default. To show it, turn on Settings → Appearance → "Show
 HP".
+
+### Separate Card Window
+
+Each player's card can be shown in its own window.
+
+- Right-click an overlay card and choose "Open in separate window", or turn on
+  Settings → Accounts → "Show in separate window" for that player.
+- A detached player leaves the overlay list and gets one separate window.
+- The separate window has no header or close button. Drag anywhere on the card
+  to move it; its position is remembered per player.
+- Its width matches the card and its height follows the card's content.
+- To return it, right-click the card and choose "Return to overlay", turn off
+  the Settings switch, or press Escape while unlocked.
+- Always on top and opacity follow the global settings.
+- "Hide offline players" does not close a separate window.
+- Removing the account closes its separate window.
 
 ### Card State Colors
 
@@ -239,6 +256,8 @@ Click-through lock keeps the overlay visible while allowing clicks to reach the 
   button.
 - History and passive-craft windows also pass clicks through except their unlock
   button.
+- Detached player cards have no header, so the whole window passes clicks through
+  while locked. Unlock from the overlay's unlock button or the tray menu.
 - Settings and filter windows are not affected by the lock.
 - When unlocked, only the header, cards, and other visible controls accept
   clicks; transparent gaps pass through to the game.
@@ -249,6 +268,10 @@ Click-through lock keeps the overlay visible while allowing clicks to reach the 
   to open Settings.
 - **All offline and hidden:** with "Hide offline players" on and every account
   offline, the overlay says "All players are offline".
+- **All detached:** when every player is in a separate window, the overlay says
+  "All players are in separate windows".
+- **Detached and hidden offline mixed:** when the only other players are offline
+  and hidden, the overlay says "Some players are in separate windows".
 - **Game data loading or unavailable:** a small footer at the bottom says
   "Loading" or "Unavailable" with a Settings button. Until data is ready, names
   fall back to IDs.

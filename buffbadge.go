@@ -7,6 +7,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/hu-ja-ja/BitCraft_Monitor/internal/bitcraft"
@@ -17,7 +18,7 @@ const (
 	buffBadgeWidth = 32
 )
 
-func (a *App) buffBadges(owner uint64, buffs []bitcraft.ActiveBuff) {
+func (a *App) buffBadges(owner uint64, buffs []bitcraft.ActiveBuff, parent *mygo.Window) {
 	if len(buffs) == 0 {
 		return
 	}
@@ -30,7 +31,7 @@ func (a *App) buffBadges(owner uint64, buffs []bitcraft.ActiveBuff) {
 		}
 	})
 	row.OnPointerMove(func(x, _ float32) {
-		a.hoverBuffTip(owner, buffs, x, row.Bounds())
+		a.hoverBuffTip(owner, buffs, x, row.Bounds(), parent)
 	})
 	row.Children(func() {
 		for i, b := range buffs {
@@ -52,7 +53,7 @@ func (a *App) buffBadges(owner uint64, buffs []bitcraft.ActiveBuff) {
 	})
 }
 
-func (a *App) hoverBuffTip(owner uint64, buffs []bitcraft.ActiveBuff, x float32, row ui.Rect) {
+func (a *App) hoverBuffTip(owner uint64, buffs []bitcraft.ActiveBuff, x float32, row ui.Rect, parent *mygo.Window) {
 	shown := len(buffs)
 	if shown > maxBuffBadges {
 		shown = maxBuffBadges
@@ -72,7 +73,7 @@ func (a *App) hoverBuffTip(owner uint64, buffs []bitcraft.ActiveBuff, x float32,
 			ids = append(ids, b.ID)
 		}
 		r := ui.Rect{X: row.X + float32(shown*buffBadgeWidth), Y: row.Y, W: buffBadgeWidth, H: row.H}
-		a.armBuffTip(&buffTarget{owner: owner, ids: ids, name: strings.Join(names, "\n"), rect: r})
+		a.armBuffTip(&buffTarget{owner: owner, ids: ids, name: strings.Join(names, "\n"), rect: r, parent: parent})
 		return
 	}
 	idx := int(x / buffBadgeWidth)
@@ -82,7 +83,7 @@ func (a *App) hoverBuffTip(owner uint64, buffs []bitcraft.ActiveBuff, x float32,
 	b := buffs[idx]
 	r := ui.Rect{X: row.X + float32(idx*buffBadgeWidth), Y: row.Y, W: buffBadgeWidth, H: row.H}
 	a.armBuffTip(&buffTarget{
-		owner: owner, ids: []int{b.ID}, name: b.Name, stats: b.Stats, rect: r,
+		owner: owner, ids: []int{b.ID}, name: b.Name, stats: b.Stats, rect: r, parent: parent,
 	})
 }
 

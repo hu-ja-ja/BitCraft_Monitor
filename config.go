@@ -33,8 +33,11 @@ type Config struct {
 	Notifications NotificationPrefs          `json:"notifications"`
 	Panel         PanelPrefs                 `json:"panel"`
 	AccountPrefs  map[uint64]AccountSettings `json:"account_prefs,omitempty"`
-	Locale        string                     `json:"locale"`
-	GameLocale    string                     `json:"game_locale"`
+	// DetachedAccounts are the accounts whose player cards open as separate
+	// windows instead of staying in the overlay.
+	DetachedAccounts []uint64 `json:"detached_accounts,omitempty"`
+	Locale           string   `json:"locale"`
+	GameLocale       string   `json:"game_locale"`
 }
 
 // AccountDisplayPrefs is one account's player card display settings.
@@ -181,6 +184,21 @@ func (c *Config) setAccountPrefs(id uint64, v *AccountSettings) {
 	}
 	next[id] = *v
 	c.AccountPrefs = next
+}
+
+// setDetached adds or removes id from the detached player cards, copying the
+// slice so readers holding a Config keep a stable snapshot.
+func (c *Config) setDetached(id uint64, on bool) {
+	next := make([]uint64, 0, len(c.DetachedAccounts)+1)
+	for _, v := range c.DetachedAccounts {
+		if v != id {
+			next = append(next, v)
+		}
+	}
+	if on {
+		next = append(next, id)
+	}
+	c.DetachedAccounts = next
 }
 
 func clampAccountSettings(v AccountSettings) AccountSettings {
@@ -352,7 +370,30 @@ func loadSettings(path string, log *slog.Logger) *settingsStore {
 	for id, v := range s.cfg.AccountPrefs {
 		s.cfg.AccountPrefs[id] = clampAccountSettings(v)
 	}
+	s.cfg.DetachedAccounts = normalizeDetachedAccounts(s.cfg.DetachedAccounts, s.cfg.Accounts)
 	return s
+}
+
+// normalizeDetachedAccounts drops duplicates and accounts that are no longer
+// tracked.
+func normalizeDetachedAccounts(ids []uint64, accounts []bitcraft.Account) []uint64 {
+	if len(ids) == 0 {
+		return nil
+	}
+	tracked := make(map[uint64]bool, len(accounts))
+	for _, acc := range accounts {
+		tracked[acc.EntityID] = true
+	}
+	seen := make(map[uint64]bool, len(ids))
+	out := make([]uint64, 0, len(ids))
+	for _, id := range ids {
+		if !tracked[id] || seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, id)
+	}
+	return out
 }
 
 // clampPercent keeps a notification percentage a whole number from 0 to 100.

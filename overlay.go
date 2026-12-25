@@ -4,6 +4,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"github.com/hu-ja-ja/BitCraft_Monitor/internal/bitcraft"
@@ -26,7 +27,15 @@ func (a *App) overlayView() {
 				ui.Show(func() bool { return len(a.accounts.Get()) == 0 }, func() {
 					a.emptyOverlay()
 				}, func() {
-					a.allOfflineOverlay()
+					ui.Show(a.allAccountsDetached, func() {
+						a.allDetachedOverlay()
+					}, func() {
+						ui.Show(a.anyAccountsDetached, func() {
+							a.someDetachedOverlay()
+						}, func() {
+							a.allOfflineOverlay()
+						})
+					})
 				})
 			})
 			ui.For(accounts, func(v bitcraft.AccountView) uint64 { return v.EntityID }, func(v bitcraft.AccountView) {
@@ -118,16 +127,33 @@ func (a *App) emptyOverlay() {
 	})
 }
 
-// allOfflineOverlay fills the panel when every tracked player is offline and
-// the user chose to hide offline players.
-func (a *App) allOfflineOverlay() {
+// noticeOverlay fills the panel with a single line when no card is shown.
+func (a *App) noticeOverlay(text func() string) {
 	row := ui.Row().Style(s.Dynamic(func() s.Attr {
 		return s.Of(noticePanelStyle, s.Background(cardBG(a.opacity.Get())))
 	}))
 	a.emptyEl = row
 	row.DragWindow().Children(func() {
-		ui.Text(locales.AllOffline).Style(mutedStyle)
+		ui.Text(text).Style(mutedStyle)
 	})
+}
+
+// allOfflineOverlay fills the panel when every tracked player is offline and
+// the user chose to hide offline players.
+func (a *App) allOfflineOverlay() {
+	a.noticeOverlay(locales.AllOffline)
+}
+
+// allDetachedOverlay tells the overlay where its cards went when every tracked
+// account is shown in its own window.
+func (a *App) allDetachedOverlay() {
+	a.noticeOverlay(locales.AllDetached)
+}
+
+// someDetachedOverlay replaces the all-offline message when hidden offline
+// accounts and players in their own windows leave no overlay card.
+func (a *App) someDetachedOverlay() {
+	a.noticeOverlay(locales.SomeDetached)
 }
 
 // notifyBadges shows the account's active notifications newest first,
@@ -178,6 +204,13 @@ func (a *App) notifyBadges(accountID uint64) {
 }
 
 func (a *App) accountCard(v bitcraft.AccountView) {
+	card := a.playerCard(v, a.overlay)
+	a.cardEls[v.EntityID] = card
+}
+
+// playerCard builds one account card shared by the overlay and its detached
+// window. The window drag and buff tooltip follow the window showing it.
+func (a *App) playerCard(v bitcraft.AccountView, parent *mygo.Window) ui.Element {
 	card := ui.Row().Style(s.Dynamic(func() s.Attr {
 		st := s.Of(cardStyle, s.Background(cardBG(a.opacity.Get())))
 		if !v.Online && v.HasData {
@@ -185,7 +218,6 @@ func (a *App) accountCard(v bitcraft.AccountView) {
 		}
 		return st
 	}), s.Align(s.Stretch))
-	a.cardEls[v.EntityID] = card
 	card.DragWindow()
 	card.Children(func() {
 		ui.Box().Style(s.Width(3), s.Height(s.Fill), s.Background(cardStripe(v)))
@@ -199,7 +231,7 @@ func (a *App) accountCard(v bitcraft.AccountView) {
 					a.notifyBadges(v.EntityID)
 					ui.Spacer()
 				})
-				a.buffBadges(v.EntityID, v.Buffs)
+				a.buffBadges(v.EntityID, v.Buffs, parent)
 				ui.Text(regionText(v.Region, v.RegionName)).Style(mutedStyle, s.NoWrap(true))
 			})
 
@@ -272,4 +304,5 @@ func (a *App) accountCard(v bitcraft.AccountView) {
 			})
 		})
 	})
+	return card
 }

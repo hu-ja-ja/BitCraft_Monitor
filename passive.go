@@ -17,7 +17,6 @@ const (
 	passiveWindowDefaultHeight = 300
 	passiveWindowMinHeight     = 180
 	passiveWindowMaxHeight     = 600
-	passiveWindowCascadeGap    = 28
 )
 
 type passiveCityGroup struct {
@@ -175,49 +174,16 @@ func passiveWindowStateKey(id uint64) string {
 	return "passive-crafts-" + strconv.FormatUint(id, 10)
 }
 
-func passiveCascadePosition(slot int, wa mygo.Rectangle) mygo.Point {
-	x := wa.X + (wa.Width-passiveWindowWidth)/2 + slot*passiveWindowCascadeGap
-	y := wa.Y + (wa.Height-passiveWindowDefaultHeight)/2 + slot*passiveWindowCascadeGap
-	maxX := wa.X + wa.Width - passiveWindowWidth
-	maxY := wa.Y + wa.Height - passiveWindowDefaultHeight
-	if x > maxX {
-		x = maxX
-	}
-	if y > maxY {
-		y = maxY
-	}
-	return mygo.Point{X: max(wa.X, x), Y: max(wa.Y, y)}
-}
-
 func (a *App) passiveScreenWorkArea() mygo.Rectangle {
-	if a.passiveWorkAreaFn != nil {
-		return a.passiveWorkAreaFn()
-	}
-	return mygo.Screen.PrimaryDisplay().WorkArea
+	return workArea(a.passiveWorkAreaFn)
 }
 
 func (a *App) nextPassiveSlot() int {
-	used := map[int]bool{}
-	for _, st := range a.passiveWins {
-		used[st.slot] = true
-	}
-	for slot := 0; ; slot++ {
-		if !used[slot] {
-			return slot
-		}
-	}
+	return nextWindowSlot(a.passiveWins, func(st *passiveWindowState) int { return st.slot })
 }
 
 func (a *App) passiveWindowAccount(id uint64) (bitcraft.AccountView, bool) {
-	if a.accounts == nil {
-		return bitcraft.AccountView{}, false
-	}
-	for _, v := range a.accounts.Get() {
-		if v.EntityID == id {
-			return v, true
-		}
-	}
-	return bitcraft.AccountView{}, false
+	return windowAccount(a.accounts, id)
 }
 
 func (a *App) passiveWindowCrafts(id uint64) []bitcraft.PassiveCraft {
@@ -259,7 +225,7 @@ func (a *App) openPassiveWindow(accountID uint64) {
 		Content:         ui.View(func() { a.passiveWindowView(accountID) }),
 	}
 	if slot > 0 {
-		p := passiveCascadePosition(slot, a.passiveScreenWorkArea())
+		p := cascadePosition(slot, a.passiveScreenWorkArea(), passiveWindowWidth, passiveWindowDefaultHeight)
 		opts.Position = &p
 	}
 	win := a.makePassiveWindow(opts)

@@ -471,6 +471,13 @@ func (a *App) settingsAccountRow(v settingsAccount) {
 				Label(locales.WindowKeyLabel()).
 				Style(s.Grow(1), s.Radius(0))
 		})
+		detached := a.detachedSignal(v.EntityID)
+		ui.Row().Style(settingRowStyle).Children(func() {
+			ui.Text(locales.DetachedWindow()).Style(s.Grow(1))
+			squareSwitch(detached).Label(locales.DetachedWindow()).OnChange(func() {
+				a.setDetached(v.EntityID, detached.Peek())
+			})
+		})
 		co := ui.CollapsibleBase(st.open)
 		co.Trigger.Label(locales.AccountSettingsTrigger()).Style(
 			s.Gap(6), s.Align(s.Center), s.AlignSelf(s.Start), s.Cursor(s.CursorPointer),
@@ -569,7 +576,11 @@ func (a *App) moveAccount(id, target uint64, after bool) {
 	a.snap.Set(snap)
 	a.accounts.Set(next)
 	a.syncSettingsAccounts(next)
-	a.visible.Set(visibleAccounts(next, a.hideOffline.Peek()))
+	var detached []uint64
+	if a.cfg != nil {
+		detached = a.cfg.Get().DetachedAccounts
+	}
+	a.visible.Set(visibleAccounts(next, a.hideOffline.Peek(), detached))
 	a.scheduleRegion()
 }
 

@@ -25,6 +25,7 @@ func (a *App) applyLock(locked bool) {
 	}
 	a.applyHistoryLock(locked)
 	a.applyPassiveWindowsLock(locked)
+	a.applyDetachedWindowsLock(locked)
 }
 
 // applyHistoryLock makes the history window click-through too, leaving only
@@ -147,18 +148,26 @@ func (a *App) accountExistsPeek(id uint64) bool {
 	return false
 }
 
-// visibleAccounts drops players known to be offline. Accounts that have no
-// data yet stay visible as "connecting", so an empty start does not flicker.
-func visibleAccounts(accs []bitcraft.AccountView, hideOffline bool) []bitcraft.AccountView {
-	if !hideOffline {
-		return accs
+// visibleAccounts drops players known to be offline and players whose card is
+// shown in its own window. Accounts that have no data yet stay visible as
+// "connecting", so an empty start does not flicker.
+func visibleAccounts(accs []bitcraft.AccountView, hideOffline bool, detached []uint64) []bitcraft.AccountView {
+	detachedSet := make(map[uint64]bool, len(detached))
+	for _, id := range detached {
+		detachedSet[id] = true
 	}
 	out := make([]bitcraft.AccountView, 0, len(accs))
 	for _, v := range accs {
-		if v.HasData && !v.Online {
+		if detachedSet[v.EntityID] {
+			continue
+		}
+		if hideOffline && v.HasData && !v.Online {
 			continue
 		}
 		out = append(out, v)
+	}
+	if len(out) == len(accs) {
+		return accs
 	}
 	return out
 }

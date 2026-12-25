@@ -77,6 +77,7 @@ func (a *App) applyPrefs(p, prev prefs) {
 		a.notifyHistoryWin.SetAlwaysOnTop(p.alwaysOnTop)
 	}
 	a.setPassiveWindowsAlwaysOnTop(p.alwaysOnTop)
+	a.setDetachedWindowsAlwaysOnTop(p.alwaysOnTop)
 	a.historyOpacity.Set(p.historyOpacity)
 	a.historyBottomUp.Set(p.historyBottomUp)
 	a.historyOpenOnStart.Set(p.historyOpenOnStart)
@@ -107,7 +108,7 @@ func (a *App) applyPrefs(p, prev prefs) {
 	}
 	a.syncInheritedAccountSettings()
 	a.persistPrefsSoon()
-	visible := visibleAccounts(a.snap.Peek().Accounts, p.hideOffline)
+	visible := visibleAccounts(a.snap.Peek().Accounts, p.hideOffline, a.cfg.Get().DetachedAccounts)
 	a.visible.Set(visible)
 	a.refreshFetch()
 	a.closeHiddenPassiveWindows()

@@ -1294,12 +1294,16 @@ func TestVisibleAccounts(t *testing.T) {
 		{EntityID: 2, HasData: true, Online: false},
 		{EntityID: 3, HasData: false},
 	}
-	if got := len(visibleAccounts(accs, false)); got != 3 {
+	if got := len(visibleAccounts(accs, false, nil)); got != 3 {
 		t.Fatalf("all = %d", got)
 	}
-	got := visibleAccounts(accs, true)
+	got := visibleAccounts(accs, true, nil)
 	if len(got) != 2 || got[0].EntityID != 1 || got[1].EntityID != 3 {
 		t.Fatalf("hidden = %+v", got)
+	}
+	got = visibleAccounts(accs, false, []uint64{1, 3})
+	if len(got) != 1 || got[0].EntityID != 2 {
+		t.Fatalf("detached = %+v", got)
 	}
 }
 

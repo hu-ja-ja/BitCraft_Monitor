@@ -18,38 +18,69 @@ type buffTip struct {
 	Buffs []int
 }
 
+// buffTipWindow is the flyout the buff tooltip uses; tests substitute a fake.
+type buffTipWindow interface {
+	IsVisible() bool
+	Hide()
+	Close()
+	SetSize(width, height int)
+	SetAnchor(anchor mygo.Rectangle)
+	SetOpacity(opacity float64)
+	ShowInactive()
+	OnClosed(fn func()) func()
+}
+
 // buffTarget is a buff the pointer rests on, waiting out the grace before its
 // tip shows.
 type buffTarget struct {
-	owner uint64
-	ids   []int
-	name  string
-	stats []bitcraft.ActiveBuffStat
-	rect  ui.Rect
+	owner  uint64
+	ids    []int
+	name   string
+	stats  []bitcraft.ActiveBuffStat
+	rect   ui.Rect
+	parent *mygo.Window
 }
 
-func (a *App) showBuffTip(owner uint64, ids []int, name string, stats []bitcraft.ActiveBuffStat, r ui.Rect) {
+func (a *App) showBuffTip(owner uint64, parent *mygo.Window, ids []int, name string, stats []bitcraft.ActiveBuffStat, r ui.Rect) {
 	a.buffHideSeq++
 	if a.menuWin != nil && a.menuWin.IsVisible() {
 		return
+	}
+	if parent == nil {
+		parent = a.overlay
+	}
+	if parent == nil {
+		return
+	}
+	if a.buffTipWin != nil && a.buffTipParent != parent {
+		a.buffTipWin.Close()
+		a.buffTipWin = nil
+		a.buffTipParent = nil
 	}
 	fw, fh := tooltipSize(name, stats)
 	w := a.buffTipWin
 	resize := false
 	if w == nil {
-		w = mygo.NewFlyout(mygo.FlyoutOptions{
+		opts := mygo.FlyoutOptions{
 			Hidden:    true,
-			Parent:    a.overlay,
+			Parent:    parent,
 			Placement: mygo.PlacementTop,
 			Gap:       4,
 			Width:     fw,
 			Height:    fh,
 			Content:   ui.View(a.buffTipView),
-		})
+		}
+		if a.buffTipWindowFactory != nil {
+			w = a.buffTipWindowFactory(opts)
+		} else {
+			w = mygo.NewFlyout(opts)
+		}
 		a.buffTipWin = w
+		a.buffTipParent = parent
 		w.OnClosed(func() {
 			if a.buffTipWin == w {
 				a.buffTipWin = nil
+				a.buffTipParent = nil
 			}
 		})
 	} else if fw != a.buffTipW || fh != a.buffTipH {
@@ -87,7 +118,7 @@ const (
 
 // fadeBuffTip ramps the tip to alpha: shown, it rises to 1, hidden, it falls
 // to 0 before the window goes. The newest fade outranks the rest.
-func (a *App) fadeBuffTip(w *mygo.Window, to float64) {
+func (a *App) fadeBuffTip(w buffTipWindow, to float64) {
 	a.buffFadeSeq++
 	seq := a.buffFadeSeq
 	from := a.buffTipAlpha
@@ -117,7 +148,7 @@ func (a *App) fadeBuffTip(w *mygo.Window, to float64) {
 
 // finishBuffFade hides the tip and forgets what it said once it has faded
 // out; a fade in leaves it shown.
-func (a *App) finishBuffFade(w *mygo.Window, to float64, seq int) {
+func (a *App) finishBuffFade(w buffTipWindow, to float64, seq int) {
 	if to > 0 || a.buffTipWin != w || a.buffFadeSeq != seq {
 		return
 	}
@@ -162,7 +193,7 @@ func (a *App) armBuffTip(t *buffTarget) {
 			return
 		}
 		a.buffPending = nil
-		a.showBuffTip(t.owner, t.ids, t.name, t.stats, t.rect)
+		a.showBuffTip(t.owner, t.parent, t.ids, t.name, t.stats, t.rect)
 	}
 	if a.overlayCtx == nil {
 		show()
@@ -196,9 +227,41 @@ func hasBuffs(accs []bitcraft.AccountView, owner uint64, ids []int) bool {
 	return true
 }
 
-// buffLive reports whether the visible account still has these buffs on it.
+// buffShownAccounts returns the cards currently on screen: overlay cards plus
+// detached player cards.
+func (a *App) buffShownAccounts(visible, all []bitcraft.AccountView) []bitcraft.AccountView {
+	if a.cfg == nil {
+		return visible
+	}
+	detached := a.cfg.Get().DetachedAccounts
+	if len(detached) == 0 {
+		return visible
+	}
+	want := make(map[uint64]bool, len(detached))
+	for _, id := range detached {
+		want[id] = true
+	}
+	out := append([]bitcraft.AccountView(nil), visible...)
+	for _, v := range all {
+		if want[v.EntityID] {
+			out = append(out, v)
+		}
+	}
+	return out
+}
+
+// buffLive reports whether an account on screen still has these buffs on it.
 func (a *App) buffLive(owner uint64, ids []int) bool {
-	return hasBuffs(a.visible.Peek(), owner, ids)
+	if a.visible == nil {
+		return false
+	}
+	var all []bitcraft.AccountView
+	if a.accounts != nil {
+		all = a.accounts.Peek()
+	} else if a.snap != nil {
+		all = a.snap.Peek().Accounts
+	}
+	return hasBuffs(a.buffShownAccounts(a.visible.Peek(), all), owner, ids)
 }
 
 // keepBuffTip hides the tooltip once the buffs it names are gone: a removed

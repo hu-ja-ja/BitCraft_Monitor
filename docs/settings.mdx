@@ -37,6 +37,7 @@ Settings has four tabs:
 | Hide offline players | Appearance → Panel → Hide offline players |
 | Translate game names | Appearance → Language → Game data language |
 | Give one account different settings | Accounts → that account's "Notifications & display" → "Use custom settings for this account" |
+| Show a player card in its own window | Accounts → "Show in separate window", or right-click the card |
 | Reset everything | See [Resetting settings](#reset) |
 
 ## Accounts Tab
@@ -47,8 +48,10 @@ Settings has four tabs:
   remove button.
 - Drag the handle on the left to reorder accounts in the overlay.
 - Remove asks for confirmation first. Removing an account also deletes its
-  custom settings, notification history, badges, passive-craft window, and
-  window key.
+  custom settings, notification history, badges, passive-craft window,
+  detached player-card window and setting, and window key.
+- Turn on "Show in separate window" on a row to show that player's card in its
+  own headerless window.
 - Open "Notifications & display" on a row to edit that account's custom
   settings.
 
@@ -277,6 +280,7 @@ Top-level fields:
 | `notifications` | Global notification settings and shared filters | below |
 | `panel` | Overlay, card, and history settings | below |
 | `account_prefs` | Per-account settings (only accounts using them) | absent |
+| `detached_accounts` | Account IDs whose player cards use separate windows | absent |
 | `locale` | UI language; empty means System | `""` |
 | `game_locale` | Game data language | `"en"` |
 

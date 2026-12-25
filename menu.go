@@ -14,7 +14,12 @@ func (a *App) overlayMenu(root ui.Element) {
 	root.ObserveInput(func(ev ui.InputEvent) {
 		switch {
 		case ev.Kind == ui.InputPointerDown && ev.Button == 1:
-			a.showMenu(false, ui.Point{X: ev.X, Y: ev.Y})
+			at := ui.Point{X: ev.X, Y: ev.Y}
+			if id := a.cardAtPoint(at); id != 0 {
+				a.showCardMenu(id, at, a.overlay)
+			} else {
+				a.showMenu(false, at)
+			}
 		case ev.Kind == ui.InputPointerDown:
 			a.hideMenu()
 			a.hideBuffTipNow()
@@ -28,15 +33,49 @@ func (a *App) overlayMenu(root ui.Element) {
 	})
 }
 
+// cardAtPoint returns the visible overlay card under p, or 0.
+func (a *App) cardAtPoint(p ui.Point) uint64 {
+	if a.visible == nil {
+		return 0
+	}
+	for _, v := range a.visible.Peek() {
+		el, ok := a.cardEls[v.EntityID]
+		if !ok || !el.Valid() {
+			continue
+		}
+		r := el.Bounds()
+		if p.X >= r.X && p.X < r.X+r.W && p.Y >= r.Y && p.Y < r.Y+r.H {
+			return v.EntityID
+		}
+	}
+	return 0
+}
+
 // showMenu shows the menu next to a point of the overlay, or to the tray
 // icon.
 func (a *App) showMenu(tray bool, at ui.Point) {
+	a.showMenuFor(a.overlay, 0, tray, at)
+}
+
+// showCardMenu shows the detach or reattach action next to a card.
+func (a *App) showCardMenu(accountID uint64, at ui.Point, parent *mygo.Window) {
+	if a.cardMenuOpenFn != nil {
+		a.cardMenuOpenFn(accountID, at, parent)
+		return
+	}
+	if parent == nil {
+		return
+	}
+	a.showMenuFor(parent, accountID, false, at)
+}
+
+func (a *App) showMenuFor(parent *mygo.Window, accountID uint64, tray bool, at ui.Point) {
 	a.hideBuffTipNow()
 	opts := mygo.FlyoutOptions{
 		FitContent: true,
 		Hidden:     true,
 		Content:    ui.View(a.menuView),
-		Parent:     a.overlay,
+		Parent:     parent,
 		Placement:  mygo.PlacementBottomStart,
 	}
 	if tray {
@@ -47,7 +86,7 @@ func (a *App) showMenu(tray bool, at ui.Point) {
 	// row the pointer last chose as highlighted. The last closes after it.
 	old := a.menuWin
 	w := mygo.NewFlyout(opts)
-	a.menuWin, a.menuTray = w, tray
+	a.menuWin, a.menuTray, a.menuAccount = w, tray, accountID
 	w.OnClosed(func() {
 		if a.menuWin == w {
 			a.menuWin = nil
@@ -61,7 +100,7 @@ func (a *App) showMenu(tray bool, at ui.Point) {
 		old.Close()
 	}
 	// The menu of the panel takes no focus, so the panel keeps the keys.
-	if !tray && a.rootEl.Valid() {
+	if !tray && parent == a.overlay && a.rootEl.Valid() {
 		a.rootEl.Focus()
 	}
 }
@@ -79,10 +118,14 @@ func (a *App) hidePopups() {
 	a.hideBuffTipNow()
 }
 
-// menuView fills the menu of the overlay and of the tray icon.
+// menuView fills the menu of the overlay, the tray icon, or one player card.
 func (a *App) menuView() {
 	ui.Current().Root().Style(s.Background(s.Transparent))
 	a.locale.Get()
+	if a.menuAccount != 0 {
+		a.cardMenuView(a.menuAccount)
+		return
+	}
 	lock := locales.TrayLock()
 	if a.locked.Get() {
 		lock = locales.TrayUnlock()
@@ -99,6 +142,20 @@ func (a *App) menuView() {
 		a.menuItem(locales.TraySettings(), a.openSettings)
 		ui.Box().Style(separatorStyle)
 		a.menuItem(locales.TrayQuit(), a.quit)
+	})
+}
+
+// cardMenuView fills the menu of one player card with the action that moves it
+// between the overlay and its own window.
+func (a *App) cardMenuView(accountID uint64) {
+	label := locales.DetachCard()
+	if a.detachedPeek(accountID) {
+		label = locales.ReattachCard()
+	}
+	ui.Column().Style(menuPanelStyle).Children(func() {
+		a.menuItem(label, func() {
+			a.setDetached(accountID, !a.detachedPeek(accountID))
+		})
 	})
 }
 

@@ -334,6 +334,78 @@ func (msgs Messages) PassiveWindowTitle(name string) string {
 	return Catalog.Format(msgs.locale, "passiveWindowTitle", map[string]any{"name": name})
 }
 
+// DetachedWindow says "Show in separate window"
+// in the language the app shows.
+func DetachedWindow() string {
+	return Catalog.Say("detachedWindow", nil)
+}
+
+// DetachedWindow says "Show in separate window"
+// in the language of msgs.
+func (msgs Messages) DetachedWindow() string {
+	return Catalog.Format(msgs.locale, "detachedWindow", nil)
+}
+
+// DetachCard says "Open in separate window"
+// in the language the app shows.
+func DetachCard() string {
+	return Catalog.Say("detachCard", nil)
+}
+
+// DetachCard says "Open in separate window"
+// in the language of msgs.
+func (msgs Messages) DetachCard() string {
+	return Catalog.Format(msgs.locale, "detachCard", nil)
+}
+
+// ReattachCard says "Return to overlay"
+// in the language the app shows.
+func ReattachCard() string {
+	return Catalog.Say("reattachCard", nil)
+}
+
+// ReattachCard says "Return to overlay"
+// in the language of msgs.
+func (msgs Messages) ReattachCard() string {
+	return Catalog.Format(msgs.locale, "reattachCard", nil)
+}
+
+// DetachedWindowTitle says "Player card - {name} - BitCraft Monitor"
+// in the language the app shows.
+func DetachedWindowTitle(name string) string {
+	return Catalog.Say("detachedWindowTitle", map[string]any{"name": name})
+}
+
+// DetachedWindowTitle says "Player card - {name} - BitCraft Monitor"
+// in the language of msgs.
+func (msgs Messages) DetachedWindowTitle(name string) string {
+	return Catalog.Format(msgs.locale, "detachedWindowTitle", map[string]any{"name": name})
+}
+
+// AllDetached says "All players are in separate windows"
+// in the language the app shows.
+func AllDetached() string {
+	return Catalog.Say("allDetached", nil)
+}
+
+// AllDetached says "All players are in separate windows"
+// in the language of msgs.
+func (msgs Messages) AllDetached() string {
+	return Catalog.Format(msgs.locale, "allDetached", nil)
+}
+
+// SomeDetached says "Some players are in separate windows"
+// in the language the app shows.
+func SomeDetached() string {
+	return Catalog.Say("someDetached", nil)
+}
+
+// SomeDetached says "Some players are in separate windows"
+// in the language of msgs.
+func (msgs Messages) SomeDetached() string {
+	return Catalog.Format(msgs.locale, "someDetached", nil)
+}
+
 // PlaceablesLabel says "PLACEABLES"
 // in the language the app shows.
 func PlaceablesLabel() string {

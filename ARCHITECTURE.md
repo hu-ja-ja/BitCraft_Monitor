@@ -500,8 +500,8 @@ source.
 
 The overlay is a 400-pixel-wide, frameless, transparent, non-resizable window
 that skips the taskbar. Its height follows laid-out content. MyGo `StateKey`s
-restore window state for the overlay, Settings, notification history, and each
-account's passive-craft window.
+restore window state for the overlay, Settings, notification history, each
+account's passive-craft window, and each detached player card.
 
 The overlay does not rely on a rectangular click target. Its input region is
 rebuilt from the header, visible account cards, empty state, and footer so
@@ -516,6 +516,15 @@ account's passive-craft window opens from the card's list button, follows the
 always-on-top and lock settings, and closes when the account is removed or
 passive-craft display is turned off. It reads the full account list, so hiding
 offline accounts does not close it.
+
+A player card can also be shown in its own headerless window. The saved
+detached-account list, each account's Settings switch, and the right-click
+card menu share one state; a detached player leaves the overlay list and gets a
+fixed-width, content-height window that follows the always-on-top and opacity
+settings. Its card drags the window, and the window stays open regardless of the
+hide-offline setting. While locked it takes no input, since it has no header to
+hold an unlock button. Its position lives in MyGo's `StateKey`, and only
+account removal or returning it to the overlay closes it.
 
 Settings are signals. A watcher applies side effects only when values change:
 window behavior, locale, fetch narrowing, ping cadence, notification badge
@@ -703,7 +712,7 @@ All paths are per-user. Config and logs use `%APPDATA%`; regenerable caches use
 
 | Path | Contents | Lifetime and protection |
 | --- | --- | --- |
-| `%APPDATA%\BitCraft Monitor\config.json` | Tracked accounts and order, regions and window keys, global and per-account notification/display preferences, shared silence filters, panel and history preferences, UI and game locales. | `config.go` serializes access, clamps values, applies one-time version migrations, and writes a temp file plus rename with three attempts. An unreadable JSON file is renamed to `.bak` before defaults are used. |
+| `%APPDATA%\BitCraft Monitor\config.json` | Tracked accounts and order, regions and window keys, detached player-card accounts, global and per-account notification/display preferences, shared silence filters, panel and history preferences, UI and game locales. | `config.go` serializes access, clamps values, applies one-time version migrations, and writes a temp file plus rename with three attempts. An unreadable JSON file is renamed to `.bak` before defaults are used. |
 | `%APPDATA%\BitCraft Monitor\logs\monitor.log` | Text `slog` output: lifecycle, relay diagnostics, notification and window-focus events, paths and account/window metadata. | Append-only application log; debug level via `BITCRAFT_DEBUG`. Not uploaded by the app. |
 | `%LOCALAPPDATA%\BitCraft Monitor\static.json` | Canonical parsed game descriptors and per-part versions, signatures, and fetch times. | Regenerable. Temp file plus rename; seven-day/schema/version staleness rules. |
 | `%LOCALAPPDATA%\BitCraft Monitor\schema_<db>.json` | SATS-JSON used to decode one relay database. | Regenerable. Six-hour freshness; stale fallback on fetch failure; deleted on decode failure. |
@@ -820,9 +829,10 @@ signed.
   they do not need a visible overlay. Coverage includes preference-to-fetch
   narrowing, alert re-arming, cooldowns, and idle snooze reminders, deferred
   events, travel/idle/buff transitions, structured history, passive-craft city
-  grouping and per-account window lifecycle, filter semantics, account
-  overrides, config migration and persistence, toast XML/launch arguments,
-  shortcut handling, and the complete window-matching ladder.
+  grouping and per-account window lifecycle, detached player-card windows,
+  filter semantics, account overrides, config migration and persistence, toast
+  XML/launch arguments, shortcut handling, and the complete window-matching
+  ladder.
 - `internal/bitcraft` tests verify native-to-UI time/type conversion and
   catalog-to-`Static` construction independently of a live relay.
 - `scripts/release.test.ps1` checks release-script validation without pushing
@@ -922,7 +932,8 @@ Links are relative to the repository root.
 | Entry point, single instance, directories, logging | [main.go](main.go) |
 | Process-wide signals, windows, overlay loop, tray | [app.go](app.go) |
 | Overlay composition and account cards | [overlay.go](overlay.go), [overlay_rows.go](overlay_rows.go), [controls.go](controls.go), [theme.go](theme.go) |
-| Passive-craft card preview and per-account list windows | [passive.go](passive.go) |
+| Passive-craft card preview and per-account list windows | [passive.go](passive.go), [windows.go](windows.go) |
+| Detached per-player card windows | [detached.go](detached.go), [windows.go](windows.go) |
 | Click-through input regions and window sizing | [inputregion.go](inputregion.go), [resize_knob.go](resize_knob.go) |
 | Menus and buff tooltip windows | [menu.go](menu.go), [bufftip.go](bufftip.go), [buffbadge.go](buffbadge.go), [bufficons.go](bufficons.go) |
 | Settings views and account overrides | [settings.go](settings.go), [account_settings.go](account_settings.go), [search.go](search.go) |
@@ -948,7 +959,7 @@ Links are relative to the repository root.
 | Rust package and dependency pins | [Cargo.toml](internal/backend/rust/Cargo.toml), [Cargo.lock](internal/backend/rust/Cargo.lock), [about.toml](internal/backend/rust/about.toml) |
 | UI i18n sources and generated catalog | [en.json](locales/en.json), [ja.json](locales/ja.json), [catalog_gen.go](locales/catalog_gen.go) |
 | Go live integration and facade tests | [live_test.go](internal/bitcraft/live_test.go), [facade_test.go](internal/bitcraft/facade_test.go) |
-| App-level tests | [app_test.go](app_test.go), [config_test.go](config_test.go), [notify_test.go](notify_test.go), [history_test.go](history_test.go), [passive_test.go](passive_test.go), [windowfocus_test.go](windowfocus_test.go) |
+| App-level tests | [app_test.go](app_test.go), [config_test.go](config_test.go), [notify_test.go](notify_test.go), [history_test.go](history_test.go), [passive_test.go](passive_test.go), [detached_test.go](detached_test.go), [windowfocus_test.go](windowfocus_test.go) |
 | UI automation build seam | [e2e_automation.go](e2e_automation.go) |
 | Build, packaging, updates | [mygo.json](mygo.json), [mise.toml](mise.toml), [installer.nsh](installer.nsh) |
 | Release scripts and workflows | [release.ps1](scripts/release.ps1), [release-lib.ps1](scripts/release-lib.ps1), [ci.yml](.github/workflows/ci.yml), [release.yml](.github/workflows/release.yml) |
