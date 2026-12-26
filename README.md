@@ -66,6 +66,7 @@ the data is available, the overlay displays IDs instead of names.
 
 - Lock the panel so that only the unlock button responds to clicks, keeping
   the game playable underneath.
+- Show any player card in a separate window without a header.
 
 ### Notifications
 
@@ -76,7 +77,7 @@ the data is available, the overlay displays IDs instead of names.
 - Get notified when a craft finishes.
 - Get notified when building or terraforming finishes.
 - Get notified when a gathering node is depleted.
-- Get notified when travel ends.
+- Get notified when travel ends, with a configurable minimum travel distance.
 - Get notified when an account stays idle with no movement, work or other
   activity for a set time. Natural stamina and HP recovery count only while
   the matching buff is active, and knocked-out time counts from when the

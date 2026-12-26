@@ -285,6 +285,7 @@ Top-level fields:
 | `notifications` | Global notification settings and shared filters | below |
 | `panel` | Overlay, card, and history settings | below |
 | `account_prefs` | Per-account settings (only accounts using them) | absent |
+| `disabled_account_prefs` | Saved per-account settings while custom settings are off | absent |
 | `detached_accounts` | Account IDs whose player cards use separate windows | absent |
 | `locale` | UI language; empty means System | `""` |
 | `game_locale` | Game data language | `"en"` |
@@ -372,9 +373,10 @@ When loading config:
      0–100%;
    - idle time → 1–86400 seconds;
    - suppression time → 0–86400 seconds.
-3. Older config versions receive one-time fills (current version is 7):
+3. Older config versions receive one-time fills (current version is 8):
    - default fills for history opacity, history order, and suppression time;
    - placeable notifications reset to off (the old default used to be on);
    - old per-account settings receive satiation, idle time, and history
      visibility defaults.
+   - travel notifications receive the default minimum distance of 32 tiles.
 4. The config is saved with the current version number.

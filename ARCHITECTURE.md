@@ -30,7 +30,7 @@ check it against `go.mod`, `mise.toml`, `mygo.json`, and
 
 | Item | Value |
 | --- | --- |
-| Code state | commit [`7e2235a6`](https://github.com/hu-ja-ja/BitCraft_Monitor/commit/7e2235a61bb01c7782894966b8b9730404c47e61374f01ca6a5133660f3a8b31), 2026-12-25 |
+| Code state | commit [`7408f24f`](https://github.com/hu-ja-ja/BitCraft_Monitor/commit/7408f24f), 2026-12-26 |
 | Application version | `0.4.0`, from `mygo.json` |
 | UI and process | Go `1.27.5`, MyGo `v1.0.0-beta.14` |
 | Backend | Rust `1.100.1`, `cdylib` crate `backend`, tokio 1 |
@@ -716,7 +716,7 @@ All paths are per-user. Config and logs use `%APPDATA%`; regenerable caches use
 
 | Path | Contents | Lifetime and protection |
 | --- | --- | --- |
-| `%APPDATA%\BitCraft Monitor\config.json` | Tracked accounts and order, regions and window keys, detached player-card accounts, global and per-account notification/display preferences, shared silence filters, panel and history preferences, UI and game locales. | `config.go` serializes access, clamps values, applies one-time version migrations, and writes a temp file plus rename with three attempts. An unreadable JSON file is renamed to `.bak` before defaults are used. |
+| `%APPDATA%\BitCraft Monitor\config.json` | Tracked accounts and order, regions and window keys, detached player-card accounts, active and disabled per-account notification/display preferences, shared silence filters, panel and history preferences, UI and game locales. | `config.go` serializes access, clamps values, applies one-time version migrations, and writes a temp file plus rename with three attempts. An unreadable JSON file is renamed to `.bak` before defaults are used. |
 | `%APPDATA%\BitCraft Monitor\logs\monitor.log` | Text `slog` output: lifecycle, relay diagnostics, notification and window-focus events, paths and account/window metadata. | Append-only application log; debug level via `BITCRAFT_DEBUG`. Not uploaded by the app. |
 | `%LOCALAPPDATA%\BitCraft Monitor\static.json` | Canonical parsed game descriptors and per-part versions, signatures, and fetch times. | Regenerable. Temp file plus rename; seven-day/schema/version staleness rules. |
 | `%LOCALAPPDATA%\BitCraft Monitor\schema_<db>.json` | SATS-JSON used to decode one relay database. | Regenerable. Six-hour freshness; stale fallback on fetch failure; deleted on decode failure. |
