@@ -9,6 +9,14 @@ import (
 	"github.com/hu-ja-ja/BitCraft_Monitor/locales"
 )
 
+// regionCodeText is regionText without the region name: "R12".
+func regionCodeText(region int) string {
+	if region > 0 {
+		return fmt.Sprintf("R%d", region)
+	}
+	return locales.RegionUnknown()
+}
+
 func regionText(region int, name string) string {
 	if name != "" {
 		return locales.RegionNameLabel(name, strconv.Itoa(region))

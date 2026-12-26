@@ -167,21 +167,12 @@ func (a *App) settingsView() {
 			s.Height(46), s.Padding(0, 16), s.Gap(10), s.Align(s.Center),
 			s.BorderWidth(0, 0, 1, 0), s.BorderColor(cBorder),
 		).Children(func() {
-			ui.Box().Style(s.Width(10), s.Height(20), s.Background(cAccent))
+			ui.Box().Style(s.Width(3), s.Height(18), s.Background(cAccent))
 			ui.Text(locales.SettingsTitle).Style(
-				s.FontSize(14), s.FontWeight(s.Bold), s.LetterSpacing(1),
+				s.FontSize(15), s.FontWeight(s.Bold), s.LetterSpacing(1),
 			)
 			ui.Spacer()
-			ui.Text(func() string { return relayStatusText(a.snap.Get().Relay) }).Style(s.Dynamic(func() s.Attr {
-				c := cMuted
-				switch a.snap.Get().Relay {
-				case bitcraft.StateLive:
-					c = cSuccess
-				case bitcraft.StateReconnecting:
-					c = cAccent
-				}
-				return s.TextColor(c)
-			}))
+			a.relayStatusPill()
 		})
 
 		a.settingsTabs()
@@ -190,6 +181,35 @@ func (a *App) settingsView() {
 			a.notificationsTab,
 			a.appearanceTab,
 			a.infoTab,
+		)
+	})
+}
+
+// relayStatusPill is the bordered connection badge shown in the header.
+func (a *App) relayStatusPill() {
+	colors := func() (bg, border, fg s.Color) {
+		bg, border, fg = s.RGBA(255, 255, 255, 0.04), cBorder, cMuted
+		switch a.snap.Get().Relay {
+		case bitcraft.StateLive:
+			bg, border, fg = s.RGBA(74, 214, 155, 0.12), s.RGBA(74, 214, 155, 0.45), cSuccess
+		case bitcraft.StateReconnecting:
+			bg, border, fg = cAccentDim, s.RGBA(242, 178, 51, 0.45), cAccent
+		}
+		return bg, border, fg
+	}
+	fgColor := func() s.Color {
+		_, _, fg := colors()
+		return fg
+	}
+	ui.Row().Style(
+		s.Gap(6), s.Align(s.Center), s.Padding(4, 10),
+		s.Background(func() s.Color { bg, _, _ := colors(); return bg }),
+		s.BorderWidth(1),
+		s.BorderColor(func() s.Color { _, border, _ := colors(); return border }),
+	).Children(func() {
+		ui.Box().Style(s.Width(7), s.Height(7), s.Background(fgColor))
+		ui.Text(func() string { return relayStatusText(a.snap.Get().Relay) }).Style(
+			s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(fgColor), s.NoWrap(true),
 		)
 	})
 }
@@ -233,8 +253,14 @@ func settingsScroll(children func()) {
 
 func settingsGroup(title string, children func()) {
 	ui.Column().Style(groupStyle).Children(func() {
-		ui.Text(title).Style(groupTitleStyle)
+		ui.Text(title).Style(settingsGroupTitleStyle)
 		children()
+	})
+}
+
+func settingsCountBadge(count func() string) {
+	ui.Row().Style(countBadgeStyle).Children(func() {
+		ui.Text(count).Style(s.FontSize(10), s.TextColor(cMuted), s.NoWrap(true))
 	})
 }
 
@@ -252,11 +278,52 @@ func (a *App) accountsTab(accounts *ui.Signal[[]settingsAccount]) {
 		group.OnDrop(func(id accountDragID, at ui.Point) {
 			a.dropAccountAt(accounts.Peek(), uint64(id), at)
 		})
+		// Drawn on the group so the drop line can sit in the gap between
+		// cards; a card's own DrawOver is clipped to its box.
+		group.DrawOver(func(p *ui.Painter, r ui.Rect) {
+			d := a.accountDrag.Peek()
+			if d.id == 0 || d.id == d.target {
+				return
+			}
+			target, ok := a.accountRowEls[d.target]
+			if !ok || !target.Valid() {
+				return
+			}
+			b := target.Bounds()
+			y := b.Y - accountsGroupGap/2 - 1
+			if d.after {
+				y = b.Y + b.H + accountsGroupGap/2 - 1
+			}
+			views := accounts.Peek()
+			for i, v := range views {
+				if v.EntityID != d.target {
+					continue
+				}
+				if !d.after && i > 0 {
+					if prev, ok := a.accountRowEls[views[i-1].EntityID]; ok && prev.Valid() {
+						pb := prev.Bounds()
+						y = (pb.Y+pb.H+b.Y)/2 - 1
+					}
+				}
+				if d.after && i+1 < len(views) {
+					if next, ok := a.accountRowEls[views[i+1].EntityID]; ok && next.Valid() {
+						nb := next.Bounds()
+						y = (b.Y+b.H+nb.Y)/2 - 1
+					}
+				}
+				break
+			}
+			p.Fill(ui.Rect{X: b.X, Y: y, W: b.W, H: 2}, cAccent, 0)
+		})
+		ui.Effect(func() {
+			a.accountDrag.Get()
+			group.Repaint()
+		})
 		group.Children(func() {
 			ui.Row().Style(s.Align(s.Center)).Children(func() {
-				ui.Text(locales.AccountsSection).Style(groupTitleStyle)
+				ui.Text(locales.AccountsSection).Style(settingsGroupTitleStyle)
 				ui.Spacer()
-				ui.Text(func() string { return strconv.Itoa(len(accounts.Get())) }).Style(monoStyle)
+				settingsCountBadge(func() string { return strconv.Itoa(len(accounts.Get())) })
 			})
 
 			ui.Show(func() bool { return len(accounts.Get()) == 0 }, func() {
@@ -269,15 +336,16 @@ func (a *App) accountsTab(accounts *ui.Signal[[]settingsAccount]) {
 		})
 
 		settingsGroup(locales.AddPlayerSection(), func() {
-			ui.Text(locales.AccountsHint).Style(mutedStyle)
-			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+			ui.Text(locales.AccountsHint).Style(s.FontSize(11), s.TextColor(cMuted))
+			ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 				ui.SearchField(a.searchQuery).
 					OnSubmit(a.searchPlayers).
 					OnChange(a.onSearchChange).
 					Placeholder(locales.SearchPlaceholder()).
 					Label(locales.SearchAction()).
-					Style(s.Grow(1), s.Radius(0))
-				ui.Button(locales.SearchAction).Style(textButtonStyle).OnClick(a.searchPlayers)
+					Style(s.Grow(1), s.Height(30), s.Radius(0), s.Background(cDark),
+						s.BorderWidth(1), s.BorderColor(cBorder))
+				ui.Button(locales.SearchAction).Style(searchButtonStyle).OnClick(a.searchPlayers)
 			})
 
 			ui.Show(func() bool { return a.searching.Get() }, func() {
@@ -341,8 +409,8 @@ func (a *App) settingsAccountRow(v settingsAccount) {
 		}
 	})
 	row := ui.Column().Style(
-		s.Width(s.Fill), s.Gap(6), s.PaddingTop(8), s.Background(cPanel),
-		s.BorderWidth(1, 0, 0, 0), s.BorderColor(cTrack),
+		s.Width(s.Fill), s.Gap(8), s.Padding(10, 12), s.Background(cCard),
+		s.BorderWidth(1), s.BorderColor(cBorder),
 	)
 	a.accountRowEls[v.EntityID] = row
 	row.DragFrom(func() any {
@@ -357,21 +425,6 @@ func (a *App) settingsAccountRow(v settingsAccount) {
 		} else {
 			a.accountDrag.Set(accountDragState{})
 		}
-	})
-	row.DrawOver(func(p *ui.Painter, r ui.Rect) {
-		d := a.accountDrag.Peek()
-		if d.target != v.EntityID || d.id == v.EntityID {
-			return
-		}
-		y := r.Y
-		if d.after {
-			y = r.Y + r.H - 2
-		}
-		p.Fill(ui.Rect{X: r.X, Y: y, W: r.W, H: 2}, cAccent, 0)
-	})
-	ui.Effect(func() {
-		a.accountDrag.Get()
-		row.Repaint()
 	})
 	row.OnDragMove(func(id accountDragID, at ui.Point) {
 		if uint64(id) == v.EntityID {
@@ -429,15 +482,23 @@ func (a *App) settingsAccountRow(v settingsAccount) {
 				}
 				return cFaint
 			}()))
-			ui.Text(v.Username).Style(s.FontWeight(s.Bold), s.SingleLine(true), s.Grow(1))
+			ui.Text(v.Username).Style(s.FontWeight(s.Bold), s.SingleLine(true))
+			ui.Row().Style(chipStyle).Children(func() {
+				ui.Text(regionCodeText(v.Region)).Style(
+					s.Font(fontMono), s.FontSize(10), s.TextColor(cMuted), s.NoWrap(true),
+				)
+			})
+			ui.Spacer()
 			ui.Show(st.custom, func() {
 				ui.Text(locales.AccountCustomBadge).Style(
 					s.FontSize(9), s.FontWeight(s.Bold), s.TextColor(cAccent),
 					s.Background(cAccentDim), s.Padding(1, 6), s.NoWrap(true),
 				)
 			})
-			ui.Text(regionText(v.Region, v.RegionName)).Style(mutedStyle, s.NoWrap(true))
-			iconButton(iconTrash, locales.RemoveAction(), func() { st.confirmRemove.Set(true) })
+			iconButton(iconTrash, locales.RemoveAction(), func() { st.confirmRemove.Set(true) }).
+				Style(s.Background(cChip),
+					s.Hover(s.Background(cBorder)),
+					s.Pressed(s.Background(cTrack)))
 			ui.Dialog(st.confirmRemove, func(panel ui.Element) {
 				panel.Label(locales.RemoveAccountTitle()).Style(
 					s.Width(320), s.Padding(16), s.Gap(10), s.Radius(0),
@@ -471,9 +532,10 @@ func (a *App) settingsAccountRow(v settingsAccount) {
 				OnSubmit(func() { a.setWindowKey(v.EntityID, sig.Peek()) }).
 				Placeholder(locales.WindowKeyPlaceholder()).
 				Label(locales.WindowKeyLabel()).
-				Style(s.Grow(1), s.Radius(0), s.MaxWidth(
-					ui.ShapeText(locales.WindowKeyPlaceholder(), s.Of(s.Font(fontUI), s.FontSize(12)), 0).Width+24,
-				))
+				Style(s.Grow(1), s.Radius(0), s.Background(cDark),
+					s.BorderWidth(1), s.BorderColor(cBorder), s.Padding(1, 8), s.MaxWidth(
+						ui.ShapeText(locales.WindowKeyPlaceholder(), s.Of(s.Font(fontUI), s.FontSize(12)), 0).Width+24,
+					))
 			ui.Spacer()
 			ui.Text(locales.DetachedWindow()).Style(s.NoWrap(true))
 			detached := a.detachedSignal(v.EntityID)
@@ -481,6 +543,7 @@ func (a *App) settingsAccountRow(v settingsAccount) {
 				a.setDetached(v.EntityID, detached.Peek())
 			})
 		})
+		ui.Box().Style(separatorStyle)
 		co := ui.CollapsibleBase(st.open)
 		co.Trigger.Label(locales.AccountSettingsTrigger()).Style(
 			s.Gap(6), s.Align(s.Center), s.AlignSelf(s.Start), s.Cursor(s.CursorPointer),
@@ -614,13 +677,10 @@ func (a *App) watchAccountSettings(id uint64, st *accountSignals) {
 }
 
 func (a *App) accountSettingsPanel(st *accountSignals, username string) {
-	ui.Column().Style(
-		s.Gap(6), s.Padding(10),
-		s.Background(cDark), s.BorderWidth(1), s.BorderColor(cBorder),
-	).Children(func() {
-		ui.Row().Style(settingRowStyle).Children(func() {
+	ui.Column().Style(s.Gap(6)).Children(func() {
+		ui.Row().Style(s.Of(settingRowStyle, s.Background(cChip), s.Padding(8, 10))).Children(func() {
 			ui.Column().Style(s.Gap(2), s.Grow(1)).Children(func() {
-				ui.Text(locales.AccountCustomSettings).Style(s.TextColor(cText))
+				ui.Text(locales.AccountCustomSettings).Style(s.FontWeight(s.Bold), s.TextColor(cText))
 				ui.Text(locales.AccountCustomSettingsHint).Style(mutedStyle)
 			})
 			ui.Show(st.custom, func() {

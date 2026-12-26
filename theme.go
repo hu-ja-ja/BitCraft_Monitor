@@ -12,6 +12,10 @@ const (
 	// Overlay notice and footer sizes.
 	noticePanelHeight = 112
 	footerHeight      = 30
+
+	// Gap between settings groups' children; the account drop line's
+	// first/last fallback positions assume this gap above/below a card.
+	accountsGroupGap = 10
 )
 
 var (
@@ -29,6 +33,9 @@ var (
 	cDark      = s.Hex("#0B0F14")
 	cPanel     = s.Hex("#111820")
 	cHover     = s.Hex("#1B242F")
+	cGroup     = s.Hex("#161B22")
+	cCard      = s.Hex("#1C2129")
+	cChip      = s.Hex("#252B34")
 
 	cAccentDim = s.RGBA(242, 178, 51, 0.22)
 )
@@ -106,20 +113,36 @@ var (
 		s.Background(cPanel), s.BorderWidth(1), s.BorderColor(cBorder),
 	)
 	groupStyle = s.Of(
-		s.Width(s.Fill), s.Padding(14), s.Gap(6),
-		s.Background(cPanel), s.BorderWidth(1), s.BorderColor(cBorder),
+		s.Width(s.Fill), s.Padding(16), s.Gap(accountsGroupGap),
+		s.Background(cGroup), s.BorderWidth(1), s.BorderColor(cBorder),
 	)
 	groupTitleStyle = s.Of(
 		s.FontSize(10), s.FontWeight(s.Bold), s.LetterSpacing(0.5),
 		s.TextColor(cMuted), s.NoWrap(true),
+	)
+	settingsGroupTitleStyle = s.Of(
+		s.FontSize(13), s.FontWeight(s.Bold), s.TextColor(cText),
+	)
+	chipStyle = s.Of(
+		s.Background(cChip), s.Padding(2, 4), s.NoWrap(true),
+	)
+	countBadgeStyle = s.Of(
+		s.Background(cChip), s.Padding(2, 7), s.NoWrap(true),
+	)
+	searchButtonStyle = s.Of(
+		s.Height(30), s.Padding(0, 18), s.Radius(0),
+		s.Background(cAccent), s.BorderWidth(1), s.BorderColor(cAccent),
+		s.TextColor(s.Hex("#14100A")), s.FontWeight(s.Bold),
+		s.Hover(s.Background(s.Hex("#FFC74D")), s.BorderColor(s.Hex("#FFC74D"))),
+		s.Pressed(s.Background(s.Hex("#DDA01F")), s.BorderColor(s.Hex("#DDA01F"))),
 	)
 	settingRowStyle  = s.Of(s.MinHeight(30), s.Gap(10), s.Align(s.Center))
 	settingsTabStyle = s.Of(
 		s.Height(s.Fill), s.Padding(0, 14), s.Radius(0),
 		s.Align(s.Center), s.Justify(s.Center), s.Cursor(s.CursorPointer),
 		s.Background(s.Transparent), s.TextColor(cMuted),
-		s.Hover(s.Background(cHover), s.TextColor(cText)),
-		s.Checked(s.Background(cPanel), s.TextColor(cText), s.FontWeight(s.Bold)),
+		s.Hover(s.TextColor(cText)),
+		s.Checked(s.TextColor(cText), s.FontWeight(s.Bold)),
 	)
 	tooltipStyle = s.Of(
 		s.Radius(0), s.Padding(6, 10), s.MaxWidth(320),

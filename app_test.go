@@ -1604,3 +1604,80 @@ func TestSettingsAccountReorderDrag(t *testing.T) {
 		t.Fatalf("settings order after Escape = %v, want %v", got, want)
 	}
 }
+
+// The drop line sits in the middle of the gap between cards, not on a
+// card's top or bottom edge.
+func TestSettingsAccountDropLineInCardGap(t *testing.T) {
+	a := newReorderTestApp(t)
+	lang := "ja"
+	i18n.SetLocaleFunc(func() string { return lang })
+	t.Cleanup(func() { i18n.SetLocaleFunc(nil) })
+	tt := ui.NewTester(func() {
+		ui.Current().SetTheme(appTheme())
+		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Background(cDark)).Children(func() {
+			a.accountsTab(a.settingsAccounts)
+		})
+	}, 600, 700)
+	t.Cleanup(tt.Close)
+	tt.SetLocale("ja")
+	tt.Frame()
+
+	alice, ok := tt.Find("Alice を並べ替え")
+	if !ok {
+		t.Fatal("Alice's reorder knob not found")
+	}
+	bobKnob, ok := tt.Find("Bob を並べ替え")
+	if !ok {
+		t.Fatal("Bob's reorder knob not found")
+	}
+	// Drag Alice to the lower half of Bob: the insertion point is between
+	// Bob and Carol.
+	tt.Press(alice.Center(), 0)
+	to := bobKnob.Center()
+	to.Y += 45
+	tt.MoveTo(to)
+	tt.Frame()
+	defer tt.Release(to)
+
+	bob := a.accountRowEls[2].Bounds()
+	carol := a.accountRowEls[3].Bounds()
+	img := tt.Image()
+	if img == nil {
+		t.Fatal("no frame image")
+	}
+	sx := float32(img.Bounds().Dx()) / 600
+	sy := float32(img.Bounds().Dy()) / 700
+	hasAccent := func(yDip float32) bool {
+		y := int(yDip * sy)
+		if y < 0 || y >= img.Bounds().Dy() {
+			return false
+		}
+		x0, x1 := int(bob.X*sx), int((bob.X+bob.W)*sx)
+		if x0 < 0 {
+			x0 = 0
+		}
+		if x1 > img.Bounds().Dx() {
+			x1 = img.Bounds().Dx()
+		}
+		for x := x0; x < x1; x++ {
+			r, g, b, _ := img.At(x, y).RGBA()
+			r8, g8, b8 := r>>8, g>>8, b>>8
+			// The drag copy is translucent over the line, so accept the
+			// accent colour blended with the card behind it.
+			if r8 >= 60 && r8 > g8 && g8 > b8 && r8-b8 >= 25 {
+				return true
+			}
+		}
+		return false
+	}
+	lineY := (bob.Y+bob.H+carol.Y)/2 - 1
+	if !hasAccent(lineY) && !hasAccent(lineY+1) {
+		t.Fatalf("no drop line in the gap between Bob and Carol at y=%v (bob bottom %v, carol top %v)", lineY, bob.Y+bob.H, carol.Y)
+	}
+	if hasAccent(bob.Y + bob.H - 1) {
+		t.Fatal("drop line is on Bob's bottom edge, want the gap center")
+	}
+	if hasAccent(carol.Y) {
+		t.Fatal("drop line is on Carol's top edge, want the gap center")
+	}
+}
