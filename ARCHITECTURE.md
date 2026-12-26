@@ -32,7 +32,7 @@ check it against `go.mod`, `mise.toml`, `mygo.json`, and
 | --- | --- |
 | Code state | commit [`7408f24f`](https://github.com/hu-ja-ja/BitCraft_Monitor/commit/7408f24f), 2026-12-26 |
 | Application version | `0.4.0`, from `mygo.json` |
-| UI and process | Go `1.27.5`, MyGo `v1.0.0-beta.14` |
+| UI and process | Go `1.27.5`, MyGo `v1.0.0-beta.16` |
 | Backend | Rust `1.100.1`, `cdylib` crate `backend`, tokio 1 |
 | Relay protocol | SpacetimeDB v2 BSATN, `v2.bsatn.spacetimedb`, `compression=None`; schema query `version=9` |
 | Platform | Windows 10 and 11, x64 (`x86_64-pc-windows-msvc`) |

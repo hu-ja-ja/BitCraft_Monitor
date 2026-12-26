@@ -568,12 +568,12 @@ func TestDetachedSettingsSwitch(t *testing.T) {
 	}
 	var fr, sw [4]float64
 	ok := false
-	for _, n := range tt.Access().Nodes {
-		if n.Label == locales.WindowKeyLabel() && n.Bounds.W > 50 {
-			fr, ok = [4]float64{n.Bounds.X, n.Bounds.Y, n.Bounds.W, n.Bounds.H}, true
+	for _, n := range tt.AccessAll() {
+		if n.Name == locales.WindowKeyLabel() && n.Bounds.W > 50 {
+			fr, ok = [4]float64{float64(n.Bounds.X), float64(n.Bounds.Y), float64(n.Bounds.W), float64(n.Bounds.H)}, true
 		}
-		if n.Label == locales.DetachedWindow() && n.Bounds.W <= 40 {
-			sw = [4]float64{n.Bounds.X, n.Bounds.Y, n.Bounds.W, n.Bounds.H}
+		if n.Name == locales.DetachedWindow() && n.Bounds.W <= 40 {
+			sw = [4]float64{float64(n.Bounds.X), float64(n.Bounds.Y), float64(n.Bounds.W), float64(n.Bounds.H)}
 		}
 	}
 	if !ok || sw[2] == 0 {

@@ -1,6 +1,6 @@
 [tools]
 go = "1.27.5"
-mr-boxington = "2.5.1"
+mr-boxington = "2.6.0"
 node = "26.14.0"
 pnpm = "12.14.0"
 rust = { version = "1.100.1", targets = ["x86_64-pc-windows-msvc"], components = ["clippy", "rustfmt", "rust-src"], mr_boxington = true }
