@@ -211,11 +211,15 @@ In the Accounts tab, open "Notifications & display" for an account and turn on
 
 ### Behavior
 
-- Turning custom settings on copies the current global values.
-- Turning it off removes the account's custom settings and returns to global
+- Turning custom settings on for the first time copies the current global
   values.
+- Turning them off returns to global values but keeps the custom settings.
+  Turning them on again restores the saved values.
+- "Reset account settings" is shown while saved custom settings exist. Confirming
+  reset deletes them and returns the account to global values; this also works
+  while custom settings are off.
 - Changing global settings does not affect accounts using custom settings.
-- Accounts without custom settings follow global changes immediately.
+- Accounts with custom settings off follow global changes immediately.
 - Removing an account deletes its custom settings too.
 
 ## Reducing Notifications and Data Traffic

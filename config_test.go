@@ -390,6 +390,41 @@ func TestSettingsAccountPrefs(t *testing.T) {
 	}
 }
 
+func TestDisabledAccountPrefsPersistUntilReset(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	s := loadSettings(path, testLogger())
+	saved := AccountSettings{
+		Notifications: AccountNotificationPrefs{Health: false, HealthMinLoss: 35, IdleSeconds: defaultIdleSeconds},
+		Display:       AccountDisplayPrefs{Health: false, Current: true},
+		ShowHistory:   false,
+	}
+	s.Update(func(c *Config) { c.setDisabledAccountPrefs(42, &saved) })
+
+	c := loadSettings(path, testLogger()).Get()
+	if got, ok := c.DisabledAccountPrefs[42]; !ok || got != saved {
+		t.Fatalf("disabled settings round trip = %+v, ok = %v; want %+v", got, ok, saved)
+	}
+	if _, ok := c.AccountPrefs[42]; ok {
+		t.Fatal("disabled settings are active")
+	}
+
+	s.Update(func(c *Config) { c.setAccountPrefs(42, &saved) })
+	c = loadSettings(path, testLogger()).Get()
+	if _, ok := c.DisabledAccountPrefs[42]; ok {
+		t.Fatal("activating account settings kept a disabled copy")
+	}
+
+	s.Update(func(c *Config) { c.disableAccountPrefs(42, saved) })
+	s.Update(func(c *Config) { c.resetAccountPrefs(42) })
+	c = loadSettings(path, testLogger()).Get()
+	if _, ok := c.AccountPrefs[42]; ok {
+		t.Fatal("reset kept active account settings")
+	}
+	if _, ok := c.DisabledAccountPrefs[42]; ok {
+		t.Fatal("reset kept disabled account settings")
+	}
+}
+
 func TestParsePercent(t *testing.T) {
 	cases := []struct {
 		in   string

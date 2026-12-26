@@ -11,6 +11,8 @@ type accountSignals struct {
 	confirmReset  *ui.Signal[bool]
 
 	custom             *ui.Signal[bool]
+	hasSaved           *ui.Signal[bool]
+	resetting          bool
 	notifyStamina      *ui.Signal[bool]
 	notifyStaminaMin   *ui.Signal[float64]
 	notifyHealth       *ui.Signal[bool]
@@ -50,6 +52,7 @@ func newAccountSignals(custom bool, v AccountSettings) *accountSignals {
 		confirmRemove:      ui.NewSignal(false),
 		confirmReset:       ui.NewSignal(false),
 		custom:             ui.NewSignal(custom),
+		hasSaved:           ui.NewSignal(custom),
 		notifyStamina:      ui.NewSignal(v.Notifications.Stamina),
 		notifyStaminaMin:   ui.NewSignal(v.Notifications.StaminaMinUse),
 		notifyHealth:       ui.NewSignal(v.Notifications.Health),
@@ -159,6 +162,9 @@ func (a *App) accountSignalsFor(id uint64) *accountSignals {
 		return s
 	}
 	s := newAccountSignals(false, a.globalAccountSettingsPeek())
+	if _, ok := cfg.DisabledAccountPrefs[id]; ok {
+		s.hasSaved.Set(true)
+	}
 	a.accountPrefs[id] = s
 	return s
 }
@@ -214,13 +220,42 @@ func (a *App) accountShowsHistory(id uint64) bool {
 	return true
 }
 
-// applyAccountSettings saves id's settings and updates what the overlay
-// fetches and shows. Custom settings off removes the saved override.
+// accountSettingsChanged persists custom settings and updates effective
+// settings when the account switches between global and custom values.
+func (a *App) accountSettingsChanged(id uint64, s *accountSignals, cur, prev accountSettingsState) {
+	if !cur.custom {
+		if !prev.custom {
+			return
+		}
+		if s.resetting {
+			s.resetting = false
+			s.hasSaved.Set(false)
+			a.cfg.Update(func(c *Config) { c.resetAccountPrefs(id) })
+		} else {
+			v := clampAccountSettings(prev.AccountSettings)
+			s.hasSaved.Set(true)
+			a.cfg.Update(func(c *Config) { c.disableAccountPrefs(id, v) })
+		}
+		s.load(a.globalAccountSettingsPeek())
+		a.applyAccountSettings(id, s)
+		return
+	}
+	if !prev.custom {
+		if saved, ok := a.cfg.Get().DisabledAccountPrefs[id]; ok {
+			s.load(saved)
+		}
+	}
+	a.applyAccountSettings(id, s)
+}
+
+// applyAccountSettings saves id's active custom settings and updates what the
+// overlay fetches and shows.
 func (a *App) applyAccountSettings(id uint64, s *accountSignals) {
 	var next *AccountSettings
 	if st := s.statePeek(); st.custom {
 		v := clampAccountSettings(st.AccountSettings)
 		next = &v
+		s.hasSaved.Set(true)
 	}
 	a.cfg.Update(func(c *Config) { c.setAccountPrefs(id, next) })
 	a.refreshFetch()
@@ -235,12 +270,22 @@ func (a *App) deleteAccountSettings(id uint64) {
 	a.removeDetachedAccount(id)
 	delete(a.accountPrefs, id)
 	a.removeHistoryForAccount(id)
-	a.cfg.Update(func(c *Config) { c.setAccountPrefs(id, nil) })
+	a.cfg.Update(func(c *Config) { c.resetAccountPrefs(id) })
 	a.notifyMu.Lock()
 	delete(a.recentNotify, id)
 	a.notifyMu.Unlock()
 	a.refreshFetch()
 	a.refreshNotifyBadges()
+}
+
+func (a *App) resetAccountSettings(id uint64, s *accountSignals) {
+	if s.custom.Peek() {
+		s.resetting = true
+		s.custom.Set(false)
+		return
+	}
+	a.cfg.Update(func(c *Config) { c.resetAccountPrefs(id) })
+	s.hasSaved.Set(false)
 }
 
 // accountDisplayFor returns id's effective card display settings, following

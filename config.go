@@ -33,6 +33,8 @@ type Config struct {
 	Notifications NotificationPrefs          `json:"notifications"`
 	Panel         PanelPrefs                 `json:"panel"`
 	AccountPrefs  map[uint64]AccountSettings `json:"account_prefs,omitempty"`
+	// DisabledAccountPrefs keeps custom values while an account follows globals.
+	DisabledAccountPrefs map[uint64]AccountSettings `json:"disabled_account_prefs,omitempty"`
 	// DetachedAccounts are the accounts whose player cards open as separate
 	// windows instead of staying in the overlay.
 	DetachedAccounts []uint64 `json:"detached_accounts,omitempty"`
@@ -164,6 +166,9 @@ func (c Config) accountNotificationPrefs(id uint64) AccountNotificationPrefs {
 // setAccountPrefs replaces id's custom settings, or removes them when v is
 // nil. The map is copied so readers holding a Config keep a stable snapshot.
 func (c *Config) setAccountPrefs(id uint64, v *AccountSettings) {
+	if v != nil {
+		c.setDisabledAccountPrefs(id, nil)
+	}
 	if v == nil {
 		if _, ok := c.AccountPrefs[id]; !ok {
 			return
@@ -186,6 +191,41 @@ func (c *Config) setAccountPrefs(id uint64, v *AccountSettings) {
 	}
 	next[id] = *v
 	c.AccountPrefs = next
+}
+
+func (c *Config) setDisabledAccountPrefs(id uint64, v *AccountSettings) {
+	if v == nil {
+		if _, ok := c.DisabledAccountPrefs[id]; !ok {
+			return
+		}
+		next := make(map[uint64]AccountSettings, len(c.DisabledAccountPrefs)-1)
+		for k, s := range c.DisabledAccountPrefs {
+			if k != id {
+				next[k] = s
+			}
+		}
+		c.DisabledAccountPrefs = next
+		return
+	}
+	if old, ok := c.DisabledAccountPrefs[id]; ok && old == *v {
+		return
+	}
+	next := make(map[uint64]AccountSettings, len(c.DisabledAccountPrefs)+1)
+	for k, s := range c.DisabledAccountPrefs {
+		next[k] = s
+	}
+	next[id] = *v
+	c.DisabledAccountPrefs = next
+}
+
+func (c *Config) disableAccountPrefs(id uint64, v AccountSettings) {
+	c.setAccountPrefs(id, nil)
+	c.setDisabledAccountPrefs(id, &v)
+}
+
+func (c *Config) resetAccountPrefs(id uint64) {
+	c.setAccountPrefs(id, nil)
+	c.setDisabledAccountPrefs(id, nil)
 }
 
 // setDetached adds or removes id from the detached player cards, copying the
@@ -371,6 +411,9 @@ func loadSettings(path string, log *slog.Logger) *settingsStore {
 	s.cfg.Notifications.NotifyCooldownSeconds = clampNotifyCooldownSeconds(s.cfg.Notifications.NotifyCooldownSeconds)
 	for id, v := range s.cfg.AccountPrefs {
 		s.cfg.AccountPrefs[id] = clampAccountSettings(v)
+	}
+	for id, v := range s.cfg.DisabledAccountPrefs {
+		s.cfg.DisabledAccountPrefs[id] = clampAccountSettings(v)
 	}
 	s.cfg.DetachedAccounts = normalizeDetachedAccounts(s.cfg.DetachedAccounts, s.cfg.Accounts)
 	return s

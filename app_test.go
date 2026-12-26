@@ -199,6 +199,32 @@ func TestAccountSettingsPanelPersists(t *testing.T) {
 		!saved.Notifications.Idle || saved.Notifications.IdleSeconds != 45 || !saved.Notifications.IdleSnooze || saved.Notifications.TravelMinDistance != 40 || !saved.Display.DetachedBottomUp {
 		t.Fatalf("saved account settings = %+v, ok = %v", saved, ok)
 	}
+	if err := tt.Click(locales.AccountCustomSettings()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if st.custom.Get() {
+		t.Fatal("turning custom settings off did not disable them")
+	}
+	if _, ok := a.cfg.Get().AccountPrefs[42]; ok {
+		t.Fatal("disabled account settings remained active")
+	}
+	if got, ok := a.cfg.Get().DisabledAccountPrefs[42]; !ok || got != saved {
+		t.Fatalf("disabled account settings = %+v, ok = %v; want %+v", got, ok, saved)
+	}
+	if got := a.accountDisplayPeek(42); got != a.globalAccountSettingsPeek().Display {
+		t.Fatalf("disabled account display = %+v, want global %+v", got, a.globalAccountSettingsPeek().Display)
+	}
+	if !tt.HasText(locales.ResetAccountSettingsAction()) {
+		t.Fatal("reset action missing while saved custom settings are disabled")
+	}
+	if err := tt.Click(locales.AccountCustomSettings()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !st.custom.Get() || a.cfg.Get().AccountPrefs[42] != saved {
+		t.Fatalf("re-enabled account settings = %+v, custom = %v", a.cfg.Get().AccountPrefs[42], st.custom.Get())
+	}
 	if err := tt.Click(locales.ResetAccountSettingsAction()); err != nil {
 		t.Fatal(err)
 	}
@@ -230,8 +256,65 @@ func TestAccountSettingsPanelPersists(t *testing.T) {
 	if _, ok := a.cfg.Get().AccountPrefs[42]; ok || st.custom.Get() {
 		t.Fatal("confirmed reset kept custom settings")
 	}
+	if _, ok := a.cfg.Get().DisabledAccountPrefs[42]; ok {
+		t.Fatal("confirmed reset kept disabled custom settings")
+	}
 	if tt.HasText(locales.ResetAccountSettingsAction()) || tt.HasText(locales.ResetAccountSettingsTitle()) {
 		t.Fatal("reset action or confirmation stayed visible after reset")
+	}
+}
+
+func TestDisabledAccountSettingsRestoreAfterRestart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	saved := AccountSettings{
+		Notifications: AccountNotificationPrefs{
+			Health: false, HealthMinLoss: 35, IdleSeconds: defaultIdleSeconds,
+		},
+		Display: AccountDisplayPrefs{
+			Health: false, Satiation: true, Current: false, Passive: true,
+			Placeables: false, NotifyBadges: false, DetachedBottomUp: true,
+		},
+		ShowHistory: false,
+	}
+	initial := loadSettings(path, testLogger())
+	initial.Update(func(c *Config) { c.setDisabledAccountPrefs(42, &saved) })
+
+	a := newSettingsTestApp(t)
+	a.cfg = loadSettings(path, testLogger())
+	a.windowKeys = map[uint64]*ui.Signal[string]{}
+	lang := "ja"
+	i18n.SetLocaleFunc(func() string { return lang })
+	t.Cleanup(func() { i18n.SetLocaleFunc(nil) })
+	v := settingsAccount{EntityID: 42, Username: "Alice", Region: 1}
+	tt := ui.NewTester(func() {
+		ui.Current().SetTheme(appTheme())
+		a.settingsAccountRow(v)
+	}, 600, 900)
+	t.Cleanup(tt.Close)
+	tt.SetLocale("ja")
+
+	st := a.accountSignalsFor(42)
+	if st.custom.Get() || !st.hasSaved.Get() {
+		t.Fatalf("reloaded account state: custom=%v, hasSaved=%v; want false, true", st.custom.Get(), st.hasSaved.Get())
+	}
+	st.open.Set(true)
+	tt.Frame()
+	if !tt.HasText(locales.ResetAccountSettingsAction()) {
+		t.Fatal("reset action missing for saved settings after restart")
+	}
+
+	if err := tt.Click(locales.AccountCustomSettings()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !st.custom.Get() {
+		t.Fatal("turning custom settings on after restart did not enable them")
+	}
+	if got, ok := a.cfg.Get().AccountPrefs[42]; !ok || got != saved {
+		t.Fatalf("restored account settings = %+v, ok = %v; want %+v", got, ok, saved)
+	}
+	if _, ok := a.cfg.Get().DisabledAccountPrefs[42]; ok {
+		t.Fatal("re-enabling after restart kept a duplicate disabled copy")
 	}
 }
 
@@ -275,14 +358,33 @@ func TestAccountSettingsApplyAndResolve(t *testing.T) {
 		t.Fatalf("custom satiation notification prefs = %+v", np)
 	}
 
+	prev := st.statePeek()
 	st.custom.Set(false)
-	st.load(a.globalAccountSettingsPeek())
-	a.applyAccountSettings(42, st)
+	a.accountSettingsChanged(42, st, st.statePeek(), prev)
 	if _, ok := a.cfg.Get().AccountPrefs[42]; ok {
-		t.Fatal("disabling custom settings kept the saved override")
+		t.Fatal("disabling custom settings kept the active override")
+	}
+	if got, ok := a.cfg.Get().DisabledAccountPrefs[42]; !ok || got != saved {
+		t.Fatalf("disabling custom settings saved = %+v, ok = %v; want %+v", got, ok, saved)
 	}
 	if a.accountDisplayPeek(42).Health || a.accountDisplayPeek(42).Satiation {
 		t.Fatal("account did not return to global settings")
+	}
+	prev = st.statePeek()
+	st.custom.Set(true)
+	a.accountSettingsChanged(42, st, st.statePeek(), prev)
+	if got, ok := a.cfg.Get().AccountPrefs[42]; !ok || got != saved {
+		t.Fatalf("re-enabled custom settings = %+v, ok = %v; want %+v", got, ok, saved)
+	}
+	if _, ok := a.cfg.Get().DisabledAccountPrefs[42]; ok {
+		t.Fatal("re-enabling custom settings kept a duplicate disabled copy")
+	}
+	prev = st.statePeek()
+	st.custom.Set(false)
+	a.accountSettingsChanged(42, st, st.statePeek(), prev)
+	a.resetAccountSettings(42, st)
+	if _, ok := a.cfg.Get().DisabledAccountPrefs[42]; ok {
+		t.Fatal("reset while disabled kept saved account settings")
 	}
 }
 

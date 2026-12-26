@@ -322,6 +322,10 @@ both global preferences and per-account overrides, so hiding health or
 disabling a notification also reduces relay traffic. Spawn alerts imply the
 placeable data needed to classify them.
 
+The config keeps active per-account overrides separate from disabled saved
+overrides. Turning custom settings off restores global behavior without
+discarding the saved values; reset and account removal clear both.
+
 `QueryState` reconciles desired sets additively:
 
 - A replacement keeps the old set active until the new set has applied, then

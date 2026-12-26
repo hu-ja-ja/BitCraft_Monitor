@@ -556,7 +556,7 @@ func (a *App) settingsAccountRow(v settingsAccount) {
 			ui.Text(locales.AccountSettingsTrigger).Style(s.FontSize(11), s.TextColor(cMuted))
 		})
 		co.Panel(func(ui.Element) {
-			a.accountSettingsPanel(st, v.Username)
+			a.accountSettingsPanel(st, v.EntityID, v.Username)
 		})
 	})
 }
@@ -666,24 +666,18 @@ func (a *App) watchAccountSettings(id uint64, st *accountSignals) {
 			first = false
 			return
 		}
-		if !cur.custom && !prev.custom {
-			return
-		}
-		if !cur.custom {
-			st.load(a.globalAccountSettingsPeek())
-		}
-		a.applyAccountSettings(id, st)
+		a.accountSettingsChanged(id, st, cur, prev)
 	}, func(x, y accountSettingsState) bool { return x == y })
 }
 
-func (a *App) accountSettingsPanel(st *accountSignals, username string) {
+func (a *App) accountSettingsPanel(st *accountSignals, id uint64, username string) {
 	ui.Column().Style(s.Gap(6)).Children(func() {
 		ui.Row().Style(s.Of(settingRowStyle, s.Background(cChip), s.Padding(8, 10))).Children(func() {
 			ui.Column().Style(s.Gap(2), s.Grow(1)).Children(func() {
 				ui.Text(locales.AccountCustomSettings).Style(s.FontWeight(s.Bold), s.TextColor(cText))
 				ui.Text(locales.AccountCustomSettingsHint).Style(mutedStyle)
 			})
-			ui.Show(st.custom, func() {
+			ui.Show(st.hasSaved, func() {
 				ui.Button(locales.ResetAccountSettingsAction()).Style(textButtonStyle).OnClick(func() {
 					st.confirmReset.Set(true)
 				})
@@ -742,7 +736,7 @@ func (a *App) accountSettingsPanel(st *accountSignals, username string) {
 					s.Hover(s.Background(s.RGBA(255, 96, 96, 0.12)), s.BorderColor(cDanger)),
 				).OnClick(func() {
 					st.confirmReset.Set(false)
-					st.custom.Set(false)
+					a.resetAccountSettings(id, st)
 				})
 			})
 		})
