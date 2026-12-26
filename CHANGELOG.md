@@ -1,5 +1,32 @@
 # Changelog
 
+## 1.0.0
+
+### Added
+
+- Add optional alerts for placeable completions and state changes.
+- Add optional repeat reminders for idle alerts. They repeat every 30 seconds,
+  up to 10 times while the same idle period continues.
+- Allow users to set a minimum travel distance for completion alerts.
+- Passive crafting jobs are now grouped by city, with a separate full-list
+  window available for each account.
+- Each player's card can be opened in its own headerless window. An option
+  keeps the window's bottom edge fixed so the card grows upward.
+- Add a reset control for saved per-account settings.
+
+### Improved
+
+- Moved relay connections and subscription management into a Rust native
+  module, improving reliability and reducing unnecessary data requests.
+- Idle time normally starts from the last recognized activity. Natural stamina
+  and HP recovery now count as activity only while the matching buffs are active.
+  Idle detection is suppressed while stunned; for knocked-out players, idle
+  time is measured from the end of the stun.
+- Travel detection now recognizes continuous movement, including while
+  mounted, but ignores one-off position jumps such as mounting or teleporting.
+- Reorganized the settings screen and clarified the per-account settings
+  controls.
+
 ## 0.4.0
 
 - Show satiation and notify when it runs low.
