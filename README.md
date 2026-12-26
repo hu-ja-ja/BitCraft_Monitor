@@ -121,26 +121,6 @@ corresponding game window. Matching is performed in the following order:
 6. **Single window fallback:** The only open game window, when this is the
    only tracked account online.
 
-## Differences from BitJita's Player Dashboard
-
-[BitJita](https://bitjita.com)'s Player Dashboard is a browser page for checking
-health, stamina, base stats, regeneration, combat values and profession power.
-BitCraft Monitor does not reimplement the Player Dashboard; it is an overlay
-that stays on screen during play so you can see changes.
-
-Health and stamina values overlap, but BitCraft Monitor shows them continuously.
-
-- Check the current state of multiple accounts across multiple regions in one
-  panel without opening a browser. When locked, clicks pass through to the game
-  underneath.
-- Get notified when crafting or building finishes, a gathering node is depleted,
-  stamina is full, HP drops, travel ends, or an account stays idle, and click a
-  notification to bring the corresponding game window to the foreground.
-- See current activity such as crafting progress, building and terraforming,
-  gathering node health and remaining buff time. When stamina or a similar
-  pause stops the work, it stays displayed with progress from other players
-  until the character moves.
-
 ## Documentation
 
 Detailed documentation lives in [docs/](docs/) and at the
