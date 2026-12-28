@@ -127,19 +127,16 @@ func (a *App) applyPrefs(p, prev prefs) {
 			if a.unlockMods != nil {
 				a.unlockMods.Set(p.shortcuts.unlockMods)
 			}
-			a.unlockMask.Store(uint32(shortcutModifiers(p.shortcuts.unlockMods)))
 		}
 		if p.shortcuts.cardFocusClick != prev.shortcuts.cardFocusClick {
 			if a.cardFocusClick != nil {
 				a.cardFocusClick.Set(p.shortcuts.cardFocusClick)
 			}
-			a.cardLayerFocusMask.Store(uint32(cardLayerGestureMods(p.shortcuts.cardFocusClick)))
 		}
 		if p.shortcuts.cardDetachClick != prev.shortcuts.cardDetachClick {
 			if a.cardDetachClick != nil {
 				a.cardDetachClick.Set(p.shortcuts.cardDetachClick)
 			}
-			a.cardLayerDetachMask.Store(uint32(cardLayerGestureMods(p.shortcuts.cardDetachClick)))
 		}
 		if p.shortcuts.switchWindow != prev.shortcuts.switchWindow && a.switchWindowShortcut != nil {
 			a.switchWindowShortcut.Set(p.shortcuts.switchWindow)

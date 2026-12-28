@@ -78,6 +78,10 @@ type App struct {
 	unlockMask           atomic.Uint32
 	cardLayerFocusMask   atomic.Uint32
 	cardLayerDetachMask  atomic.Uint32
+	cardFocusVK          atomic.Uint32
+	cardFocusMods        atomic.Uint32
+	cardDetachVK         atomic.Uint32
+	cardDetachMods       atomic.Uint32
 	switchWindowVK       atomic.Uint32
 	switchWindowMods     atomic.Uint32
 	hotkeysRecording     bool
@@ -152,6 +156,8 @@ type App struct {
 	detachedWins          map[uint64]*detachedWindowState
 	detachedWindowFactory func(mygo.WindowOptions) detachedWindowHandle
 	detachedWorkAreaFn    func() mygo.Rectangle
+	cursorScreenPointFn   func() mygo.Point
+	windowAtScreenPointFn func(mygo.Point) (uintptr, bool)
 	tray                  *mygo.Tray
 
 	overlayCtx           *ui.Context
@@ -316,9 +322,6 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 		notifyHistory:    ui.NewSignalFunc([]notifyRecord(nil), nil),
 		historyStatic:    ui.NewSignal[*bitcraft.Static](nil),
 	}
-	a.unlockMask.Store(uint32(shortcutModifiers(c.Shortcuts.UnlockMods)))
-	a.cardLayerFocusMask.Store(uint32(cardLayerGestureMods(c.Shortcuts.CardFocusClick)))
-	a.cardLayerDetachMask.Store(uint32(cardLayerGestureMods(c.Shortcuts.CardDetachClick)))
 	a.syncPlayerShortcuts(initial.Accounts)
 	for _, acc := range c.Accounts {
 		a.accountSignalsFor(acc.EntityID)

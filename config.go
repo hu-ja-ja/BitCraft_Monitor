@@ -44,9 +44,8 @@ type Config struct {
 	GameLocale       string         `json:"game_locale"`
 }
 
-// ShortcutsPrefs stores global shortcut accelerators and the foreground-gated
-// window-switch input, a key accelerator or Mouse1..5 chord. An empty value
-// disables that shortcut.
+// ShortcutsPrefs stores global shortcuts, the temporary unlock modifier, and
+// card/window gesture inputs. An empty value disables that shortcut or input.
 type ShortcutsPrefs struct {
 	Overlay         string            `json:"overlay"`
 	Settings        string            `json:"settings"`

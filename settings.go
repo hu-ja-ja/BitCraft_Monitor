@@ -1103,10 +1103,14 @@ func (a *App) shortcutsTab(accounts *ui.Signal[[]settingsAccount]) {
 
 		settingsGroup(locales.OverlayGestureSection(), func() {
 			a.modifierSelectRow(locales.ShortcutUnlockAction(), a.unlockMods)
-			a.mouseShortcutSettingRow(shortcutOverlayID+"-focus", locales.ShortcutCardFocusAction(),
-				a.cardFocusClick, a.validateCardFocusGesture)
-			a.mouseShortcutSettingRow(shortcutOverlayID+"-detach", locales.ShortcutCardDetachAction(),
-				a.cardDetachClick, a.validateCardDetachGesture)
+			a.cardGestureSettingRow(shortcutOverlayID+"-focus", locales.ShortcutCardFocusAction(), a.cardFocusClick)
+			a.cardGestureSettingRow(shortcutOverlayID+"-detach", locales.ShortcutCardDetachAction(), a.cardDetachClick)
+			ui.Text(func() string {
+				if shortcutStringGet(a.unlockMods) == "" {
+					return locales.OverlayGestureUnlockNoneHint()
+				}
+				return locales.OverlayGestureUnlockHint()
+			}).Style(mutedStyle)
 		})
 
 		settingsGroup(locales.PlayerFocusSection(), func() {
@@ -1126,13 +1130,18 @@ func (a *App) shortcutsTab(accounts *ui.Signal[[]settingsAccount]) {
 	})
 }
 
-func (a *App) mouseShortcutSettingRow(id, label string, sig *ui.Signal[string], validate func(mouseGesture) error) {
+func (a *App) cardGestureSettingRow(id, label string, sig *ui.Signal[string]) {
+	mods := func() ui.Modifiers { return shortcutModifiers(shortcutStringGet(a.unlockMods)) }
 	ui.Row().Style(settingRowStyle).Children(func() {
 		ui.Text(label).Style(s.Grow(1))
-		squareMouseShortcutRecorder(sig, label, locales.ShortcutGesturePlaceholder(), validate,
+		squareCardGestureRecorder(sig, mods, label, locales.ShortcutGesturePlaceholder(),
+			func(g cardGesture) error { return a.validateCardGesture(id, g) },
 			func(stop func()) { a.beginShortcutRecording(id, stop) },
 			func() { a.endShortcutRecording(id) },
-			nil,
+			func() {
+				a.applyHotkeys()
+				a.persistPrefsSoon()
+			},
 		).Style(s.Width(settingsControlWidth), s.NoShrink(true))
 	})
 }
@@ -1192,7 +1201,15 @@ func (a *App) modifierSelectRow(label string, sig *ui.Signal[string]) {
 		if sig == nil {
 			return
 		}
-		squareSelect(sig, modifierComboOptions, func(v string) string {
+		squareSelect(sig, func() []string {
+			opts := make([]string, 0, len(modifierComboOptions))
+			for _, v := range modifierComboOptions {
+				if a.unlockModsAllowed(v) {
+					opts = append(opts, v)
+				}
+			}
+			return opts
+		}, func(v string) string {
 			if v == "" {
 				return locales.ModifierNone()
 			}

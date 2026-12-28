@@ -15,6 +15,7 @@ import (
 
 type fakeDetachedWindow struct {
 	opts     mygo.WindowOptions
+	handle   uintptr
 	x        int
 	y        int
 	width    int
@@ -29,7 +30,8 @@ type fakeDetachedWindow struct {
 	alwaysOn bool
 }
 
-func (f *fakeDetachedWindow) Show() { f.shown++ }
+func (f *fakeDetachedWindow) Show()                 { f.shown++ }
+func (f *fakeDetachedWindow) NativeHandle() uintptr { return f.handle }
 func (f *fakeDetachedWindow) Close() {
 	if f.closed {
 		return
@@ -91,11 +93,50 @@ func newDetachedTestApp(t *testing.T, views ...bitcraft.AccountView) *App {
 func newFakeDetachedWindows(a *App) *[]*fakeDetachedWindow {
 	var made []*fakeDetachedWindow
 	a.detachedWindowFactory = func(opts mygo.WindowOptions) detachedWindowHandle {
-		w := &fakeDetachedWindow{opts: opts, width: opts.Width, height: opts.Height}
+		w := &fakeDetachedWindow{opts: opts, handle: uintptr(len(made) + 1), width: opts.Width, height: opts.Height}
 		made = append(made, w)
 		return w
 	}
 	return &made
+}
+
+func TestCardAtScreenCursorFindsDetachedCard(t *testing.T) {
+	a := newDetachedTestApp(t,
+		bitcraft.AccountView{EntityID: 7, Username: "Alice", Online: true},
+		bitcraft.AccountView{EntityID: 8, Username: "Bob", Online: true},
+	)
+	made := newFakeDetachedWindows(a)
+	a.openDetachedWindow(7)
+	a.openDetachedWindow(8)
+	win := (*made)[0]
+	win.SetBounds(mygo.Rectangle{X: 400, Y: 200, Width: detachedCardWidth, Height: detachedCardDefaultHeight})
+	(*made)[1].SetBounds(win.Bounds())
+	tt := ui.NewTester(func() {
+		ui.Current().SetTheme(appTheme())
+		a.detachedWindowView(7)
+	}, detachedCardWidth, detachedCardDefaultHeight)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+	el := a.cardEls[7]
+	if !el.Valid() {
+		t.Fatal("detached card element was not laid out")
+	}
+	a.cardEls[8] = el
+	r := el.Bounds()
+	want := ui.Point{X: r.X + r.W/2, Y: r.Y + r.H/2}
+	screenLocal := ui.Point{X: float32(int(want.X)), Y: float32(int(want.Y))}
+	a.cursorScreenPointFn = func() mygo.Point {
+		return mygo.Point{X: 400 + int(want.X), Y: 200 + int(want.Y)}
+	}
+	a.windowAtScreenPointFn = func(mygo.Point) (uintptr, bool) { return (*made)[1].NativeHandle(), true }
+	id, got := a.cardAtScreenCursor()
+	if id != 8 || got != screenLocal {
+		t.Fatalf("topmost card under screen cursor = %d at %+v, want 8 at %+v", id, got, screenLocal)
+	}
+	a.windowAtScreenPointFn = func(mygo.Point) (uintptr, bool) { return 99, true }
+	if id, _ := a.cardAtScreenCursor(); id != 0 {
+		t.Fatalf("card under another window = %d, want none", id)
+	}
 }
 
 func TestDetachedWindowsTrackOnePerAccount(t *testing.T) {

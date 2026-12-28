@@ -32,14 +32,18 @@ func TestShortcutConfigDefaultsAndNormalization(t *testing.T) {
 	if got := loadSettings(path, testLogger()).Get().Shortcuts; !reflect.DeepEqual(got, defaultShortcuts()) {
 		t.Fatalf("old config shortcuts = %+v, want defaults %+v", got, defaultShortcuts())
 	}
-	write(`{"shortcuts":{"overlay":"","settings":"Ctrl+Alt+S","history":"bad+","lock":"Ctrl+Alt+L","unlock_mods":"Alt","card_focus_click":"Ctrl+Alt+Middle","card_detach_click":"bad"}}`)
+	write(`{"shortcuts":{"overlay":"","settings":"Ctrl+Alt+S","history":"bad+","lock":"Ctrl+Alt+L","unlock_mods":"Alt","card_focus_click":"Ctrl+Click","card_detach_click":"bad"}}`)
 	want := ShortcutsPrefs{
 		Overlay: "", Settings: "Ctrl+Alt+S", History: defaultShortcutHistory, Lock: "Ctrl+Alt+L",
 		SwitchWindow: defaultSwitchWindowShortcut,
-		UnlockMods:   "Alt", CardFocusClick: "Ctrl+Alt+Middle", CardDetachClick: defaultCardDetachClick,
+		UnlockMods:   "Alt", CardFocusClick: "Click", CardDetachClick: defaultCardDetachClick,
 	}
 	if got := loadSettings(path, testLogger()).Get().Shortcuts; !reflect.DeepEqual(got, want) {
 		t.Fatalf("normalized shortcuts = %+v, want %+v", got, want)
+	}
+	write(`{"shortcuts":{"unlock_mods":"Ctrl","card_focus_click":"Ctrl+Alt+F"}}`)
+	if got := loadSettings(path, testLogger()).Get().Shortcuts.CardFocusClick; got != "Ctrl+Alt+F" {
+		t.Fatalf("input modifier overlapping unlock key was lost: %q", got)
 	}
 	write(`{"version":9,"shortcuts":{"switch_window":""}}`)
 	if got := loadSettings(path, testLogger()).Get().Shortcuts.SwitchWindow; got != "" {
@@ -200,6 +204,15 @@ func TestApplyHotkeysRegistersConflictsAndPauses(t *testing.T) {
 	if got := a.switchWindowVK.Load(); got != 0x06 {
 		t.Fatalf("switch-window mouse vk = %#x, want 0x06", got)
 	}
+	a.cardFocusClick.Set("Shift+F")
+	a.cardDetachClick.Set("Mouse4")
+	a.applyHotkeys()
+	if a.cardFocusVK.Load() != 'F' || ui.Modifiers(a.cardFocusMods.Load()) != ui.Ctrl|ui.Shift {
+		t.Fatalf("card-focus polling = %#x/%v, want F/Ctrl+Shift", a.cardFocusVK.Load(), ui.Modifiers(a.cardFocusMods.Load()))
+	}
+	if a.cardDetachVK.Load() != 0x05 || ui.Modifiers(a.cardDetachMods.Load()) != ui.Ctrl {
+		t.Fatalf("card-detach polling = %#x/%v, want Mouse4/Ctrl", a.cardDetachVK.Load(), ui.Modifiers(a.cardDetachMods.Load()))
+	}
 	joined := strings.Join(registered, ",")
 	for _, acc := range []string{"Ctrl+Alt+1", "Ctrl+Alt+2", "Ctrl+Alt+O", "Ctrl+Alt+H", "Ctrl+Alt+L"} {
 		if !strings.Contains(joined, acc) {
@@ -236,6 +249,9 @@ func TestApplyHotkeysRegistersConflictsAndPauses(t *testing.T) {
 	if got := a.switchWindowVK.Load(); got != 0 {
 		t.Fatalf("switch-window mouse stayed armed while recording: vk=%#x", got)
 	}
+	if a.cardFocusVK.Load() != 0 || a.cardDetachVK.Load() != 0 {
+		t.Fatal("card actions stayed armed while recording")
+	}
 	beforeReg := len(registered)
 	a.shortcutSettings.Set(ui.KeyShortcut{})
 	a.applyHotkeys()
@@ -248,6 +264,9 @@ func TestApplyHotkeysRegistersConflictsAndPauses(t *testing.T) {
 	}
 	if got := a.switchWindowVK.Load(); got != 0x06 {
 		t.Fatalf("switch-window mouse after recording = %#x, want 0x06", got)
+	}
+	if a.cardFocusVK.Load() != 'F' || a.cardDetachVK.Load() != 0x05 {
+		t.Fatalf("card actions did not resume after recording: focus=%#x detach=%#x", a.cardFocusVK.Load(), a.cardDetachVK.Load())
 	}
 
 	registered = nil
@@ -348,29 +367,60 @@ func TestModifierCombosParseAndMatch(t *testing.T) {
 		}
 	}
 
-	mouseCases := map[string]struct {
-		g    mouseGesture
-		ok   bool
-		norm string
+	gestureCases := []struct {
+		raw       string
+		ok        bool
+		mouse     bool
+		button    int
+		mods      ui.Modifiers
+		key       ui.Key
+		canonical string
 	}{
-		"":                 {mouseGesture{}, true, ""},
-		"Ctrl+Click":       {mouseGesture{ui.Ctrl, 0}, true, "Ctrl+Click"},
-		"Alt+Ctrl+Middle":  {mouseGesture{ui.Ctrl | ui.Alt, 2}, true, "Ctrl+Alt+Middle"},
-		"Ctrl+":            {mouseGesture{}, false, defaultCardFocusClick},
-		"Click":            {mouseGesture{}, false, defaultCardFocusClick},
-		"Ctrl+Super+Click": {mouseGesture{}, false, defaultCardFocusClick},
+		{"", true, false, 0, 0, ui.KeyUnknown, ""},
+		{"Click", true, true, 1, 0, ui.KeyUnknown, "Click"},
+		{"Mouse2", true, true, 2, 0, ui.KeyUnknown, "Mouse2"},
+		{"Middle", true, true, 3, 0, ui.KeyUnknown, "Middle"},
+		{"Ctrl+Click", true, true, 1, 0, ui.KeyUnknown, "Click"},
+		{"Alt+Ctrl+Middle", true, true, 3, 0, ui.KeyUnknown, "Middle"},
+		{"Ctrl+Mouse4", true, true, 4, ui.Ctrl, ui.KeyUnknown, "Ctrl+Mouse4"},
+		{"Ctrl+Alt+F", true, false, 0, ui.Ctrl | ui.Alt, ui.KeyF, "Ctrl+Alt+F"},
+		{"F", true, false, 0, 0, ui.KeyF, "F"},
+		{"Right", true, false, 0, 0, ui.KeyRight, "Right"},
+		{"Ctrl+Right", true, false, 0, ui.Ctrl, ui.KeyRight, "Ctrl+Right"},
+		{"Ctrl+", false, false, 0, 0, ui.KeyUnknown, ""},
+		{"Ctrl+Super+Click", false, false, 0, 0, ui.KeyUnknown, ""},
 	}
-	for raw, want := range mouseCases {
-		got, ok := parseMouseGesture(raw)
-		if ok != want.ok || (ok && got != want.g) {
-			t.Errorf("parseMouseGesture(%q) = (%+v, %v), want (%+v, %v)", raw, got, ok, want.g, want.ok)
-		}
-		if norm := normalizeMouseGesture(raw, defaultCardFocusClick); norm != want.norm {
-			t.Errorf("normalizeMouseGesture(%q) = %q, want %q", raw, norm, want.norm)
+	for _, tc := range gestureCases {
+		got, ok := parseCardGesture(tc.raw)
+		if ok != tc.ok || ok && (got.mouse != tc.mouse || got.button != tc.button ||
+			got.mods != tc.mods || got.key.Key != tc.key || got.canonical != tc.canonical) {
+			t.Errorf("parseCardGesture(%q) = (%+v, %v), want mouse=%v button=%d mods=%v key=%v canonical=%q",
+				tc.raw, got, ok, tc.mouse, tc.button, tc.mods, tc.key, tc.canonical)
 		}
 	}
-	if got := displayMouseGesture("Alt+Ctrl+Middle"); got != "Ctrl+Alt+中クリック" {
-		t.Errorf("displayMouseGesture = %q", got)
+	if got := normalizeCardGesture("Ctrl+Alt+F", defaultCardFocusClick); got != "Ctrl+Alt+F" {
+		t.Errorf("normalizeCardGesture changed the independently stored input: %q", got)
+	}
+	if got := normalizeCardGesture("Ctrl+Click", defaultCardFocusClick); got != "Click" {
+		t.Errorf("legacy mouse shortcut normalized to %q, want Click", got)
+	}
+	if got := normalizeCardGesture("bad", defaultCardFocusClick); got != "Click" {
+		t.Errorf("invalid card gesture normalized to %q, want Click", got)
+	}
+	if got := displayCardGesture("Middle", ui.Ctrl); got != "Ctrl+中クリック" {
+		t.Errorf("displayCardGesture with modifiers = %q", got)
+	}
+	if got := displayCardGesture("Mouse2", 0); got != "右クリック" {
+		t.Errorf("displayCardGesture without modifiers = %q", got)
+	}
+	if got := displayCardGesture("Right", 0); got != "Right" {
+		t.Errorf("displayCardGesture for the right arrow key = %q", got)
+	}
+	if got := displayCardGesture("Alt+F", ui.Ctrl); got != "Ctrl+Alt+F" {
+		t.Errorf("displayCardGesture did not combine key inputs: %q", got)
+	}
+	if got := displayCardGesture("Alt+F", ui.Alt); got != "Alt+F" {
+		t.Errorf("displayCardGesture duplicated a shared modifier: %q", got)
 	}
 	a := newSettingsTestApp(t)
 	if !a.cardFocusMatches(0, ui.Ctrl) || a.cardFocusMatches(2, ui.Ctrl) || a.cardFocusMatches(0, ui.Alt) {
@@ -380,32 +430,119 @@ func TestModifierCombosParseAndMatch(t *testing.T) {
 	if a.cardFocusMatches(0, ui.Ctrl) {
 		t.Fatal("disabled card focus gesture matched Ctrl")
 	}
-	a.cardFocusClick.Set("Ctrl+Alt+Middle")
-	if !a.cardFocusMatches(2, ui.Ctrl|ui.Alt) || a.cardFocusMatches(2, ui.Ctrl|ui.Alt|ui.Shift) || a.cardFocusMatches(0, ui.Ctrl|ui.Alt) {
+	a.cardFocusClick.Set("Middle")
+	if !a.cardFocusMatches(2, ui.Ctrl) || a.cardFocusMatches(2, ui.Ctrl|ui.Alt) || a.cardFocusMatches(0, ui.Ctrl) {
 		t.Fatal("changed card focus gesture matching is wrong")
 	}
-	a.cardDetachClick.Set("Ctrl+Click")
+	a.unlockMods.Set("Alt")
+	if !a.cardFocusMatches(2, ui.Alt) || a.cardFocusMatches(2, ui.Ctrl) {
+		t.Fatal("card focus gesture did not follow the unlock modifier")
+	}
+	a.unlockMods.Set("")
+	if a.cardFocusMatches(2, 0) || a.cardFocusMatches(2, ui.Ctrl) {
+		t.Fatal("card focus gesture matched without an unlock modifier")
+	}
+	a.unlockMods.Set("Ctrl")
+	a.cardDetachClick.Set("Click")
 	if !a.cardDetachMatches(0, ui.Ctrl) || a.cardDetachMatches(2, ui.Ctrl) {
 		t.Fatal("changed card detach gesture matching is wrong")
 	}
-	a.cardFocusClick.Set("Ctrl+Click")
-	a.cardDetachClick.Set("Ctrl+Alt+Click")
-	if !a.cardFocusMatches(0, ui.Ctrl) || a.cardFocusMatches(0, ui.Ctrl|ui.Alt) || !a.cardDetachMatches(0, ui.Ctrl|ui.Alt) {
-		t.Fatal("overlapping mouse gestures are ambiguous")
+	a.cardFocusClick.Set("Middle")
+	a.cardDetachClick.Set("Click")
+	if !a.cardFocusMatches(2, ui.Ctrl) || a.cardFocusMatches(2, ui.Ctrl|ui.Alt) ||
+		!a.cardDetachMatches(0, ui.Ctrl) || a.cardDetachMatches(0, 0) {
+		t.Fatal("card gestures differ only by button")
+	}
+	if vk, mods := cardGesturePollingInput("Shift+F", ui.Ctrl); vk != 'F' || mods != ui.Ctrl|ui.Shift {
+		t.Fatalf("keyboard gesture polling input = %#x/%v, want F/Ctrl+Shift", vk, mods)
+	}
+	if vk, mods := cardGesturePollingInput("Click", ui.Ctrl); vk != 0 || mods != 0 {
+		t.Fatalf("ordinary mouse button should stay on the window input path: %#x/%v", vk, mods)
+	}
+	if vk, mods := cardGesturePollingInput("Mouse4", ui.Ctrl); vk != 0x05 || mods != ui.Ctrl {
+		t.Fatalf("side mouse gesture polling input = %#x/%v, want Mouse4/Ctrl", vk, mods)
+	}
+	if vk, mods := cardGesturePollingInput("F", 0); vk != 0 || mods != 0 {
+		t.Fatalf("gesture stayed armed with no unlock key: %#x/%v", vk, mods)
 	}
 }
 
-func TestCardLayerGestureModsUseOnlyLeftButton(t *testing.T) {
+func TestCardGestureInputConsumesKeyBeforeModifierCheck(t *testing.T) {
+	stale := true
+	read := func(uint32) (bool, bool) {
+		if stale {
+			stale = false
+			return false, true
+		}
+		return false, false
+	}
+	notHeld := func(ui.Modifiers) bool { return false }
+	if down, pressed := cardGestureInputStateFrom(read, notHeld, 'F', ui.Ctrl); down || pressed {
+		t.Fatal("stale key press fired while modifiers were not held")
+	}
+	held := func(ui.Modifiers) bool { return true }
+	if down, pressed := cardGestureInputStateFrom(read, held, 'F', ui.Ctrl); down || pressed {
+		t.Fatal("stale key press fired after modifiers were held")
+	}
+}
+
+func TestUnlockModifierRejectsConflicts(t *testing.T) {
+	a := newSettingsTestApp(t)
+	if !a.unlockModsAllowed("") {
+		t.Fatal("disabling the unlock modifier was rejected")
+	}
+	a.cardFocusClick.Set("F")
+	a.cardDetachClick.Set("Alt+F")
+	if a.unlockModsAllowed("Alt") {
+		t.Fatal("unlock modifier accepted when both card gestures collide")
+	}
+	if !a.unlockModsAllowed("Ctrl") {
+		t.Fatal("distinct card gestures rejected for a valid unlock modifier")
+	}
+
+	a.cardDetachClick.Set("Middle")
+	a.shortcutOverlay.Set(ui.KeyShortcut{Mods: ui.Alt, Key: ui.KeyO})
+	a.cardFocusClick.Set("O")
+	if a.unlockModsAllowed("Alt") {
+		t.Fatal("unlock modifier accepted when a card gesture collides with a global shortcut")
+	}
+	if !a.unlockModsAllowed("Ctrl") {
+		t.Fatal("valid unlock modifier rejected after global shortcut check")
+	}
+
+	a.switchWindowShortcut.Set("Alt+G")
+	a.cardFocusClick.Set("G")
+	if a.unlockModsAllowed("Alt") {
+		t.Fatal("unlock modifier accepted when a card gesture collides with the window-switch shortcut")
+	}
+	if !a.unlockModsAllowed("Ctrl") {
+		t.Fatal("valid unlock modifier rejected after window-switch check")
+	}
+
+	a.unlockMods.Set("")
+	a.cardFocusClick.Set("F")
+	f, _ := parseCardGesture("F")
+	if err := a.validateCardGesture(shortcutOverlayID+"-detach", f); err == nil {
+		t.Fatal("duplicate card inputs accepted with no unlock modifier")
+	}
+}
+
+func TestCardLayerGestureModsUseLeftButtonOnly(t *testing.T) {
 	cases := map[string]ui.Modifiers{
-		defaultCardFocusClick:  ui.Ctrl,
-		defaultCardDetachClick: 0,
-		"Alt+Click":            ui.Alt,
-		"":                     0,
+		"Click":       ui.Ctrl,
+		"Middle":      0,
+		"Alt+Mouse1":  ui.Ctrl | ui.Alt,
+		"Ctrl+Click":  ui.Ctrl,
+		"Ctrl+Mouse4": 0,
+		"":            0,
 	}
 	for raw, want := range cases {
-		if got := cardLayerGestureMods(raw); got != want {
+		if got := cardLayerGestureMods(raw, ui.Ctrl); got != want {
 			t.Errorf("cardLayerGestureMods(%q) = %v, want %v", raw, got, want)
 		}
+	}
+	if got := cardLayerGestureMods("Click", 0); got != 0 {
+		t.Errorf("cardLayerGestureMods without unlock modifiers = %v, want 0", got)
 	}
 }
 
@@ -548,11 +685,13 @@ func TestValidateShortcutConflicts(t *testing.T) {
 	if err := a.validatePlayerShortcut(70, ui.KeyShortcut{Mods: ui.Ctrl | ui.Alt, Key: ui.Key1}); err != nil {
 		t.Fatalf("own player shortcut rejected: %v", err)
 	}
-	a.cardDetachClick.Set("Ctrl+Middle")
-	if err := a.validateCardFocusGesture(mouseGesture{mods: ui.Ctrl, button: 2}); err == nil {
+	a.cardDetachClick.Set("Middle")
+	middle, _ := parseCardGesture("Middle")
+	if err := a.validateCardGesture(shortcutOverlayID+"-focus", middle); err == nil {
 		t.Fatal("duplicate mouse gesture accepted")
 	}
-	if err := a.validateCardFocusGesture(mouseGesture{mods: ui.Ctrl, button: 0}); err != nil {
+	click, _ := parseCardGesture("Click")
+	if err := a.validateCardGesture(shortcutOverlayID+"-focus", click); err != nil {
 		t.Fatalf("distinct mouse gesture rejected: %v", err)
 	}
 	a.switchWindowShortcut.Set("Ctrl+Alt+W")
@@ -571,8 +710,24 @@ func TestValidateShortcutConflicts(t *testing.T) {
 		t.Fatal("player shortcut accepted over switch-window shortcut")
 	}
 	a.switchWindowShortcut.Set("Ctrl+Mouse1")
-	if err := a.validateCardFocusGesture(mouseGesture{mods: ui.Ctrl, button: 0}); err == nil {
+	if err := a.validateCardGesture(shortcutOverlayID+"-focus", click); err == nil {
 		t.Fatal("card focus gesture accepted over switch-window shortcut")
+	}
+	a.unlockMods.Set("Alt")
+	a.switchWindowShortcut.Set("Alt+Mouse1")
+	if err := a.validateCardGesture(shortcutOverlayID+"-focus", click); err == nil {
+		t.Fatal("card focus gesture accepted over switch-window shortcut after unlock modifier changed")
+	}
+	a.switchWindowShortcut.Set(defaultSwitchWindowShortcut)
+	a.unlockMods.Set("Ctrl")
+	a.cardFocusClick.Set("F")
+	shiftF, _ := parseCardGesture("Shift+F")
+	a.shortcutOverlay.Set(ui.KeyShortcut{Mods: ui.Ctrl | ui.Shift, Key: ui.KeyF})
+	if err := a.validateCardGesture(shortcutOverlayID+"-detach", shiftF); err == nil {
+		t.Fatal("keyboard card gesture accepted over a global shortcut")
+	}
+	if err := a.validateShortcut(shortcutOverlayID, ui.KeyShortcut{Mods: ui.Ctrl, Key: ui.KeyF}); err == nil {
+		t.Fatal("global shortcut accepted over a keyboard card gesture")
 	}
 }
 
@@ -720,12 +875,21 @@ func TestShortcutsSettingsPersistAndReregister(t *testing.T) {
 		t.Fatalf("cleared settings shortcut error stayed: %q", tt.Texts())
 	}
 	a.unlockMods.Set("Alt")
-	a.cardFocusClick.Set("Ctrl+Alt+Middle")
-	a.cardDetachClick.Set("Ctrl+Alt+Click")
+	a.cardFocusClick.Set("Middle")
+	a.cardDetachClick.Set("Click")
 	a.switchWindowShortcut.Set("Ctrl+Alt+W")
 	tt.Frame()
-	if got := a.cfg.Get().Shortcuts; got.UnlockMods != "Alt" || got.CardFocusClick != "Ctrl+Alt+Middle" || got.CardDetachClick != "Ctrl+Alt+Click" || got.SwitchWindow != "Ctrl+Alt+W" {
+	if got := a.cfg.Get().Shortcuts; got.UnlockMods != "Alt" || got.CardFocusClick != "Middle" || got.CardDetachClick != "Click" || got.SwitchWindow != "Ctrl+Alt+W" {
 		t.Fatalf("changed shortcut settings saved as %+v", got)
+	}
+	if !tt.HasText("Alt+中クリック") || !tt.HasText("Alt+左クリック") {
+		t.Fatalf("combined gesture inputs not shown: %q", tt.Texts())
+	}
+	if got := ui.Modifiers(a.cardLayerFocusMask.Load()); got != 0 {
+		t.Fatalf("focus layer mask = %v, want 0", got)
+	}
+	if got := ui.Modifiers(a.cardLayerDetachMask.Load()); got != ui.Alt {
+		t.Fatalf("detach layer mask = %v, want Alt", got)
 	}
 	if err := tt.Click(locales.ShortcutPlayerFocusRow("Alice")); err != nil {
 		t.Fatal(err)
@@ -828,7 +992,7 @@ func TestSquareSelectOpensAndPicksOption(t *testing.T) {
 	tt := ui.NewTester(func() {
 		ui.Current().SetTheme(appTheme())
 		ui.Column().Style(s.Width(s.Fill), s.Background(cDark)).Children(func() {
-			squareSelect(value, []string{"Ctrl", "Alt", ""}, func(v string) string {
+			squareSelect(value, func() []string { return []string{"Ctrl", "Alt", ""} }, func(v string) string {
 				if v == "" {
 					return "None"
 				}
@@ -868,22 +1032,23 @@ func TestSquareSelectOpensAndPicksOption(t *testing.T) {
 	}
 }
 
-func TestSquareMouseShortcutRecorderRecordsButtonsAndRefusesPlainClick(t *testing.T) {
+func TestSquareCardGestureRecorderRecordsKeysAndMouse(t *testing.T) {
 	i18n.SetLocaleFunc(func() string { return "ja" })
 	t.Cleanup(func() { i18n.SetLocaleFunc(nil) })
-	value := ui.NewSignal("Ctrl+Click")
+	value := ui.NewSignal("Click")
+	mods := ui.NewSignal("Ctrl")
 	changes := 0
 	tt := ui.NewTester(func() {
 		ui.Current().SetTheme(appTheme())
 		ui.Column().Style(s.Width(s.Fill), s.Background(cDark)).Children(func() {
-			squareMouseShortcutRecorder(value, "Gesture", "placeholder", nil, nil, nil, func() { changes++ })
+			squareCardGestureRecorder(value, func() ui.Modifiers { return shortcutModifiers(mods.Get()) }, "Gesture", "placeholder", nil, nil, nil, func() { changes++ })
 			ui.Button("Other")
 		})
 	}, 300, 120)
 	t.Cleanup(tt.Close)
 	tt.SetLocale("ja")
 	tt.Frame()
-	if !tt.HasText("Ctrl+クリック") {
+	if !tt.HasText("Ctrl+左クリック") {
 		t.Fatalf("mouse shortcut not shown: %q", tt.Texts())
 	}
 	if r, ok := tt.Find(locales.ShortcutClear()); ok {
@@ -899,49 +1064,72 @@ func TestSquareMouseShortcutRecorderRecordsButtonsAndRefusesPlainClick(t *testin
 		t.Fatal(err)
 	}
 	if !tt.HasText(locales.ShortcutGesturePrompt()) {
-		t.Fatalf("mouse recording did not start: %q", tt.Texts())
+		t.Fatalf("gesture recording did not start: %q", tt.Texts())
 	}
 	field, ok := tt.Find("Gesture")
 	if !ok {
-		t.Fatal("mouse recorder field missing")
+		t.Fatal("gesture recorder field missing")
 	}
+	tt.HoldModifiers(ui.Ctrl)
 	tt.ClickAt(field.Center())
-	if !tt.HasText(locales.MouseShortcutNeedsModifier()) || value.Peek() != "" {
-		t.Fatalf("plain click was not refused: value=%q texts=%q", value.Peek(), tt.Texts())
-	}
-	tt.HoldModifiers(ui.Ctrl | ui.Alt)
-	tt.ClickAt(field.Center())
-	if got := value.Peek(); got != "Ctrl+Alt+Click" || changes != 2 {
-		t.Fatalf("recorded mouse shortcut = %q changes=%d", got, changes)
+	tt.HoldModifiers(0)
+	if got := value.Peek(); got != "Click" || changes != 2 {
+		t.Fatalf("recorded mouse gesture = %q changes=%d, want Click/2", got, changes)
 	}
 	if tt.HasText(locales.ShortcutGesturePrompt()) {
-		t.Fatalf("mouse recording restarted after click: %q", tt.Texts())
+		t.Fatalf("gesture recording restarted after click: %q", tt.Texts())
 	}
-	tt.HoldModifiers(0)
+	if !tt.HasText("Ctrl+左クリック") {
+		t.Fatalf("left-click shortcut not shown: %q", tt.Texts())
+	}
+
+	if err := tt.Click("Gesture"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(ui.Ctrl|ui.Alt, ui.KeyF)
+	if got := value.Peek(); got != "Alt+F" || changes != 3 {
+		t.Fatalf("recorded keyboard gesture = %q changes=%d, want Alt+F/3", got, changes)
+	}
+	if !tt.HasText("Ctrl+Alt+F") {
+		t.Fatalf("combined keyboard gesture not shown: %q", tt.Texts())
+	}
 
 	if err := tt.Click("Gesture"); err != nil {
 		t.Fatal(err)
 	}
 	field, _ = tt.Find("Gesture")
-	tt.HoldModifiers(ui.Ctrl)
-	tt.PressButton(field.Center(), 2, 1)
-	tt.ReleaseButton(field.Center(), 2)
-	if got := value.Peek(); got != "Ctrl+Middle" || changes != 3 {
-		t.Fatalf("recorded middle shortcut = %q changes=%d", got, changes)
+	tt.PressButton(field.Center(), 1, 1)
+	tt.ReleaseButton(field.Center(), 1)
+	if got := value.Peek(); got != "Mouse2" || changes != 4 {
+		t.Fatalf("recorded right-click gesture = %q changes=%d, want Mouse2/4", got, changes)
 	}
-	if !tt.HasText("Ctrl+中クリック") {
-		t.Fatalf("middle shortcut not shown: %q", tt.Texts())
+	if !tt.HasText("Ctrl+右クリック") {
+		t.Fatalf("right-click gesture not shown: %q", tt.Texts())
+	}
+	mods.Set("Alt")
+	tt.Frame()
+	if !tt.HasText("Alt+右クリック") {
+		t.Fatalf("combined shortcut did not follow modifiers: %q", tt.Texts())
+	}
+
+	if err := tt.Click("Gesture"); err != nil {
+		t.Fatal(err)
+	}
+	field, _ = tt.Find("Gesture")
+	tt.Key(0, ui.KeyEscape)
+	if !tt.HasText("Alt+右クリック") {
+		t.Fatalf("Escape did not stop recording: %q", tt.Texts())
 	}
 
 	if err := tt.Click("Gesture"); err != nil {
 		t.Fatal(err)
 	}
 	if !tt.HasText(locales.ShortcutGesturePrompt()) {
-		t.Fatalf("mouse recording did not restart: %q", tt.Texts())
+		t.Fatalf("gesture recording did not restart: %q", tt.Texts())
 	}
-	tt.Key(0, ui.KeyTab)
+	tt.Key(0, ui.KeyEscape)
 	if tt.HasText(locales.ShortcutGesturePrompt()) {
-		t.Fatalf("Tab did not leave mouse recording: %q", tt.Texts())
+		t.Fatalf("Escape did not stop gesture recording: %q", tt.Texts())
 	}
 }
 

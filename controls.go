@@ -107,7 +107,7 @@ func squareField(label string, recording *ui.Signal[bool], refused *ui.Signal[st
 // squareSelect is a drop-down in the panel's square style, matching the
 // shortcut recorders: the same box and centered mono value, opening the
 // panel's menu.
-func squareSelect(value *ui.Signal[string], options []string, name func(string) string, label string) ui.Element {
+func squareSelect(value *ui.Signal[string], options func() []string, name func(string) string, label string) ui.Element {
 	shown := func(v string) string {
 		if name != nil {
 			return name(v)
@@ -130,8 +130,9 @@ func squareSelect(value *ui.Signal[string], options []string, name func(string) 
 			)
 		})
 	sel.Popup(func(panel ui.Element) {
+		opts := options()
 		panel.Style(s.Of(menuPanelStyle, s.Width(settingsControlWidth))).Children(func() {
-			for _, o := range options {
+			for _, o := range opts {
 				opt := o
 				sel.Item(opt).Label(func() string { return shown(opt) }).Style(menuItemStyle).Children(func() {
 					ui.Text(func() string {
@@ -265,22 +266,37 @@ func squareShortcutRecorder(value *ui.Signal[ui.KeyShortcut], label, placeholder
 	return field
 }
 
-// squareSwitchWindowShortcutRecorder records the window-switch input: a
-// keyboard shortcut or a mouse button, with or without modifiers. Bare left,
-// right, and middle buttons are refused; the side buttons need none.
-func squareSwitchWindowShortcutRecorder(value *ui.Signal[string], label, placeholder string, validate func(string) error, onStart func(stop func()), onStop func(), onChange func()) ui.Element {
+type chordRecorderOpts struct {
+	value       *ui.Signal[string]
+	label       string
+	placeholder string
+	prompt      string
+	display     func(string) string
+	validate    func(string) error
+	onStart     func(stop func())
+	onStop      func()
+	onChange    func()
+	fromKey     func(ui.KeyShortcut) (string, bool)
+	fromPointer func(button int, mods ui.Modifiers) (raw, refusal string)
+}
+
+func squareChordRecorder(o chordRecorderOpts) ui.Element {
 	ctx := ui.Current()
 	recording := ui.NewSignal(false)
 	refused := ui.NewSignal("")
 	var field ui.Element
 	ignoreNextClick := false
+	display := o.display
+	if display == nil {
+		display = func(s string) string { return s }
+	}
 	setValue := func(v string) {
-		if v == value.Peek() {
+		if v == o.value.Peek() {
 			return
 		}
-		value.Set(v)
-		if onChange != nil {
-			onChange()
+		o.value.Set(v)
+		if o.onChange != nil {
+			o.onChange()
 		}
 	}
 	stop := func() {
@@ -289,8 +305,8 @@ func squareSwitchWindowShortcutRecorder(value *ui.Signal[string], label, placeho
 		}
 		recording.Set(false)
 		refused.Set("")
-		if onStop != nil {
-			onStop()
+		if o.onStop != nil {
+			o.onStop()
 		}
 	}
 	start := func() {
@@ -299,29 +315,29 @@ func squareSwitchWindowShortcutRecorder(value *ui.Signal[string], label, placeho
 		}
 		recording.Set(true)
 		refused.Set("")
-		if onStart != nil {
-			onStart(stop)
+		if o.onStart != nil {
+			o.onStart(stop)
 		}
 		if field.Valid() {
 			field.Focus()
 		}
-		ctx.Announce(locales.ShortcutWindowSwitchPrompt())
+		ctx.Announce(o.prompt)
 	}
 	shown := func() string {
 		if recording.Get() {
 			if msg := refused.Get(); msg != "" {
 				return msg
 			}
-			return locales.ShortcutWindowSwitchPrompt()
+			return o.prompt
 		}
-		if value.Get() != "" {
-			return displaySwitchWindowShortcut(value.Get())
+		if v := o.value.Get(); v != "" {
+			return display(v)
 		}
-		return placeholder
+		return o.placeholder
 	}
 	record := func(raw string) {
-		if validate != nil {
-			if err := validate(raw); err != nil {
+		if o.validate != nil {
+			if err := o.validate(raw); err != nil {
 				refused.Set(err.Error())
 				ctx.Announce(err.Error())
 				return
@@ -329,10 +345,10 @@ func squareSwitchWindowShortcutRecorder(value *ui.Signal[string], label, placeho
 		}
 		setValue(raw)
 		stop()
-		ctx.Announce(displaySwitchWindowShortcut(raw))
+		ctx.Announce(display(raw))
 	}
-	field = squareField(label, recording, refused,
-		func() bool { return value.Get() == "" },
+	field = squareField(o.label, recording, refused,
+		func() bool { return o.value.Get() == "" },
 		shown,
 		stop,
 		func() { setValue("") },
@@ -341,7 +357,7 @@ func squareSwitchWindowShortcutRecorder(value *ui.Signal[string], label, placeho
 			if recording.Get() {
 				return shown()
 			}
-			return displaySwitchWindowShortcut(value.Get())
+			return display(o.value.Get())
 		}).
 		OnClick(func() {
 			if ignoreNextClick {
@@ -377,14 +393,9 @@ func squareSwitchWindowShortcutRecorder(value *ui.Signal[string], label, placeho
 				return true
 			}
 			key := ui.KeyShortcut{Mods: k.Mods & (ui.Super | ui.Ctrl | ui.Alt | ui.Shift), Key: k.Key}
-			if key.Key == ui.KeyBack || key.Key == ui.KeyForward {
-				record(switchWindowShortcutFromKey(key))
-				return true
+			if raw, ok := o.fromKey(key); ok {
+				record(raw)
 			}
-			if !recordableShortcut(key) {
-				return true
-			}
-			record(switchWindowShortcutFromKey(key))
 			return true
 		}).
 		OnPointer(func(ev ui.PointerEvent) {
@@ -398,17 +409,17 @@ func squareSwitchWindowShortcutRecorder(value *ui.Signal[string], label, placeho
 				}
 				return
 			}
-			if ev.Button < 0 || ev.Button > 2 {
-				return
-			}
 			mods := ev.Mods & (ui.Super | ui.Ctrl | ui.Alt | ui.Shift)
-			button := ev.Button + 1
-			if !recordableSwitchWindowMouse(button, mods) {
-				refused.Set(locales.MouseShortcutNeedsModifier())
-				ctx.Announce(refused.Peek())
+			raw, refusal := o.fromPointer(ev.Button, mods)
+			if refusal != "" {
+				refused.Set(refusal)
+				ctx.Announce(refusal)
 				return
 			}
-			record(formatSwitchWindowMouse(button, mods))
+			if raw == "" {
+				return
+			}
+			record(raw)
 			if ev.Button == 0 {
 				ignoreNextClick = true
 			}
@@ -417,143 +428,86 @@ func squareSwitchWindowShortcutRecorder(value *ui.Signal[string], label, placeho
 	return field
 }
 
-// squareMouseShortcutRecorder records a modifier plus left/middle mouse button
-// gesture in the panel's square style. Click it to start, then hold the
-// modifiers and click with the button to use.
-func squareMouseShortcutRecorder(value *ui.Signal[string], label, placeholder string, validate func(mouseGesture) error, onStart func(stop func()), onStop func(), onChange func()) ui.Element {
-	ctx := ui.Current()
-	recording := ui.NewSignal(false)
-	refused := ui.NewSignal("")
-	var field ui.Element
-	ignoreNextClick := false
-	setValue := func(v string) {
-		if v == value.Peek() {
-			return
+// squareSwitchWindowShortcutRecorder records the window-switch input: a
+// keyboard shortcut or a mouse button, with or without modifiers. Bare left,
+// right, and middle buttons are refused; the side buttons need none.
+func squareSwitchWindowShortcutRecorder(value *ui.Signal[string], label, placeholder string, validate func(string) error, onStart func(stop func()), onStop func(), onChange func()) ui.Element {
+	return squareChordRecorder(chordRecorderOpts{
+		value: value, label: label, placeholder: placeholder,
+		prompt: locales.ShortcutWindowSwitchPrompt(), display: displaySwitchWindowShortcut,
+		validate: validate, onStart: onStart, onStop: onStop, onChange: onChange,
+		fromKey: func(key ui.KeyShortcut) (string, bool) {
+			if key.Key != ui.KeyBack && key.Key != ui.KeyForward && !recordableShortcut(key) {
+				return "", false
+			}
+			return switchWindowShortcutFromKey(key), true
+		},
+		fromPointer: func(button int, mods ui.Modifiers) (string, string) {
+			if button < 0 || button > 2 {
+				return "", ""
+			}
+			b := button + 1
+			if !recordableSwitchWindowMouse(b, mods) {
+				return "", locales.MouseShortcutNeedsModifier()
+			}
+			return formatSwitchWindowMouse(b, mods), ""
+		},
+	})
+}
+
+// squareCardGestureRecorder records an input separate from the temporary
+// unlock modifier. Click it to start, then press a key or mouse button.
+func squareCardGestureRecorder(value *ui.Signal[string], mods func() ui.Modifiers, label, placeholder string, validate func(cardGesture) error, onStart func(stop func()), onStop func(), onChange func()) ui.Element {
+	gestureMods := func() ui.Modifiers {
+		if mods == nil {
+			return 0
 		}
-		value.Set(v)
-		if onChange != nil {
-			onChange()
-		}
+		return mods()
 	}
-	stop := func() {
-		if !recording.Peek() {
-			return
+	normalize := func(g cardGesture) string {
+		g.mods &^= gestureMods()
+		if !g.mouse {
+			g.key.Mods = g.mods
 		}
-		recording.Set(false)
-		refused.Set("")
-		if onStop != nil {
-			onStop()
-		}
+		g.canonical = formatCardGesture(g)
+		return g.canonical
 	}
-	start := func() {
-		if recording.Peek() {
-			return
-		}
-		recording.Set(true)
-		refused.Set("")
-		if onStart != nil {
-			onStart(stop)
-		}
-		if field.Valid() {
-			field.Focus()
-		}
-		ctx.Announce(locales.ShortcutGesturePrompt())
-	}
-	shown := func() string {
-		if recording.Get() {
-			if msg := refused.Get(); msg != "" {
-				return msg
+	return squareChordRecorder(chordRecorderOpts{
+		value: value, label: label, placeholder: placeholder,
+		prompt: locales.ShortcutGesturePrompt(),
+		display: func(raw string) string {
+			return displayCardGesture(raw, gestureMods())
+		},
+		validate: func(raw string) error {
+			if validate == nil {
+				return nil
 			}
-			return locales.ShortcutGesturePrompt()
-		}
-		if v := value.Get(); v != "" {
-			return displayMouseGesture(v)
-		}
-		return placeholder
-	}
-	field = squareField(label, recording, refused,
-		func() bool { return value.Get() == "" },
-		shown,
-		stop,
-		func() { setValue("") },
-	).
-		Value(func() string {
-			if recording.Get() {
-				return shown()
+			g, ok := parseCardGesture(raw)
+			if !ok {
+				return nil
 			}
-			return displayMouseGesture(value.Get())
-		}).
-		OnClick(func() {
-			if ignoreNextClick {
-				ignoreNextClick = false
-				return
+			return validate(g)
+		},
+		onStart: onStart, onStop: onStop, onChange: onChange,
+		fromKey: func(key ui.KeyShortcut) (string, bool) {
+			g, ok := parseCardGesture(switchWindowShortcutFromKey(key))
+			if !ok {
+				return "", false
 			}
-			start()
-		}).
-		OnFocus(func(in bool) {
-			if !in {
-				stop()
+			return normalize(g), true
+		},
+		fromPointer: func(button int, mods ui.Modifiers) (string, string) {
+			if button < 0 || button > 2 {
+				return "", locales.MouseShortcutUnsupportedButton()
 			}
-		}).
-		OnKey(func(k ui.KeyEvent) bool {
-			if !recording.Peek() {
-				if k.Key == ui.KeyEnter || k.Key == ui.KeySpace {
-					start()
-					return true
-				}
-				return false
-			}
-			switch {
-			case k.Key == ui.KeyTab && k.Mods&^ui.Shift == 0:
-				return false
-			case k.Key == ui.KeyEscape && k.Mods == 0:
-				stop()
-			case (k.Key == ui.KeyBackspace || k.Key == ui.KeyDelete) && k.Mods == 0:
-				setValue("")
-				stop()
-			}
-			return true
-		}).
-		OnPointer(func(ev ui.PointerEvent) {
-			if ev.Kind != ui.PointerPress {
-				return
-			}
-			if !recording.Peek() {
-				if ev.Button == 0 {
-					ignoreNextClick = true
-					start()
-				}
-				return
-			}
-			if ev.Button != 0 && ev.Button != 2 {
-				refused.Set(locales.MouseShortcutUnsupportedButton())
-				ctx.Announce(refused.Peek())
-				return
-			}
-			mods := ev.Mods & (ui.Ctrl | ui.Alt | ui.Shift)
-			if mods == 0 {
-				refused.Set(locales.MouseShortcutNeedsModifier())
-				ctx.Announce(refused.Peek())
-				return
-			}
-			g := mouseGesture{mods: mods, button: ev.Button}
-			if validate != nil {
-				if err := validate(g); err != nil {
-					refused.Set(err.Error())
-					ctx.Announce(err.Error())
-					return
-				}
-			}
-			raw := formatMouseGesture(g)
-			setValue(raw)
-			if ev.Button == 0 {
-				ignoreNextClick = true
-			}
-			stop()
-			ctx.Announce(displayMouseGesture(raw))
-		})
-	ui.OnCleanup(stop)
-	return field
+			return normalize(cardGesture{
+				mouse:  true,
+				button: button + 1,
+				mods:   mods,
+				vk:     switchWindowMouseVK(button + 1),
+			}), ""
+		},
+	})
 }
 
 // squareSlider is a slider in the panel's square style, with the built-in

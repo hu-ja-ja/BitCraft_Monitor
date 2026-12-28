@@ -30,7 +30,7 @@ check it against `go.mod`, `mise.toml`, `mygo.json`, and
 
 | Item | Value |
 | --- | --- |
-| Code state | commit [`7408f24f`](https://github.com/hu-ja-ja/BitCraft_Monitor/commit/7408f24f), 2026-12-26 |
+| Code state | Working copy based on commit [`1a93097e`](https://github.com/hu-ja-ja/BitCraft_Monitor/commit/1a93097e), 2026-12-29; includes uncommitted changes |
 | Application version | `0.4.0`, from `mygo.json` |
 | UI and process | Go `1.27.5`, MyGo `v1.0.0-beta.16` |
 | Backend | Rust `1.100.1`, `cdylib` crate `backend`, tokio 1 |
@@ -459,7 +459,7 @@ offset rebases idle clocks rather than creating a false idle spell.
 | --- | --- | --- |
 | MyGo main thread | Windows, tray, views and `ui.Signal` state, settings application, history, notification badges, Go-side travel/idle/buff-end detection, and game-window focus. | Relay WebSocket/HTTP work, BSATN decoding, blocking player search. |
 | Go overlay-loop goroutine | 250 ms snapshot ticker and 50 ms badge ticker; native `Snapshot()` calls guarded against panics. | Mutate main-thread UI state directly. |
-| Go modifier-poll goroutine | System-wide polling of the configured unlock and left-button card-gesture modifiers while the app runs, posting held/released changes to the main thread. | Mutate UI, input regions, or window state directly. |
+| Go modifier-poll goroutine | System-wide polling of the temporary unlock modifiers, keyboard card gestures, side mouse buttons, and window-switch input; posts held-state changes and actions to the main thread. | Mutate UI, input regions, or window state directly. |
 | Go search goroutine | One blocking native search with a 25-second context timeout. | Touch search signals until `mygo.RunOnMain`. |
 | Rust tokio multi-thread runtime | Hub tasks, region/global connections, static refresh, HTTP calls, stores, and event detection. | Call Win32/MyGo directly; persistence and notification policy stay in Go callbacks. |
 | Toast worker goroutine, locked to one OS thread | WinRT COM-apartment toast sending from a bounded queue. | Relay work or UI rendering. |
@@ -478,7 +478,7 @@ applies to search results, history insertion, and toast clicks.
 | Overlay loop | `bitcraft.Hub` | `Snapshot`; `Catalog` when the version changes |
 | `bitcraft.Hub` | Rust `Hub` | Generated MyGo native calls |
 | Rust `Hub` | `bitcraft.Hub` | `onEvents`, `onAccounts`, `onLog` |
-| Go app | MyGo main thread | `RunOnMain` closures for signals, history, and click actions |
+| Go app | MyGo main thread | `RunOnMain` closures for signals, history, and card/window actions |
 | Go app | Toast worker | `toastJob` on a channel of capacity 32; a full queue drops the new toast and logs it |
 | Toast activator | Go app | `account=<entity_id>` launch argument |
 | Go app | Windows | Toast XML, overlay show, or game-window activation |
@@ -519,30 +519,34 @@ process actions.
 
 While the configured temporary-unlock modifier is held, locked windows are
 temporarily unlocked (input regions and locked controls follow the held state
-without changing the saved lock). A configured modifier-plus-mouse-button
-gesture on a player card focuses that player's game window, and the other
-gesture moves the card to its own window or back to the overlay. The held
-state and focus-gesture modifiers come from system-wide polling because
-click-through windows do not receive keyboard input. While the focus gesture's
-modifiers are held a transparent card layer takes the press from the drag
-handle, while controls inside the card keep their own clicks. Global shortcuts
-(overlay, Settings, notification history, lock, and one shortcut per tracked
-player) are registered through MyGo's `GlobalShortcut`; their accelerators,
-the unlock modifier, and the card gesture shortcuts live in `config.json` and
-are edited in the Settings Shortcuts tab with the panel's square recorders,
-which pause registration while recording. Choosing None or clearing a field
-disables that shortcut or gesture. A failed registration is reported under the
+without changing the saved lock). The two card actions each store an input
+separately from that modifier: a keyboard shortcut or mouse button. Holding the
+unlock modifier and pressing the configured input focuses the game window for
+the card under the cursor or moves that card to its own window and back. Mouse
+buttons delivered to a window use its pointer events; keyboard and side-button
+gestures are polled system-wide, then mapped to a card only in the topmost app
+window under the cursor. The Settings recorder displays the composed gesture,
+offers only unlock keys that do not conflict with another input, and pauses
+global shortcut registration while recording.
+When a left click is assigned, a transparent card layer keeps it from moving
+the overlay, while controls inside the card retain their ordinary clicks.
+Global shortcuts (overlay, Settings, notification history, lock, and one
+shortcut per tracked player) are registered through MyGo's `GlobalShortcut`;
+their accelerators, the unlock modifier, and the card gesture inputs live in
+`config.json`.
+Choosing None disables the unlock modifier, and clearing a card input disables
+that action. A failed global shortcut registration is reported under the
 affected action rather than retried.
 
 A separate window-switch shortcut cycles through the game windows of tracked
 accounts in account order while a BitCraft window is in the foreground. It
 remembers the last window it switched to and advances from there, falling back
 to the active window and then to the first; with no foreground BitCraft window
-it does nothing. The shortcut may be a keyboard accelerator or a mouse button (including the
-side buttons). Both are polled system-wide from the unlock modifier's timer,
-so a keyboard shortcut is not intercepted outside BitCraft, and each press
-triggers once without repeating while held. Mouse buttons left, right, and
-middle require a modifier, while the side buttons may be used alone; Mouse4
+it does nothing. The shortcut may be a keyboard accelerator or a mouse button
+(including the side buttons). The modifier-poll goroutine checks it
+system-wide, so a keyboard shortcut is not intercepted outside BitCraft, and
+each press triggers once without repeating while held. Left, right, and middle
+mouse buttons require a modifier, while the side buttons may be used alone; Mouse4
 and Mouse5 also match the keyboard's browser back and forward keys, which
 MyGo reports as the same key events. A held middle mouse button is released
 with a synthetic middle-up before activation, so the next window does not

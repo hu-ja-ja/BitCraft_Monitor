@@ -4018,25 +4018,25 @@ func (msgs Messages) OverlayGestureSection() string {
 	return Catalog.Format(msgs.locale, "overlayGestureSection", nil)
 }
 
-// ShortcutUnlockAction says "Temporary unlock (hold)"
+// ShortcutUnlockAction says "Temporary unlock key (hold)"
 // in the language the app shows.
 func ShortcutUnlockAction() string {
 	return Catalog.Say("shortcutUnlockAction", nil)
 }
 
-// ShortcutUnlockAction says "Temporary unlock (hold)"
+// ShortcutUnlockAction says "Temporary unlock key (hold)"
 // in the language of msgs.
 func (msgs Messages) ShortcutUnlockAction() string {
 	return Catalog.Format(msgs.locale, "shortcutUnlockAction", nil)
 }
 
-// ShortcutCardFocusAction says "Focus clicked player"
+// ShortcutCardFocusAction says "Focus player under cursor"
 // in the language the app shows.
 func ShortcutCardFocusAction() string {
 	return Catalog.Say("shortcutCardFocusAction", nil)
 }
 
-// ShortcutCardFocusAction says "Focus clicked player"
+// ShortcutCardFocusAction says "Focus player under cursor"
 // in the language of msgs.
 func (msgs Messages) ShortcutCardFocusAction() string {
 	return Catalog.Format(msgs.locale, "shortcutCardFocusAction", nil)
@@ -4054,6 +4054,30 @@ func (msgs Messages) ShortcutCardDetachAction() string {
 	return Catalog.Format(msgs.locale, "shortcutCardDetachAction", nil)
 }
 
+// OverlayGestureUnlockHint says "While holding the temporary unlock key, press the recorded key or mouse input to act on the card under the cursor."
+// in the language the app shows.
+func OverlayGestureUnlockHint() string {
+	return Catalog.Say("overlayGestureUnlockHint", nil)
+}
+
+// OverlayGestureUnlockHint says "While holding the temporary unlock key, press the recorded key or mouse input to act on the card under the cursor."
+// in the language of msgs.
+func (msgs Messages) OverlayGestureUnlockHint() string {
+	return Catalog.Format(msgs.locale, "overlayGestureUnlockHint", nil)
+}
+
+// OverlayGestureUnlockNoneHint says "Choose a temporary unlock key to enable the two actions below."
+// in the language the app shows.
+func OverlayGestureUnlockNoneHint() string {
+	return Catalog.Say("overlayGestureUnlockNoneHint", nil)
+}
+
+// OverlayGestureUnlockNoneHint says "Choose a temporary unlock key to enable the two actions below."
+// in the language of msgs.
+func (msgs Messages) OverlayGestureUnlockNoneHint() string {
+	return Catalog.Format(msgs.locale, "overlayGestureUnlockNoneHint", nil)
+}
+
 // ShortcutGesturePlaceholder says "Click to record"
 // in the language the app shows.
 func ShortcutGesturePlaceholder() string {
@@ -4066,13 +4090,13 @@ func (msgs Messages) ShortcutGesturePlaceholder() string {
 	return Catalog.Format(msgs.locale, "shortcutGesturePlaceholder", nil)
 }
 
-// ShortcutGesturePrompt says "Modifiers + click"
+// ShortcutGesturePrompt says "Press a key or mouse button to record"
 // in the language the app shows.
 func ShortcutGesturePrompt() string {
 	return Catalog.Say("shortcutGesturePrompt", nil)
 }
 
-// ShortcutGesturePrompt says "Modifiers + click"
+// ShortcutGesturePrompt says "Press a key or mouse button to record"
 // in the language of msgs.
 func (msgs Messages) ShortcutGesturePrompt() string {
 	return Catalog.Format(msgs.locale, "shortcutGesturePrompt", nil)
@@ -4090,28 +4114,40 @@ func (msgs Messages) MouseShortcutNeedsModifier() string {
 	return Catalog.Format(msgs.locale, "mouseShortcutNeedsModifier", nil)
 }
 
-// MouseShortcutUnsupportedButton says "Left/middle only"
+// MouseShortcutUnsupportedButton says "This mouse button cannot be recorded"
 // in the language the app shows.
 func MouseShortcutUnsupportedButton() string {
 	return Catalog.Say("mouseShortcutUnsupportedButton", nil)
 }
 
-// MouseShortcutUnsupportedButton says "Left/middle only"
+// MouseShortcutUnsupportedButton says "This mouse button cannot be recorded"
 // in the language of msgs.
 func (msgs Messages) MouseShortcutUnsupportedButton() string {
 	return Catalog.Format(msgs.locale, "mouseShortcutUnsupportedButton", nil)
 }
 
-// MouseClick says "Click"
+// MouseClick says "Left-click"
 // in the language the app shows.
 func MouseClick() string {
 	return Catalog.Say("mouseClick", nil)
 }
 
-// MouseClick says "Click"
+// MouseClick says "Left-click"
 // in the language of msgs.
 func (msgs Messages) MouseClick() string {
 	return Catalog.Format(msgs.locale, "mouseClick", nil)
+}
+
+// MouseRightClick says "Right-click"
+// in the language the app shows.
+func MouseRightClick() string {
+	return Catalog.Say("mouseRightClick", nil)
+}
+
+// MouseRightClick says "Right-click"
+// in the language of msgs.
+func (msgs Messages) MouseRightClick() string {
+	return Catalog.Format(msgs.locale, "mouseRightClick", nil)
 }
 
 // MouseMiddleClick says "Middle-click"

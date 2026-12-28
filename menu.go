@@ -13,6 +13,12 @@ import (
 func (a *App) overlayMenu(root ui.Element) {
 	root.ObserveInput(func(ev ui.InputEvent) {
 		switch {
+		case ev.Kind == ui.InputPointerDown && a.cardFocusMatches(ev.Button, ev.Mods):
+			a.hidePopups()
+			a.focusCardAtPoint(ui.Point{X: ev.X, Y: ev.Y})
+		case ev.Kind == ui.InputPointerDown && a.cardDetachMatches(ev.Button, ev.Mods):
+			a.hidePopups()
+			a.toggleDetachedCardAtPoint(ui.Point{X: ev.X, Y: ev.Y})
 		case ev.Kind == ui.InputPointerDown && ev.Button == 1:
 			at := ui.Point{X: ev.X, Y: ev.Y}
 			if id := a.cardAtPoint(at); id != 0 {
@@ -20,12 +26,6 @@ func (a *App) overlayMenu(root ui.Element) {
 			} else {
 				a.showMenu(false, at)
 			}
-		case ev.Kind == ui.InputPointerDown && a.cardFocusMatches(ev.Button, ev.Mods):
-			a.hidePopups()
-			a.ctrlClickCardAtPoint(ui.Point{X: ev.X, Y: ev.Y})
-		case ev.Kind == ui.InputPointerDown && a.cardDetachMatches(ev.Button, ev.Mods):
-			a.hidePopups()
-			a.ctrlMiddleClickCardAtPoint(ui.Point{X: ev.X, Y: ev.Y})
 		case ev.Kind == ui.InputPointerDown:
 			a.hideMenu()
 			a.hideBuffTipNow()
@@ -57,10 +57,66 @@ func (a *App) cardAtPoint(p ui.Point) uint64 {
 	return 0
 }
 
-// ctrlClickCardAtPoint focuses the game window of the card under p unless p
-// is on a control inside the card, whose own click takes precedence.
-func (a *App) ctrlClickCardAtPoint(p ui.Point) bool {
+func localWindowPoint(p mygo.Point, bounds mygo.Rectangle) (ui.Point, bool) {
+	if p.X < bounds.X || p.X >= bounds.X+bounds.Width ||
+		p.Y < bounds.Y || p.Y >= bounds.Y+bounds.Height {
+		return ui.Point{}, false
+	}
+	return ui.Point{X: float32(p.X - bounds.X), Y: float32(p.Y - bounds.Y)}, true
+}
+
+func (a *App) cardAtScreenCursor() (uint64, ui.Point) {
+	var cursor mygo.Point
+	if a.cursorScreenPointFn != nil {
+		cursor = a.cursorScreenPointFn()
+	} else {
+		cursor = mygo.Screen.CursorScreenPoint()
+	}
+	windowAtPoint, windowKnown := rootWindowAtScreenPoint(cursor)
+	if a.windowAtScreenPointFn != nil {
+		windowAtPoint, windowKnown = a.windowAtScreenPointFn(cursor)
+	}
+	for id, st := range a.detachedWins {
+		if st == nil || st.win == nil {
+			continue
+		}
+		if windowKnown && (windowAtPoint == 0 || st.win.NativeHandle() != windowAtPoint) {
+			continue
+		}
+		if p, ok := localWindowPoint(cursor, st.win.Bounds()); ok && a.cardElementContains(id, p) {
+			return id, p
+		}
+	}
+	if a.overlay != nil && a.overlay.IsVisible() &&
+		(!windowKnown || windowAtPoint != 0 && a.overlay.NativeHandle() == windowAtPoint) {
+		if p, ok := localWindowPoint(cursor, a.overlay.ContentBounds()); ok {
+			if id := a.cardAtPoint(p); id != 0 {
+				return id, p
+			}
+		}
+	}
+	return 0, ui.Point{}
+}
+
+func (a *App) cardElementContains(id uint64, p ui.Point) bool {
+	el, ok := a.cardEls[id]
+	if !ok || !el.Valid() {
+		return false
+	}
+	r := el.Bounds()
+	return p.X >= r.X && p.X < r.X+r.W && p.Y >= r.Y && p.Y < r.Y+r.H
+}
+
+func (a *App) focusCardAtPoint(p ui.Point) bool {
 	id := a.cardAtPoint(p)
+	return a.focusCard(id, p)
+}
+
+func (a *App) focusDetachedCardAt(accountID uint64, p ui.Point) bool {
+	return a.focusCard(accountID, p)
+}
+
+func (a *App) focusCard(id uint64, p ui.Point) bool {
 	if id == 0 || a.cardControlAt(id, p) {
 		return false
 	}
@@ -68,35 +124,35 @@ func (a *App) ctrlClickCardAtPoint(p ui.Point) bool {
 	return true
 }
 
-// ctrlClickDetachedCardAt handles a card shown in its own window, where
-// every point belongs to accountID.
-func (a *App) ctrlClickDetachedCardAt(accountID uint64, p ui.Point) bool {
-	if a.cardControlAt(accountID, p) {
-		return false
-	}
-	a.focusGame(accountID)
-	return true
-}
-
-// ctrlMiddleClickCardAtPoint toggles the card under p between the overlay and
-// its own window, unless p is on a control inside the card.
-func (a *App) ctrlMiddleClickCardAtPoint(p ui.Point) bool {
+func (a *App) toggleDetachedCardAtPoint(p ui.Point) bool {
 	id := a.cardAtPoint(p)
-	if id == 0 || a.cardControlAt(id, p) {
-		return false
-	}
-	a.setDetached(id, !a.detachedPeek(id))
-	return true
+	return a.toggleDetachedCard(id, p)
 }
 
-// ctrlMiddleClickDetachedCardAt toggles a card shown in its own window back
-// to the overlay, unless p is on a control inside the card.
-func (a *App) ctrlMiddleClickDetachedCardAt(accountID uint64, p ui.Point) bool {
-	if a.cardControlAt(accountID, p) {
+func (a *App) toggleDetachedCardAt(accountID uint64, p ui.Point) bool {
+	return a.toggleDetachedCard(accountID, p)
+}
+
+func (a *App) toggleDetachedCard(accountID uint64, p ui.Point) bool {
+	if accountID == 0 || a.cardControlAt(accountID, p) {
 		return false
 	}
 	a.setDetached(accountID, !a.detachedPeek(accountID))
 	return true
+}
+
+func (a *App) focusCardAtCursor() {
+	id, p := a.cardAtScreenCursor()
+	if id != 0 && a.focusCard(id, p) {
+		a.hidePopups()
+	}
+}
+
+func (a *App) toggleCardAtCursor() {
+	id, p := a.cardAtScreenCursor()
+	if id != 0 && a.toggleDetachedCard(id, p) {
+		a.hidePopups()
+	}
 }
 
 // showMenu shows the menu next to a point of the overlay, or to the tray

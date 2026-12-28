@@ -22,6 +22,7 @@ const (
 type detachedWindowHandle interface {
 	Show()
 	Close()
+	NativeHandle() uintptr
 	Bounds() mygo.Rectangle
 	SetBounds(r mygo.Rectangle)
 	SetSize(width, height int)
@@ -187,6 +188,7 @@ func (a *App) openDetachedWindow(accountID uint64) {
 func (a *App) closeDetachedWindow(accountID uint64) {
 	if st := a.detachedWins[accountID]; st != nil {
 		delete(a.detachedWins, accountID)
+		delete(a.cardEls, accountID)
 		a.hideBuffTipNow()
 		st.win.Close()
 	}
@@ -301,21 +303,21 @@ func (a *App) detachedWindowView(accountID uint64) {
 	root.Focusable().FocusRing(false)
 	root.ObserveInput(func(ev ui.InputEvent) {
 		switch {
-		case ev.Kind == ui.InputPointerDown && ev.Button == 1:
-			root.Focus()
-			a.showCardMenu(accountID, ui.Point{X: ev.X, Y: ev.Y}, a.detachedWindowParent(accountID))
 		case ev.Kind == ui.InputPointerDown && a.cardFocusMatches(ev.Button, ev.Mods):
 			a.hidePopups()
-			if a.ctrlClickDetachedCardAt(accountID, ui.Point{X: ev.X, Y: ev.Y}) {
+			if a.focusDetachedCardAt(accountID, ui.Point{X: ev.X, Y: ev.Y}) {
 				return
 			}
 			root.Focus()
 		case ev.Kind == ui.InputPointerDown && a.cardDetachMatches(ev.Button, ev.Mods):
 			a.hidePopups()
-			if a.ctrlMiddleClickDetachedCardAt(accountID, ui.Point{X: ev.X, Y: ev.Y}) {
+			if a.toggleDetachedCardAt(accountID, ui.Point{X: ev.X, Y: ev.Y}) {
 				return
 			}
 			root.Focus()
+		case ev.Kind == ui.InputPointerDown && ev.Button == 1:
+			root.Focus()
+			a.showCardMenu(accountID, ui.Point{X: ev.X, Y: ev.Y}, a.detachedWindowParent(accountID))
 		case ev.Kind == ui.InputPointerDown:
 			root.Focus()
 			a.hideMenu()
@@ -338,7 +340,8 @@ func (a *App) detachedWindowView(accountID uint64) {
 			},
 			func(r cardRow) uint64 { return r.view.EntityID },
 			func(r cardRow) {
-				a.playerCard(r.view, a.detachedWindowParent(accountID))
+				card := a.playerCard(r.view, a.detachedWindowParent(accountID))
+				a.cardEls[r.view.EntityID] = card
 			},
 		)
 	})

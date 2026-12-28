@@ -27,8 +27,8 @@ const (
 	defaultShortcutLock         = "Ctrl+Alt+L"
 	defaultSwitchWindowShortcut = "Mouse5"
 	defaultUnlockMods           = "Ctrl"
-	defaultCardFocusClick       = "Ctrl+Click"
-	defaultCardDetachClick      = "Ctrl+Middle"
+	defaultCardFocusClick       = "Click"
+	defaultCardDetachClick      = "Middle"
 
 	modifierPollInterval = 25 * time.Millisecond
 )
@@ -118,6 +118,8 @@ func switchWindowKeyVK(key ui.Key) uint32 {
 		return 0x20
 	case ui.KeyDelete:
 		return 0x2E
+	case ui.KeyInsert:
+		return 0x2D
 	case ui.KeyHome:
 		return 0x24
 	case ui.KeyEnd:
@@ -144,6 +146,20 @@ func switchWindowKeyVK(key ui.Key) uint32 {
 		return 0xBE
 	case ui.KeySlash:
 		return 0xBF
+	case ui.KeySemicolon:
+		return 0xBA
+	case ui.KeyQuote:
+		return 0xDE
+	case ui.KeyBracketLeft:
+		return 0xDB
+	case ui.KeyBracketRight:
+		return 0xDD
+	case ui.KeyBackslash:
+		return 0xDC
+	case ui.KeyBackquote:
+		return 0xC0
+	case ui.KeyContextMenu:
+		return 0x5D
 	default:
 		return 0
 	}
@@ -301,64 +317,185 @@ func normalizePlayerShortcuts(players map[uint64]string, accounts []bitcraft.Acc
 	return out
 }
 
-type mouseGesture struct {
-	mods   ui.Modifiers
-	button int // 0 is the primary button, 2 the middle button
+type cardGesture struct {
+	key       ui.KeyShortcut
+	mods      ui.Modifiers
+	vk        uint32
+	button    int // Windows mouse button number, 1..5
+	mouse     bool
+	canonical string
 }
 
-func parseMouseGesture(raw string) (mouseGesture, bool) {
+// parseCardGesture accepts keyboard shortcuts, mouse buttons, and the old
+// modifier-plus-click values saved by earlier versions.
+func parseCardGesture(raw string) (cardGesture, bool) {
+	raw = strings.TrimSpace(raw)
 	if raw == "" {
-		return mouseGesture{}, true
+		return cardGesture{}, true
 	}
-	var button int
-	var modsRaw string
+	var mouseRaw string
+	last := raw
+	if parts := strings.Split(raw, "+"); len(parts) > 1 {
+		last = strings.TrimSpace(parts[len(parts)-1])
+	}
 	switch {
+	case raw == "Click":
+		mouseRaw = "Mouse1"
+	case raw == "Middle":
+		mouseRaw = "Mouse3"
 	case strings.HasSuffix(raw, "+Click"):
-		button, modsRaw = 0, strings.TrimSuffix(raw, "+Click")
+		// Earlier versions treated any modifier-plus-click value as the
+		// unlock gesture, not as a separate modifier on the button.
+		mods, ok := parseModifierCombo(strings.TrimSuffix(raw, "+Click"))
+		if !ok || mods == 0 {
+			return cardGesture{}, false
+		}
+		mouseRaw = "Mouse1"
 	case strings.HasSuffix(raw, "+Middle"):
-		button, modsRaw = 2, strings.TrimSuffix(raw, "+Middle")
-	default:
-		return mouseGesture{}, false
+		mods, ok := parseModifierCombo(strings.TrimSuffix(raw, "+Middle"))
+		if !ok || mods == 0 {
+			return cardGesture{}, false
+		}
+		mouseRaw = "Mouse3"
+	case strings.HasPrefix(strings.ToLower(last), "mouse"):
+		mouseRaw = raw
 	}
-	mods, ok := parseModifierCombo(modsRaw)
-	if !ok || mods == 0 {
-		return mouseGesture{}, false
+	if mouseRaw != "" {
+		hotkey, ok := parseSwitchWindowShortcut(mouseRaw)
+		if !ok || !hotkey.mouse {
+			return cardGesture{}, false
+		}
+		g := cardGesture{mods: hotkey.mods, vk: hotkey.vk, button: hotkey.button, mouse: true}
+		g.canonical = formatCardGesture(g)
+		return g, true
 	}
-	return mouseGesture{mods: mods, button: button}, true
+	key, err := ui.ParseKeyShortcut(raw)
+	if err != nil {
+		return cardGesture{}, false
+	}
+	if key.Key == ui.KeyBack || key.Key == ui.KeyForward {
+		hotkey, ok := parseSwitchWindowShortcut(switchWindowShortcutFromKey(key))
+		if !ok {
+			return cardGesture{}, false
+		}
+		g := cardGesture{mods: hotkey.mods, vk: hotkey.vk, button: hotkey.button, mouse: true}
+		g.canonical = formatCardGesture(g)
+		return g, true
+	}
+	vk := switchWindowKeyVK(key.Key)
+	if vk == 0 {
+		return cardGesture{}, false
+	}
+	g := cardGesture{key: key, mods: key.Mods, vk: vk}
+	g.canonical = key.Accelerator()
+	return g, true
 }
 
-func formatMouseGesture(g mouseGesture) string {
-	prefix := formatModifierCombo(g.mods)
-	if prefix == "" {
-		return ""
+func formatCardGesture(g cardGesture) string {
+	if !g.mouse {
+		g.key.Mods = g.mods
+		return g.key.Accelerator()
 	}
-	if g.button == 2 {
-		return prefix + "+Middle"
+	if g.mods == 0 {
+		switch g.button {
+		case 1:
+			return "Click"
+		case 3:
+			return "Middle"
+		default:
+			return formatSwitchWindowMouse(g.button, 0)
+		}
 	}
-	return prefix + "+Click"
+	return formatSwitchWindowMouse(g.button, g.mods)
 }
 
-func normalizeMouseGesture(raw, def string) string {
+// normalizeCardGesture canonicalizes the input stored separately from the
+// temporary-unlock modifier.
+func normalizeCardGesture(raw, def string) string {
 	if raw == "" {
 		return ""
 	}
-	g, ok := parseMouseGesture(raw)
+	g, ok := parseCardGesture(raw)
 	if !ok {
-		return def
+		g, _ = parseCardGesture(def)
 	}
-	return formatMouseGesture(g)
+	return formatCardGesture(g)
 }
 
-func displayMouseGesture(raw string) string {
-	g, ok := parseMouseGesture(raw)
+func displayCardGesture(raw string, unlockMods ui.Modifiers) string {
+	g, ok := parseCardGesture(raw)
 	if raw == "" || !ok {
 		return raw
 	}
-	button := locales.MouseClick()
-	if g.button == 2 {
+	g.mods |= unlockMods
+	if !g.mouse {
+		g.key.Mods = g.mods
+		return g.key.String()
+	}
+	button := "Mouse" + strconv.Itoa(g.button)
+	switch g.button {
+	case 1:
+		button = locales.MouseClick()
+	case 2:
+		button = locales.MouseRightClick()
+	case 3:
 		button = locales.MouseMiddleClick()
 	}
-	return formatModifierCombo(g.mods) + "+" + button
+	prefix := formatSwitchWindowMouse(g.button, g.mods)
+	if g.mods == 0 {
+		return button
+	}
+	return strings.TrimSuffix(prefix, "+Mouse"+strconv.Itoa(g.button)) + "+" + button
+}
+
+func cardGestureModifiers(raw string, unlockMods ui.Modifiers) ui.Modifiers {
+	g, ok := parseCardGesture(raw)
+	if !ok || unlockMods == 0 {
+		return 0
+	}
+	return g.mods | unlockMods
+}
+
+func cardGesturePollingInput(raw string, unlockMods ui.Modifiers) (uint32, ui.Modifiers) {
+	g, ok := parseCardGesture(raw)
+	if !ok || unlockMods == 0 {
+		return 0, 0
+	}
+	// The three ordinary buttons are delivered to the owning window. The
+	// global poll is only needed for keys and the side buttons.
+	if g.mouse && g.button < 4 {
+		return 0, 0
+	}
+	return g.vk, g.mods | unlockMods
+}
+
+func cardLayerGestureMods(raw string, unlockMods ui.Modifiers) ui.Modifiers {
+	g, ok := parseCardGesture(raw)
+	if !ok || !g.mouse || g.button != 1 || unlockMods == 0 {
+		return 0
+	}
+	return g.mods | unlockMods
+}
+
+func (a *App) unlockModifiers() ui.Modifiers {
+	return shortcutModifiers(shortcutStringPeek(a.unlockMods))
+}
+
+func (a *App) cardGestureMatches(raw string, button int, got ui.Modifiers) bool {
+	g, ok := parseCardGesture(raw)
+	if !ok || !g.mouse || g.button != button+1 {
+		return false
+	}
+	mods := cardGestureModifiers(raw, a.unlockModifiers())
+	return mods != 0 && got&(ui.Super|ui.Ctrl|ui.Alt|ui.Shift) == mods
+}
+
+func (a *App) cardFocusMatches(button int, got ui.Modifiers) bool {
+	return a.cardGestureMatches(shortcutStringPeek(a.cardFocusClick), button, got)
+}
+
+func (a *App) cardDetachMatches(button int, got ui.Modifiers) bool {
+	return a.cardGestureMatches(shortcutStringPeek(a.cardDetachClick), button, got)
 }
 
 func parseModifierCombo(raw string) (ui.Modifiers, bool) {
@@ -457,8 +594,8 @@ func normalizeShortcuts(sp *ShortcutsPrefs, path string, log *slog.Logger) {
 	sp.Lock = fix(sp.Lock, defaultShortcutLock)
 	sp.SwitchWindow = normalizeSwitchWindowShortcut(sp.SwitchWindow, defaultSwitchWindowShortcut)
 	sp.UnlockMods = normalizeModifierCombo(sp.UnlockMods, defaultUnlockMods)
-	sp.CardFocusClick = normalizeMouseGesture(sp.CardFocusClick, defaultCardFocusClick)
-	sp.CardDetachClick = normalizeMouseGesture(sp.CardDetachClick, defaultCardDetachClick)
+	sp.CardFocusClick = normalizeCardGesture(sp.CardFocusClick, defaultCardFocusClick)
+	sp.CardDetachClick = normalizeCardGesture(sp.CardDetachClick, defaultCardDetachClick)
 }
 
 func shortcutSignalGet(sig *ui.Signal[ui.KeyShortcut]) ui.KeyShortcut {
@@ -698,30 +835,6 @@ func (a *App) resetShortcuts() {
 	a.persistPrefsSoon()
 }
 
-// cardLayerGestureMods returns the modifiers of a left-button card gesture.
-// The transparent card layer exists only to keep those gestures from starting
-// a window drag.
-func cardLayerGestureMods(raw string) ui.Modifiers {
-	g, ok := parseMouseGesture(raw)
-	if !ok || g.button != 0 {
-		return 0
-	}
-	return g.mods
-}
-
-func (a *App) mouseGestureMatches(raw string, button int, got ui.Modifiers) bool {
-	g, ok := parseMouseGesture(raw)
-	return ok && g.mods != 0 && g.button == button && got&(ui.Ctrl|ui.Alt|ui.Shift) == g.mods
-}
-
-func (a *App) cardFocusMatches(button int, got ui.Modifiers) bool {
-	return a.mouseGestureMatches(shortcutStringPeek(a.cardFocusClick), button, got)
-}
-
-func (a *App) cardDetachMatches(button int, got ui.Modifiers) bool {
-	return a.mouseGestureMatches(shortcutStringPeek(a.cardDetachClick), button, got)
-}
-
 func (a *App) cardLayerHeldGet() bool {
 	return a.cardLayerHeld != nil && a.cardLayerHeld.Get()
 }
@@ -767,40 +880,79 @@ func (a *App) validateSwitchWindowShortcut(raw string) error {
 		}
 	}
 	for _, rawGesture := range []string{shortcutStringPeek(a.cardFocusClick), shortcutStringPeek(a.cardDetachClick)} {
-		if gesture, ok := parseMouseGesture(rawGesture); ok {
-			button := 1
-			if gesture.button == 2 {
-				button = 3
-			}
-			if formatSwitchWindowMouse(button, gesture.mods) == hotkey.canonical {
-				return errors.New(locales.ShortcutConflict())
-			}
+		if a.cardGestureAccelerator(rawGesture) == hotkey.canonical {
+			return errors.New(locales.ShortcutConflict())
 		}
 	}
 	return nil
 }
 
-func (a *App) validateCardFocusGesture(g mouseGesture) error {
-	if formatMouseGesture(g) == shortcutStringPeek(a.cardDetachClick) ||
-		formatSwitchWindowMouse(mouseGestureButton(g), g.mods) == normalizeSwitchWindowShortcut(shortcutStringPeek(a.switchWindowShortcut), defaultSwitchWindowShortcut) {
+func cardGestureAcceleratorWith(raw string, unlockMods ui.Modifiers) string {
+	g, ok := parseCardGesture(raw)
+	if !ok || unlockMods == 0 {
+		return ""
+	}
+	g.mods |= unlockMods
+	if g.mouse {
+		return formatSwitchWindowMouse(g.button, g.mods)
+	}
+	return switchWindowShortcutFromKey(ui.KeyShortcut{Mods: g.mods, Key: g.key.Key})
+}
+
+func (a *App) cardGestureAccelerator(raw string) string {
+	return cardGestureAcceleratorWith(raw, a.unlockModifiers())
+}
+
+func (a *App) cardGestureAcceleratorConflicts(acc string) bool {
+	if acc == "" {
+		return false
+	}
+	for _, action := range a.shortcutActions() {
+		if switchWindowShortcutFromKey(shortcutSignalPeek(action.sig)) == acc {
+			return true
+		}
+	}
+	for _, sig := range a.playerShortcuts {
+		if sig != nil && switchWindowShortcutFromKey(sig.Peek()) == acc {
+			return true
+		}
+	}
+	return normalizeSwitchWindowShortcut(shortcutStringPeek(a.switchWindowShortcut), defaultSwitchWindowShortcut) == acc
+}
+
+func (a *App) unlockModsAllowed(raw string) bool {
+	mods, ok := parseModifierCombo(raw)
+	if !ok {
+		return false
+	}
+	if mods == 0 {
+		return true
+	}
+	focus := cardGestureAcceleratorWith(shortcutStringPeek(a.cardFocusClick), mods)
+	detach := cardGestureAcceleratorWith(shortcutStringPeek(a.cardDetachClick), mods)
+	if focus != "" && focus == detach {
+		return false
+	}
+	return !a.cardGestureAcceleratorConflicts(focus) && !a.cardGestureAcceleratorConflicts(detach)
+}
+
+func (a *App) validateCardGesture(id string, g cardGesture) error {
+	unlockMods := a.unlockModifiers()
+	acc := cardGestureAcceleratorWith(g.canonical, unlockMods)
+	other := shortcutStringPeek(a.cardDetachClick)
+	if id == shortcutOverlayID+"-detach" {
+		other = shortcutStringPeek(a.cardFocusClick)
+	}
+	if acc == "" {
+		if unlockMods == 0 && g.canonical != "" && g.canonical == normalizeCardGesture(other, "") {
+			return errors.New(locales.ShortcutConflict())
+		}
+		return nil
+	}
+	if a.cardGestureAcceleratorConflicts(acc) || cardGestureAcceleratorWith(other, unlockMods) == acc {
 		return errors.New(locales.ShortcutConflict())
 	}
 	return nil
-}
-
-func (a *App) validateCardDetachGesture(g mouseGesture) error {
-	if formatMouseGesture(g) == shortcutStringPeek(a.cardFocusClick) ||
-		formatSwitchWindowMouse(mouseGestureButton(g), g.mods) == normalizeSwitchWindowShortcut(shortcutStringPeek(a.switchWindowShortcut), defaultSwitchWindowShortcut) {
-		return errors.New(locales.ShortcutConflict())
-	}
-	return nil
-}
-
-func mouseGestureButton(g mouseGesture) int {
-	if g.button == 2 {
-		return 3
-	}
-	return 1
 }
 
 func (a *App) validateShortcutAgainst(ignoreID string, ignoreAccount uint64, k ui.KeyShortcut) error {
@@ -825,6 +977,11 @@ func (a *App) validateShortcutAgainst(ignoreID string, ignoreAccount uint64, k u
 			continue
 		}
 		if switchWindowShortcutFromKey(sig.Peek()) == acc {
+			return errors.New(locales.ShortcutConflict())
+		}
+	}
+	for _, rawGesture := range []string{shortcutStringPeek(a.cardFocusClick), shortcutStringPeek(a.cardDetachClick)} {
+		if a.cardGestureAccelerator(rawGesture) == acc {
 			return errors.New(locales.ShortcutConflict())
 		}
 	}
@@ -879,6 +1036,19 @@ func (a *App) applyHotkeys() {
 	}
 	a.switchWindowVK.Store(0)
 	a.switchWindowMods.Store(0)
+	unlockMods := a.unlockModifiers()
+	a.unlockMask.Store(uint32(unlockMods))
+	a.cardLayerFocusMask.Store(uint32(cardLayerGestureMods(shortcutStringPeek(a.cardFocusClick), unlockMods)))
+	a.cardLayerDetachMask.Store(uint32(cardLayerGestureMods(shortcutStringPeek(a.cardDetachClick), unlockMods)))
+	focusVK, focusMods := cardGesturePollingInput(shortcutStringPeek(a.cardFocusClick), unlockMods)
+	detachVK, detachMods := cardGesturePollingInput(shortcutStringPeek(a.cardDetachClick), unlockMods)
+	if a.hotkeysRecording {
+		focusVK, focusMods, detachVK, detachMods = 0, 0, 0, 0
+	}
+	a.cardFocusVK.Store(focusVK)
+	a.cardFocusMods.Store(uint32(focusMods))
+	a.cardDetachVK.Store(detachVK)
+	a.cardDetachMods.Store(uint32(detachMods))
 	if !a.hotkeysRecording {
 		for _, v := range players {
 			sig := a.playerShortcutSignal(v.EntityID)
@@ -955,6 +1125,10 @@ func (a *App) setHotkeysRecording(recording bool) {
 		a.unregisterHotkeys()
 		a.switchWindowVK.Store(0)
 		a.switchWindowMods.Store(0)
+		a.cardFocusVK.Store(0)
+		a.cardFocusMods.Store(0)
+		a.cardDetachVK.Store(0)
+		a.cardDetachMods.Store(0)
 	} else {
 		a.applyHotkeys()
 	}
@@ -983,28 +1157,49 @@ func (a *App) switchWindowInput() (down, pressed bool) {
 	return down, pressed
 }
 
-// pollHeldModifier watches the configured unlock and card-gesture modifiers
-// and the mouse window-switch button system-wide while the app runs. Locked
-// windows are click-through and never see the keys themselves.
+func cardGestureInputStateFrom(readKey func(uint32) (bool, bool), modifiersHeld func(ui.Modifiers) bool, vk uint32, mods ui.Modifiers) (down, pressed bool) {
+	if vk == 0 {
+		return false, false
+	}
+	down, pressed = readKey(vk)
+	if !modifiersHeld(mods) {
+		return false, false
+	}
+	return down, pressed
+}
+
+func cardGestureInputState(vk uint32, mods ui.Modifiers) (down, pressed bool) {
+	return cardGestureInputStateFrom(switchWindowKeyState, modifierComboMatches, vk, mods)
+}
+
+// pollHeldModifier watches unlock and left-drag modifiers, and polls keyboard
+// card inputs and window-switch buttons system-wide.
 func (a *App) pollHeldModifier() {
 	// GetAsyncKeyState's pressed-since-last-call bit is per calling thread.
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	ticker := time.NewTicker(modifierPollInterval)
 	defer ticker.Stop()
-	switchTrigger := make(chan struct{}, 4)
+	inputTrigger := make(chan func(), 8)
+	queue := func(fn func()) {
+		select {
+		case inputTrigger <- fn:
+		default:
+		}
+	}
 	go func() {
 		for {
 			select {
 			case <-a.ctx.Done():
 				return
-			case <-switchTrigger:
-				mygo.RunOnMain(a.switchGameWindows)
+			case fn := <-inputTrigger:
+				mygo.RunOnMain(fn)
 			}
 		}
 	}()
 	lastUnlock, lastLayer := false, false
 	lastSwitch := false
+	lastFocus, lastDetach := false, false
 	for {
 		select {
 		case <-a.ctx.Done():
@@ -1012,12 +1207,22 @@ func (a *App) pollHeldModifier() {
 		case <-ticker.C:
 			switchDown, switchPressed := a.switchWindowInput()
 			if switchWindowTrigger(switchDown, switchPressed, lastSwitch) {
-				select {
-				case switchTrigger <- struct{}{}:
-				default:
-				}
+				queue(a.switchGameWindows)
 			}
 			lastSwitch = switchDown
+
+			focusDown, focusPressed := cardGestureInputState(
+				a.cardFocusVK.Load(), ui.Modifiers(a.cardFocusMods.Load()))
+			detachDown, detachPressed := cardGestureInputState(
+				a.cardDetachVK.Load(), ui.Modifiers(a.cardDetachMods.Load()))
+			focusTrigger := switchWindowTrigger(focusDown, focusPressed, lastFocus)
+			detachTrigger := switchWindowTrigger(detachDown, detachPressed, lastDetach)
+			if focusTrigger {
+				queue(a.focusCardAtCursor)
+			} else if detachTrigger {
+				queue(a.toggleCardAtCursor)
+			}
+			lastFocus, lastDetach = focusDown, detachDown
 
 			unlockHeld := modifierComboHeld(ui.Modifiers(a.unlockMask.Load()))
 			layerHeld := modifierComboHeld(ui.Modifiers(a.cardLayerFocusMask.Load())) ||
