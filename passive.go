@@ -125,9 +125,10 @@ func (a *App) passiveSection(v bitcraft.AccountView) {
 	ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
 		ui.Text(locales.PassiveLabel).Style(labelStyle)
 		ui.Spacer()
-		ui.Button(locales.PassiveListOpen()).Style(passiveListButtonStyle).OnClick(func() {
+		btn := ui.Button(locales.PassiveListOpen()).Style(passiveListButtonStyle).OnClick(func() {
 			a.openPassiveWindow(v.EntityID)
 		})
+		a.rememberCardPassiveButton(v.EntityID, btn)
 	})
 	preview := mergePassiveCrafts(v.Passive)
 	for i, c := range preview {
@@ -240,7 +241,7 @@ func (a *App) openPassiveWindow(accountID uint64) {
 	})
 	win.Show()
 	win.Focus()
-	a.applyPassiveWindowLock(st, a.locked.Peek())
+	a.applyPassiveWindowLock(st, a.effectiveLockedPeek())
 }
 
 func (a *App) closePassiveWindow(accountID uint64) {
@@ -309,7 +310,7 @@ func (a *App) passiveWindowView(accountID uint64) {
 	root := ui.Column().Style(rootStyle)
 	root.Focusable().FocusRing(false)
 	root.ObserveInput(func(ev ui.InputEvent) {
-		if ev.Kind == ui.InputKeyDown && ev.Key == ui.KeyEscape && !a.locked.Peek() {
+		if ev.Kind == ui.InputKeyDown && ev.Key == ui.KeyEscape && !a.effectiveLockedPeek() {
 			a.closePassiveWindow(accountID)
 		}
 	})
@@ -331,7 +332,7 @@ func (a *App) passiveWindowView(accountID uint64) {
 					ui.Show(func() bool { return len(a.passiveWindowCrafts(accountID)) > 0 }, func() {
 						a.passiveWindowList(accountID)
 					})
-					ui.Show(func() bool { return !a.locked.Get() }, func() {
+					ui.Show(func() bool { return !a.uiLocked() }, func() {
 						windowResizeKnob(
 							func() (int, bool) {
 								st := a.passiveWins[accountID]
@@ -375,11 +376,11 @@ func (a *App) passiveWindowHeader(accountID uint64) {
 			)
 		})
 		ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
-			ui.Show(func() bool { return a.locked.Get() }, func() {
+			ui.Show(func() bool { return a.uiLocked() }, func() {
 				iconButton(iconLock, locales.TooltipUnlock(), a.toggleLock)
 			})
-			ui.Show(func() bool { return !a.locked.Get() }, func() {
-				iconButton(iconUnlock, locales.TooltipLock(), a.toggleLock)
+			ui.Show(func() bool { return !a.uiLocked() }, func() {
+				a.lockToggleButton()
 				iconButton(iconClose, locales.NotifyHistoryClose(), func() {
 					a.closePassiveWindow(accountID)
 				})

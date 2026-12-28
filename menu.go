@@ -20,6 +20,12 @@ func (a *App) overlayMenu(root ui.Element) {
 			} else {
 				a.showMenu(false, at)
 			}
+		case ev.Kind == ui.InputPointerDown && a.cardFocusMatches(ev.Button, ev.Mods):
+			a.hidePopups()
+			a.ctrlClickCardAtPoint(ui.Point{X: ev.X, Y: ev.Y})
+		case ev.Kind == ui.InputPointerDown && a.cardDetachMatches(ev.Button, ev.Mods):
+			a.hidePopups()
+			a.ctrlMiddleClickCardAtPoint(ui.Point{X: ev.X, Y: ev.Y})
 		case ev.Kind == ui.InputPointerDown:
 			a.hideMenu()
 			a.hideBuffTipNow()
@@ -49,6 +55,48 @@ func (a *App) cardAtPoint(p ui.Point) uint64 {
 		}
 	}
 	return 0
+}
+
+// ctrlClickCardAtPoint focuses the game window of the card under p unless p
+// is on a control inside the card, whose own click takes precedence.
+func (a *App) ctrlClickCardAtPoint(p ui.Point) bool {
+	id := a.cardAtPoint(p)
+	if id == 0 || a.cardControlAt(id, p) {
+		return false
+	}
+	a.focusGame(id)
+	return true
+}
+
+// ctrlClickDetachedCardAt handles a card shown in its own window, where
+// every point belongs to accountID.
+func (a *App) ctrlClickDetachedCardAt(accountID uint64, p ui.Point) bool {
+	if a.cardControlAt(accountID, p) {
+		return false
+	}
+	a.focusGame(accountID)
+	return true
+}
+
+// ctrlMiddleClickCardAtPoint toggles the card under p between the overlay and
+// its own window, unless p is on a control inside the card.
+func (a *App) ctrlMiddleClickCardAtPoint(p ui.Point) bool {
+	id := a.cardAtPoint(p)
+	if id == 0 || a.cardControlAt(id, p) {
+		return false
+	}
+	a.setDetached(id, !a.detachedPeek(id))
+	return true
+}
+
+// ctrlMiddleClickDetachedCardAt toggles a card shown in its own window back
+// to the overlay, unless p is on a control inside the card.
+func (a *App) ctrlMiddleClickDetachedCardAt(accountID uint64, p ui.Point) bool {
+	if a.cardControlAt(accountID, p) {
+		return false
+	}
+	a.setDetached(accountID, !a.detachedPeek(accountID))
+	return true
 }
 
 // showMenu shows the menu next to a point of the overlay, or to the tray
@@ -145,14 +193,24 @@ func (a *App) menuView() {
 	})
 }
 
-// cardMenuView fills the menu of one player card with the action that moves it
-// between the overlay and its own window.
+// cardMenuView fills the menu of one player card with the actions that focus
+// the player's game window, open its passive crafts, or move the card between
+// the overlay and its own window.
 func (a *App) cardMenuView(accountID uint64) {
 	label := locales.DetachCard()
 	if a.detachedPeek(accountID) {
 		label = locales.ReattachCard()
 	}
 	ui.Column().Style(menuPanelStyle).Children(func() {
+		a.menuItem(locales.CardMenuFocusGame(), func() {
+			a.focusGame(accountID)
+		})
+		if v, ok := a.passiveWindowAccount(accountID); ok && a.accountDisplayPeek(accountID).Passive && len(v.Passive) > 0 {
+			a.menuItem(locales.CardMenuPassiveList(), func() {
+				a.openPassiveWindow(accountID)
+			})
+		}
+		ui.Box().Style(separatorStyle)
 		a.menuItem(label, func() {
 			a.setDetached(accountID, !a.detachedPeek(accountID))
 		})

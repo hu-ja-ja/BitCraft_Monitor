@@ -52,6 +52,17 @@ type prefs struct {
 	cooldownSeconds    int
 	spawns             bool
 	focusGame          bool
+	shortcuts          shortcutsPrefs
+}
+
+type shortcutsPrefs struct {
+	overlay         ui.KeyShortcut
+	settings        ui.KeyShortcut
+	history         ui.KeyShortcut
+	lock            ui.KeyShortcut
+	unlockMods      string
+	cardFocusClick  string
+	cardDetachClick string
 }
 
 // settingsAccount is the subset of an account a Settings row displays.
@@ -151,6 +162,15 @@ func (a *App) settingsView() {
 			cooldownSeconds:    a.notifyCooldown.Get(),
 			spawns:             a.notifySpawns.Get(),
 			focusGame:          a.notifyFocus.Get(),
+			shortcuts: shortcutsPrefs{
+				overlay:         shortcutSignalGet(a.shortcutOverlay),
+				settings:        shortcutSignalGet(a.shortcutSettings),
+				history:         shortcutSignalGet(a.shortcutHistory),
+				lock:            shortcutSignalGet(a.shortcutLock),
+				unlockMods:      shortcutStringGet(a.unlockMods),
+				cardFocusClick:  shortcutStringGet(a.cardFocusClick),
+				cardDetachClick: shortcutStringGet(a.cardDetachClick),
+			},
 		}
 	}, func(p, prev prefs) {
 		if prev == (prefs{}) {
@@ -180,6 +200,7 @@ func (a *App) settingsView() {
 			func() { a.accountsTab(accounts) },
 			a.notificationsTab,
 			a.appearanceTab,
+			func() { a.shortcutsTab(accounts) },
 			a.infoTab,
 		)
 	})
@@ -220,6 +241,7 @@ func (a *App) settingsTabs() {
 		locales.TabAccounts(),
 		locales.TabNotifications(),
 		locales.TabAppearance(),
+		locales.TabShortcuts(),
 		locales.TabInfo(),
 	}
 	tabs := ui.TabsBase(tab)
@@ -982,6 +1004,114 @@ func (a *App) appearanceTab() {
 			ui.Text(locales.GameDataLanguageHint).Style(mutedStyle)
 		})
 	})
+}
+
+func (a *App) shortcutsTab(accounts *ui.Signal[[]settingsAccount]) {
+	settingsScroll(func() {
+		settingsGroup(locales.GlobalShortcutsSection(), func() {
+			a.shortcutSettingRow(shortcutOverlayID, locales.ShortcutOverlay(), a.shortcutOverlay)
+			a.shortcutSettingRow(shortcutSettingsID, locales.ShortcutSettings(), a.shortcutSettings)
+			a.shortcutSettingRow(shortcutHistoryID, locales.ShortcutHistory(), a.shortcutHistory)
+			a.shortcutSettingRow(shortcutLockID, locales.ShortcutLock(), a.shortcutLock)
+		})
+
+		settingsGroup(locales.OverlayGestureSection(), func() {
+			a.modifierSelectRow(locales.ShortcutUnlockAction(), a.unlockMods)
+			a.mouseShortcutSettingRow(shortcutOverlayID+"-focus", locales.ShortcutCardFocusAction(),
+				a.cardFocusClick, a.validateCardFocusGesture)
+			a.mouseShortcutSettingRow(shortcutOverlayID+"-detach", locales.ShortcutCardDetachAction(),
+				a.cardDetachClick, a.validateCardDetachGesture)
+		})
+
+		settingsGroup(locales.PlayerFocusSection(), func() {
+			ui.Show(func() bool { return len(accounts.Get()) == 0 }, func() {
+				ui.Text(locales.ShortcutPlayerFocusEmpty()).Style(mutedStyle)
+			})
+			ui.For(accounts, func(v settingsAccount) uint64 { return v.EntityID }, func(v settingsAccount) {
+				a.playerShortcutSettingRow(v)
+			})
+		})
+
+		ui.Show(func() bool { return !a.shortcutsAreDefault() }, func() {
+			ui.Row().Style(s.MinHeight(30), s.Align(s.Center), s.Justify(s.End)).Children(func() {
+				ui.Button(locales.ResetShortcutsAction()).Style(textButtonStyle).OnClick(a.resetShortcuts)
+			})
+		})
+	})
+}
+
+func (a *App) mouseShortcutSettingRow(id, label string, sig *ui.Signal[string], validate func(mouseGesture) error) {
+	ui.Row().Style(settingRowStyle).Children(func() {
+		ui.Text(label).Style(s.Grow(1))
+		squareMouseShortcutRecorder(sig, label, locales.ShortcutGesturePlaceholder(), validate,
+			func(stop func()) { a.beginShortcutRecording(id, stop) },
+			func() { a.endShortcutRecording(id) },
+			nil,
+		).Style(s.Width(settingsControlWidth), s.NoShrink(true))
+	})
+}
+
+func (a *App) playerShortcutSettingRow(v settingsAccount) {
+	sig := a.playerShortcutSignal(v.EntityID)
+	if sig == nil {
+		return
+	}
+	label := locales.ShortcutPlayerFocusRow(v.Username)
+	ui.Row().Style(settingRowStyle).Children(func() {
+		ui.Text(label).Style(s.Grow(1))
+		squareShortcutRecorder(sig, label, locales.ShortcutRecordPlaceholder(),
+			func(k ui.KeyShortcut) error { return a.validatePlayerShortcut(v.EntityID, k) },
+			func(stop func()) { a.beginShortcutRecording(playerErrorID(v.EntityID), stop) },
+			func() { a.endShortcutRecording(playerErrorID(v.EntityID)) },
+			func() {
+				a.applyHotkeys()
+				a.persistPrefsSoon()
+			},
+		).Style(s.Width(settingsControlWidth), s.NoShrink(true))
+	})
+	errID := playerErrorID(v.EntityID)
+	a.hotkeyErrorSignal(errID)
+	ui.Show(func() bool { return a.hotkeyErrorText(errID) != "" }, func() {
+		ui.Row().Style(s.MinHeight(18), s.Align(s.Center), s.Justify(s.End)).Children(func() {
+			ui.Text(func() string { return a.hotkeyErrorText(errID) }).
+				Style(s.Width(settingsControlWidth), s.FontSize(11), s.TextColor(cDanger))
+		})
+	})
+}
+
+func (a *App) modifierSelectRow(label string, sig *ui.Signal[string]) {
+	ui.Row().Style(settingRowStyle).Children(func() {
+		ui.Text(label).Style(s.Grow(1))
+		if sig == nil {
+			return
+		}
+		squareSelect(sig, modifierComboOptions, func(v string) string {
+			if v == "" {
+				return locales.ModifierNone()
+			}
+			return v
+		}, label).Style(s.Width(settingsControlWidth), s.NoShrink(true))
+	})
+}
+
+func (a *App) shortcutSettingRow(id, label string, sig *ui.Signal[ui.KeyShortcut]) {
+	ui.Row().Style(settingRowStyle).Children(func() {
+		ui.Text(label).Style(s.Grow(1))
+		squareShortcutRecorder(sig, label, locales.ShortcutRecordPlaceholder(),
+			func(k ui.KeyShortcut) error { return a.validateShortcut(id, k) },
+			func(stop func()) { a.beginShortcutRecording(id, stop) },
+			func() { a.endShortcutRecording(id) },
+			nil,
+		).Style(s.Width(settingsControlWidth), s.NoShrink(true))
+	})
+	if a.hotkeyErrors != nil {
+		ui.Show(func() bool { return a.hotkeyErrorText(id) != "" }, func() {
+			ui.Row().Style(s.MinHeight(18), s.Align(s.Center), s.Justify(s.End)).Children(func() {
+				ui.Text(func() string { return a.hotkeyErrorText(id) }).
+					Style(s.Width(settingsControlWidth), s.FontSize(11), s.TextColor(cDanger))
+			})
+		})
+	}
 }
 
 func (a *App) infoTab() {

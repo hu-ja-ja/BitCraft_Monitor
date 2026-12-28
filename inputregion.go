@@ -10,6 +10,7 @@ import (
 )
 
 func (a *App) applyLock(locked bool) {
+	locked = locked && !a.ctrlHeldPeek()
 	if a.overlay != nil {
 		if locked {
 			a.hideBuffTipNow()
@@ -20,6 +21,11 @@ func (a *App) applyLock(locked bool) {
 				Height: 28,
 			}})
 		} else {
+			// Apply at once for a held unlock modifier, then again once the
+			// newly unlocked controls have laid out.
+			if a.overlayCtx != nil {
+				a.updateRegion()
+			}
 			a.scheduleRegion()
 		}
 	}
@@ -85,7 +91,7 @@ func (a *App) updateRegion() {
 	if a.overlay == nil {
 		return
 	}
-	if a.locked.Peek() {
+	if a.effectiveLockedPeek() {
 		if a.unlockEl.Valid() {
 			r := a.unlockEl.Bounds()
 			if r.W > 0 && r.H > 0 {
@@ -126,6 +132,7 @@ func (a *App) updateRegion() {
 	for id, el := range a.cardEls {
 		if !a.accountExistsPeek(id) {
 			delete(a.cardEls, id)
+			delete(a.cardPassiveButtons, id)
 			continue
 		}
 		add(el)

@@ -457,6 +457,7 @@ offset rebases idle clocks rather than creating a false idle spell.
 | --- | --- | --- |
 | MyGo main thread | Windows, tray, views and `ui.Signal` state, settings application, history, notification badges, Go-side travel/idle/buff-end detection, and game-window focus. | Relay WebSocket/HTTP work, BSATN decoding, blocking player search. |
 | Go overlay-loop goroutine | 250 ms snapshot ticker and 50 ms badge ticker; native `Snapshot()` calls guarded against panics. | Mutate main-thread UI state directly. |
+| Go modifier-poll goroutine | System-wide polling of the configured unlock and left-button card-gesture modifiers while the app runs, posting held/released changes to the main thread. | Mutate UI, input regions, or window state directly. |
 | Go search goroutine | One blocking native search with a 25-second context timeout. | Touch search signals until `mygo.RunOnMain`. |
 | Rust tokio multi-thread runtime | Hub tasks, region/global connections, static refresh, HTTP calls, stores, and event detection. | Call Win32/MyGo directly; persistence and notification policy stay in Go callbacks. |
 | Toast worker goroutine, locked to one OS thread | WinRT COM-apartment toast sending from a bounded queue. | Relay work or UI rendering. |
@@ -513,6 +514,23 @@ transparent gaps pass through to the game. Locking reduces input to the unlock
 button; the history and passive-craft windows follow the same rule. Tray click
 toggles overlay visibility and the tray/right-click menu provides the remaining
 process actions.
+
+While the configured temporary-unlock modifier is held, locked windows are
+temporarily unlocked (input regions and locked controls follow the held state
+without changing the saved lock). A configured modifier-plus-mouse-button
+gesture on a player card focuses that player's game window, and the other
+gesture moves the card to its own window or back to the overlay. The held
+state and focus-gesture modifiers come from system-wide polling because
+click-through windows do not receive keyboard input. While the focus gesture's
+modifiers are held a transparent card layer takes the press from the drag
+handle, while controls inside the card keep their own clicks. Global shortcuts
+(overlay, Settings, notification history, lock, and one shortcut per tracked
+player) are registered through MyGo's `GlobalShortcut`; their accelerators,
+the unlock modifier, and the card gesture shortcuts live in `config.json` and
+are edited in the Settings Shortcuts tab with the panel's square recorders,
+which pause registration while recording. Choosing None or clearing a field
+disables that shortcut or gesture. A failed registration is reported under the
+affected action rather than retried.
 
 The history and passive-craft windows restore their height through their
 `StateKey` and resize only from a bottom knob that is hidden while locked. Each
@@ -716,7 +734,7 @@ All paths are per-user. Config and logs use `%APPDATA%`; regenerable caches use
 
 | Path | Contents | Lifetime and protection |
 | --- | --- | --- |
-| `%APPDATA%\BitCraft Monitor\config.json` | Tracked accounts and order, regions and window keys, detached player-card accounts, active and disabled per-account notification/display preferences, shared silence filters, panel and history preferences, UI and game locales. | `config.go` serializes access, clamps values, applies one-time version migrations, and writes a temp file plus rename with three attempts. An unreadable JSON file is renamed to `.bak` before defaults are used. |
+| `%APPDATA%\BitCraft Monitor\config.json` | Tracked accounts and order, regions and window keys, detached player-card accounts, active and disabled per-account notification/display preferences, shared silence filters, panel and history preferences, global shortcut accelerators, UI and game locales. | `config.go` serializes access, clamps values, applies one-time version migrations, and writes a temp file plus rename with three attempts. An unreadable JSON file is renamed to `.bak` before defaults are used. |
 | `%APPDATA%\BitCraft Monitor\logs\monitor.log` | Text `slog` output: lifecycle, relay diagnostics, notification and window-focus events, paths and account/window metadata. | Append-only application log; debug level via `BITCRAFT_DEBUG`. Not uploaded by the app. |
 | `%LOCALAPPDATA%\BitCraft Monitor\static.json` | Canonical parsed game descriptors and per-part versions, signatures, and fetch times. | Regenerable. Temp file plus rename; seven-day/schema/version staleness rules. |
 | `%LOCALAPPDATA%\BitCraft Monitor\schema_<db>.json` | SATS-JSON used to decode one relay database. | Regenerable. Six-hour freshness; stale fallback on fetch failure; deleted on decode failure. |
@@ -835,8 +853,8 @@ signed.
   events, travel/idle/buff transitions, structured history, passive-craft city
   grouping and per-account window lifecycle, detached player-card windows,
   filter semantics, account overrides, config migration and persistence, toast
-  XML/launch arguments, shortcut handling, and the complete window-matching
-  ladder.
+  XML/launch arguments, shortcut configuration/registration and configured
+  card-gesture handling, and the complete window-matching ladder.
 - `internal/bitcraft` tests verify native-to-UI time/type conversion and
   catalog-to-`Static` construction independently of a live relay.
 - `scripts/release.test.ps1` checks release-script validation without pushing

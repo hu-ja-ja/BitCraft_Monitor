@@ -757,7 +757,7 @@ func appendNotifyRecord(list []notifyRecord, rec notifyRecord, limit int) []noti
 func (a *App) notificationClicked(accountID uint64) {
 	mygo.RunOnMain(func() {
 		a.log.Info("notification clicked", "account", accountID)
-		if a.notifyFocus.Peek() && accountID != 0 && a.focusGameWindow(accountID) {
+		if a.notifyFocus.Peek() && accountID != 0 && a.focusGame(accountID) {
 			return
 		}
 		if a.overlay != nil {
@@ -1138,6 +1138,15 @@ func placeableNotice(st *bitcraft.Static, e bitcraft.Event, name string) (notify
 	return notifyPlaceable, n
 }
 
+// focusGame brings accountID's game window to the front, through focusGameFn
+// in tests.
+func (a *App) focusGame(accountID uint64) bool {
+	if a.focusGameFn != nil {
+		return a.focusGameFn(accountID)
+	}
+	return a.focusGameWindow(accountID)
+}
+
 // focusGameWindow brings the game window belonging to accountID to the
 // front, resolving it at click time so a restarted client is never
 // confused with a stale handle. False means no window matched.
@@ -1167,7 +1176,7 @@ func (a *App) focusGameWindow(accountID uint64) bool {
 	candidates := enumerateGameWindows()
 	target, ok := pickGameWindow(*acc, accounts, loadPreviewInstances(), candidates, accOnline && online == 1)
 	if !ok {
-		a.log.Info("no matching game window for notification click", "account", acc.Username, "candidates", candidates)
+		a.log.Info("no matching game window", "account", acc.Username, "candidates", candidates)
 		return false
 	}
 	if activateGameWindow(target) {

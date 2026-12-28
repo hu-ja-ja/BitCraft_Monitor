@@ -181,7 +181,7 @@ func (a *App) openDetachedWindow(accountID uint64) {
 	})
 	win.OnBlur(func() { a.hidePopups() })
 	win.OnReadyToShow(func() { win.Show() })
-	a.applyDetachedWindowLock(st, a.locked != nil && a.locked.Peek())
+	a.applyDetachedWindowLock(st, a.effectiveLockedPeek())
 }
 
 func (a *App) closeDetachedWindow(accountID uint64) {
@@ -304,6 +304,18 @@ func (a *App) detachedWindowView(accountID uint64) {
 		case ev.Kind == ui.InputPointerDown && ev.Button == 1:
 			root.Focus()
 			a.showCardMenu(accountID, ui.Point{X: ev.X, Y: ev.Y}, a.detachedWindowParent(accountID))
+		case ev.Kind == ui.InputPointerDown && a.cardFocusMatches(ev.Button, ev.Mods):
+			a.hidePopups()
+			if a.ctrlClickDetachedCardAt(accountID, ui.Point{X: ev.X, Y: ev.Y}) {
+				return
+			}
+			root.Focus()
+		case ev.Kind == ui.InputPointerDown && a.cardDetachMatches(ev.Button, ev.Mods):
+			a.hidePopups()
+			if a.ctrlMiddleClickDetachedCardAt(accountID, ui.Point{X: ev.X, Y: ev.Y}) {
+				return
+			}
+			root.Focus()
 		case ev.Kind == ui.InputPointerDown:
 			root.Focus()
 			a.hideMenu()
@@ -311,7 +323,7 @@ func (a *App) detachedWindowView(accountID uint64) {
 		case ev.Kind == ui.InputKeyDown && ev.Key == ui.KeyEscape:
 			if a.menuWin != nil && a.menuWin.IsVisible() {
 				a.hideMenu()
-			} else if a.locked == nil || !a.locked.Peek() {
+			} else if !a.effectiveLockedPeek() {
 				a.setDetached(accountID, false)
 			}
 		}

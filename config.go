@@ -37,9 +37,23 @@ type Config struct {
 	DisabledAccountPrefs map[uint64]AccountSettings `json:"disabled_account_prefs,omitempty"`
 	// DetachedAccounts are the accounts whose player cards open as separate
 	// windows instead of staying in the overlay.
-	DetachedAccounts []uint64 `json:"detached_accounts,omitempty"`
-	Locale           string   `json:"locale"`
-	GameLocale       string   `json:"game_locale"`
+	DetachedAccounts []uint64       `json:"detached_accounts,omitempty"`
+	Shortcuts        ShortcutsPrefs `json:"shortcuts"`
+	Locale           string         `json:"locale"`
+	GameLocale       string         `json:"game_locale"`
+}
+
+// ShortcutsPrefs stores global shortcut accelerators. An empty value disables
+// that shortcut.
+type ShortcutsPrefs struct {
+	Overlay         string            `json:"overlay"`
+	Settings        string            `json:"settings"`
+	History         string            `json:"history"`
+	Lock            string            `json:"lock"`
+	UnlockMods      string            `json:"unlock_mods"`
+	CardFocusClick  string            `json:"card_focus_click"`
+	CardDetachClick string            `json:"card_detach_click"`
+	Players         map[uint64]string `json:"players,omitempty"`
 }
 
 // AccountDisplayPrefs is one account's player card display settings.
@@ -298,6 +312,7 @@ func defaultConfig() Config {
 			ShowNotifyBadges: true, HistoryOpacity: defaultHistoryOpacity,
 			HistoryBottomUp: true,
 		},
+		Shortcuts:  defaultShortcuts(),
 		GameLocale: "en",
 	}
 }
@@ -416,6 +431,8 @@ func loadSettings(path string, log *slog.Logger) *settingsStore {
 		s.cfg.DisabledAccountPrefs[id] = clampAccountSettings(v)
 	}
 	s.cfg.DetachedAccounts = normalizeDetachedAccounts(s.cfg.DetachedAccounts, s.cfg.Accounts)
+	normalizeShortcuts(&s.cfg.Shortcuts, path, s.log)
+	s.cfg.Shortcuts.Players = normalizePlayerShortcuts(s.cfg.Shortcuts.Players, s.cfg.Accounts)
 	return s
 }
 

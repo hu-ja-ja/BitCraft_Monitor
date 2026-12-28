@@ -1,0 +1,786 @@
+package main
+
+import (
+	"errors"
+	"os"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"testing"
+
+	"github.com/egoist/mygo/i18n"
+	s "github.com/egoist/mygo/style"
+	"github.com/egoist/mygo/ui"
+	"github.com/hu-ja-ja/BitCraft_Monitor/internal/bitcraft"
+	"github.com/hu-ja-ja/BitCraft_Monitor/locales"
+)
+
+func TestShortcutConfigDefaultsAndNormalization(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "config.json")
+	if got := loadSettings(path, testLogger()).Get().Shortcuts; !reflect.DeepEqual(got, defaultShortcuts()) {
+		t.Fatalf("fresh shortcuts = %+v, want %+v", got, defaultShortcuts())
+	}
+	write := func(raw string) {
+		t.Helper()
+		if err := os.WriteFile(path, []byte(raw), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write(`{"version":8}`)
+	if got := loadSettings(path, testLogger()).Get().Shortcuts; !reflect.DeepEqual(got, defaultShortcuts()) {
+		t.Fatalf("old config shortcuts = %+v, want defaults %+v", got, defaultShortcuts())
+	}
+	write(`{"shortcuts":{"overlay":"","settings":"Ctrl+Alt+S","history":"bad+","lock":"Ctrl+Alt+L","unlock_mods":"Alt","card_focus_click":"Ctrl+Alt+Middle","card_detach_click":"bad"}}`)
+	want := ShortcutsPrefs{
+		Overlay: "", Settings: "Ctrl+Alt+S", History: defaultShortcutHistory, Lock: "Ctrl+Alt+L",
+		UnlockMods: "Alt", CardFocusClick: "Ctrl+Alt+Middle", CardDetachClick: defaultCardDetachClick,
+	}
+	if got := loadSettings(path, testLogger()).Get().Shortcuts; !reflect.DeepEqual(got, want) {
+		t.Fatalf("normalized shortcuts = %+v, want %+v", got, want)
+	}
+	write(`{"shortcuts":{"unlock_mods":"","card_focus_click":"","card_detach_click":""}}`)
+	if got := loadSettings(path, testLogger()).Get().Shortcuts; got.UnlockMods != "" || got.CardFocusClick != "" || got.CardDetachClick != "" {
+		t.Fatalf("disabled gestures reloaded as %+v, want empty", got)
+	}
+	s := loadSettings(path, testLogger())
+	s.Update(func(c *Config) { c.Shortcuts.Overlay = "" })
+	if got := loadSettings(path, testLogger()).Get().Shortcuts.Overlay; got != "" {
+		t.Fatalf("cleared overlay shortcut reloaded as %q, want empty", got)
+	}
+
+	accounts := []bitcraft.Account{{EntityID: 7}, {EntityID: 8}, {EntityID: 9}}
+	gotPlayers := normalizePlayerShortcuts(map[uint64]string{
+		7: "", 8: "bad", 9: "Ctrl+Alt+Q",
+	}, accounts)
+	if gotPlayers[7] != "" || gotPlayers[8] != defaultPlayerShortcut(1) || gotPlayers[9] != "Ctrl+Alt+Q" {
+		t.Fatalf("normalized players = %+v", gotPlayers)
+	}
+	if got := normalizePlayerShortcuts(map[uint64]string{99: "Ctrl+Alt+Q"}, accounts); got[7] != "Ctrl+Alt+1" || got[8] != "Ctrl+Alt+2" || got[9] != "Ctrl+Alt+3" {
+		t.Fatalf("default players = %+v", got)
+	}
+}
+
+func TestApplyHotkeysRegistersConflictsAndPauses(t *testing.T) {
+	a := newSettingsTestApp(t)
+	a.log = testLogger()
+	a.accounts = ui.NewSignalFunc([]bitcraft.AccountView{{EntityID: 70}, {EntityID: 80}}, nil)
+	var registered, unregistered []string
+	callbacks := map[string]func(){}
+	a.hotkeyRegister = func(acc string, fn func()) error {
+		if acc == "Ctrl+Alt+S" {
+			return errors.New("taken")
+		}
+		registered = append(registered, acc)
+		callbacks[acc] = fn
+		return nil
+	}
+	a.hotkeyUnregister = func(acc string) { unregistered = append(unregistered, acc) }
+	a.applyHotkeys()
+	wantCount := 2 + 3
+	if len(registered) != wantCount {
+		t.Fatalf("registered = %v, want %d entries", registered, wantCount)
+	}
+	joined := strings.Join(registered, ",")
+	for _, acc := range []string{"Ctrl+Alt+1", "Ctrl+Alt+2", "Ctrl+Alt+O", "Ctrl+Alt+H", "Ctrl+Alt+L"} {
+		if !strings.Contains(joined, acc) {
+			t.Fatalf("registered %v missing %s", registered, acc)
+		}
+	}
+	for _, acc := range []string{"Ctrl+Alt+3", "Ctrl+Alt+9", "Ctrl+Alt+S"} {
+		if strings.Contains(joined, acc) {
+			t.Fatalf("registered %v unexpectedly contains %s", registered, acc)
+		}
+	}
+	if got := a.hotkeyErrorSignal(shortcutSettingsID).Peek(); got != "Ctrl+Alt+S" {
+		t.Fatalf("settings hotkey error accelerator = %q, want Ctrl+Alt+S", got)
+	}
+	if got := a.hotkeyErrorText(shortcutSettingsID); !strings.Contains(got, locales.ShortcutUnavailable("Ctrl+Alt+S")) {
+		t.Fatalf("settings hotkey error text = %q, want registration failure", got)
+	}
+	if got := a.hotkeyErrorSignal(playerErrorID(70)).Peek(); got != "" {
+		t.Fatalf("player hotkey error = %q, want empty", got)
+	}
+
+	var focused uint64
+	a.focusGameFn = func(id uint64) bool { focused = id; return true }
+	callbacks["Ctrl+Alt+2"]()
+	if focused != 80 {
+		t.Fatalf("player shortcut callback focused %d, want 80", focused)
+	}
+
+	beforeUnreg := len(unregistered)
+	a.setHotkeysRecording(true)
+	if len(a.registeredHotkeys) != 0 || len(unregistered) != beforeUnreg+wantCount {
+		t.Fatalf("recording did not unregister all: active=%d unregistered=%d", len(a.registeredHotkeys), len(unregistered)-beforeUnreg)
+	}
+	beforeReg := len(registered)
+	a.shortcutSettings.Set(ui.KeyShortcut{})
+	a.applyHotkeys()
+	if len(registered) != beforeReg {
+		t.Fatal("shortcuts registered while a recorder was active")
+	}
+	a.setHotkeysRecording(false)
+	if len(a.registeredHotkeys) != 2+3 {
+		t.Fatalf("after recording active = %v, want all shortcuts", a.registeredHotkeys)
+	}
+
+	registered = nil
+	a.accounts.Set([]bitcraft.AccountView{{EntityID: 70}, {EntityID: 80}, {EntityID: 90}})
+	a.syncPlayerShortcuts(a.accounts.Peek())
+	a.applyHotkeys()
+	if !strings.Contains(strings.Join(registered, ","), "Ctrl+Alt+3") {
+		t.Fatalf("adding an account did not register its shortcut: %v", registered)
+	}
+
+	registered = nil
+	a.playerShortcutSignal(70).Set(ui.KeyShortcut{Mods: ui.Ctrl | ui.Shift, Key: ui.KeyQ})
+	a.playerShortcutSignal(80).Set(ui.KeyShortcut{})
+	a.applyHotkeys()
+	got := strings.Join(registered, ",")
+	if !strings.Contains(got, "Ctrl+Shift+Q") || strings.Contains(got, "Ctrl+Alt+1") || strings.Contains(got, "Ctrl+Alt+2") {
+		t.Fatalf("changed player shortcuts registered %v", registered)
+	}
+}
+
+func TestModifierCombosParseAndMatch(t *testing.T) {
+	i18n.SetLocaleFunc(func() string { return "ja" })
+	t.Cleanup(func() { i18n.SetLocaleFunc(nil) })
+	cases := map[string]struct {
+		mods ui.Modifiers
+		ok   bool
+		norm string
+	}{
+		"":               {0, true, ""},
+		"Ctrl":           {ui.Ctrl, true, "Ctrl"},
+		"Alt+Ctrl":       {ui.Ctrl | ui.Alt, true, "Ctrl+Alt"},
+		"Shift+Alt+Ctrl": {ui.Ctrl | ui.Alt | ui.Shift, true, "Ctrl+Alt+Shift"},
+		"Ctrl+Super":     {0, false, defaultUnlockMods},
+		"Ctrl+Ctrl":      {ui.Ctrl, true, "Ctrl"},
+		"bad+":           {0, false, defaultUnlockMods},
+	}
+	for raw, want := range cases {
+		got, ok := parseModifierCombo(raw)
+		if ok != want.ok {
+			t.Errorf("parseModifierCombo(%q) ok = %v, want %v", raw, ok, want.ok)
+		}
+		if ok && got != want.mods {
+			t.Errorf("parseModifierCombo(%q) = %v, want %v", raw, got, want.mods)
+		}
+		if norm := normalizeModifierCombo(raw, defaultUnlockMods); norm != want.norm {
+			t.Errorf("normalizeModifierCombo(%q) = %q, want %q", raw, norm, want.norm)
+		}
+	}
+
+	mouseCases := map[string]struct {
+		g    mouseGesture
+		ok   bool
+		norm string
+	}{
+		"":                 {mouseGesture{}, true, ""},
+		"Ctrl+Click":       {mouseGesture{ui.Ctrl, 0}, true, "Ctrl+Click"},
+		"Alt+Ctrl+Middle":  {mouseGesture{ui.Ctrl | ui.Alt, 2}, true, "Ctrl+Alt+Middle"},
+		"Ctrl+":            {mouseGesture{}, false, defaultCardFocusClick},
+		"Click":            {mouseGesture{}, false, defaultCardFocusClick},
+		"Ctrl+Super+Click": {mouseGesture{}, false, defaultCardFocusClick},
+	}
+	for raw, want := range mouseCases {
+		got, ok := parseMouseGesture(raw)
+		if ok != want.ok || (ok && got != want.g) {
+			t.Errorf("parseMouseGesture(%q) = (%+v, %v), want (%+v, %v)", raw, got, ok, want.g, want.ok)
+		}
+		if norm := normalizeMouseGesture(raw, defaultCardFocusClick); norm != want.norm {
+			t.Errorf("normalizeMouseGesture(%q) = %q, want %q", raw, norm, want.norm)
+		}
+	}
+	if got := displayMouseGesture("Alt+Ctrl+Middle"); got != "Ctrl+Alt+中クリック" {
+		t.Errorf("displayMouseGesture = %q", got)
+	}
+	a := newSettingsTestApp(t)
+	if !a.cardFocusMatches(0, ui.Ctrl) || a.cardFocusMatches(2, ui.Ctrl) || a.cardFocusMatches(0, ui.Alt) {
+		t.Fatal("default card focus gesture matching is wrong")
+	}
+	a.cardFocusClick.Set("")
+	if a.cardFocusMatches(0, ui.Ctrl) {
+		t.Fatal("disabled card focus gesture matched Ctrl")
+	}
+	a.cardFocusClick.Set("Ctrl+Alt+Middle")
+	if !a.cardFocusMatches(2, ui.Ctrl|ui.Alt) || a.cardFocusMatches(2, ui.Ctrl|ui.Alt|ui.Shift) || a.cardFocusMatches(0, ui.Ctrl|ui.Alt) {
+		t.Fatal("changed card focus gesture matching is wrong")
+	}
+	a.cardDetachClick.Set("Ctrl+Click")
+	if !a.cardDetachMatches(0, ui.Ctrl) || a.cardDetachMatches(2, ui.Ctrl) {
+		t.Fatal("changed card detach gesture matching is wrong")
+	}
+	a.cardFocusClick.Set("Ctrl+Click")
+	a.cardDetachClick.Set("Ctrl+Alt+Click")
+	if !a.cardFocusMatches(0, ui.Ctrl) || a.cardFocusMatches(0, ui.Ctrl|ui.Alt) || !a.cardDetachMatches(0, ui.Ctrl|ui.Alt) {
+		t.Fatal("overlapping mouse gestures are ambiguous")
+	}
+}
+
+func TestCardLayerGestureModsUseOnlyLeftButton(t *testing.T) {
+	cases := map[string]ui.Modifiers{
+		defaultCardFocusClick:  ui.Ctrl,
+		defaultCardDetachClick: 0,
+		"Alt+Click":            ui.Alt,
+		"":                     0,
+	}
+	for raw, want := range cases {
+		if got := cardLayerGestureMods(raw); got != want {
+			t.Errorf("cardLayerGestureMods(%q) = %v, want %v", raw, got, want)
+		}
+	}
+}
+
+func TestCtrlHoldTemporarilyUnlocksWindowInputRegions(t *testing.T) {
+	a := newPassiveTestApp(t, bitcraft.AccountView{EntityID: 7, Username: "Alice"})
+	a.locked.Set(true)
+	madePassive := newFakePassiveWindows(a)
+	a.openPassiveWindow(7)
+	pw := (*madePassive)[0]
+	if len(pw.regions) != 1 {
+		t.Fatalf("locked passive regions = %d, want 1", len(pw.regions))
+	}
+	a.setCtrlHeld(true)
+	if len(pw.regions) != 0 {
+		t.Fatalf("passive regions while Ctrl held = %+v, want unlocked", pw.regions)
+	}
+	a.setCtrlHeld(false)
+	if len(pw.regions) != 1 {
+		t.Fatalf("passive regions after releasing Ctrl = %d, want 1", len(pw.regions))
+	}
+
+	b := newDetachedTestApp(t, bitcraft.AccountView{EntityID: 8, Username: "Bob"})
+	b.locked.Set(true)
+	madeDetached := newFakeDetachedWindows(b)
+	b.setDetached(8, true)
+	dw := (*madeDetached)[0]
+	if dw.regions == nil {
+		t.Fatal("locked detached window should have an empty non-nil input region")
+	}
+	b.setCtrlHeld(true)
+	if dw.regions != nil {
+		t.Fatalf("detached regions while Ctrl held = %+v, want nil", dw.regions)
+	}
+	b.setCtrlHeld(false)
+	if dw.regions == nil {
+		t.Fatal("detached window did not restore the locked input region")
+	}
+}
+
+func TestCtrlMiddleClickTogglesDetachedCard(t *testing.T) {
+	i18n.SetLocaleFunc(func() string { return "ja" })
+	t.Cleanup(func() { i18n.SetLocaleFunc(nil) })
+	a := newDetachedTestApp(t, bitcraft.AccountView{
+		EntityID: 7, Username: "Alice", HasData: true, Online: true, Connected: true,
+		Stamina: 10, MaxStamina: 10,
+	})
+	made := newFakeDetachedWindows(a)
+	tt := ui.NewTester(func() {
+		ui.Current().SetTheme(appTheme())
+		a.overlayView()
+	}, overlayWidth, 400)
+	tt.SetLocale("ja")
+	tt.Frame()
+	tt.Frame()
+	card, ok := a.cardEls[7]
+	if !ok {
+		tt.Close()
+		t.Fatal("overlay card missing")
+	}
+	r := card.Bounds()
+	a.ctrlHeld.Set(true)
+	tt.Frame()
+	tt.HoldModifiers(ui.Ctrl)
+	at := ui.Point{X: r.X + r.W - 10, Y: r.Y + 10}
+	tt.PressButton(at, 2, 1)
+	tt.ReleaseButton(at, 2)
+	if !a.detachedPeek(7) || len(*made) != 1 {
+		tt.Close()
+		t.Fatalf("Ctrl+middle-click did not detach: detached=%v made=%d", a.detachedPeek(7), len(*made))
+	}
+	tt.Close()
+
+	tt = ui.NewTester(func() {
+		ui.Current().SetTheme(appTheme())
+		a.detachedWindowView(7)
+	}, detachedCardWidth, 360)
+	t.Cleanup(tt.Close)
+	tt.SetLocale("ja")
+	tt.Frame()
+	tt.HoldModifiers(ui.Ctrl)
+	tt.PressButton(ui.Point{X: 40, Y: 20}, 2, 1)
+	tt.ReleaseButton(ui.Point{X: 40, Y: 20}, 2)
+	if a.detachedPeek(7) || len(a.detachedWins) != 0 || !(*made)[0].closed {
+		t.Fatalf("Ctrl+middle-click did not reattach: detached=%v open=%d closed=%v", a.detachedPeek(7), len(a.detachedWins), (*made)[0].closed)
+	}
+}
+
+func TestCardMenuHidesPassiveItemWhenDisplayOff(t *testing.T) {
+	i18n.SetLocaleFunc(func() string { return "ja" })
+	t.Cleanup(func() { i18n.SetLocaleFunc(nil) })
+	a := newDetachedTestApp(t, bitcraft.AccountView{
+		EntityID: 7, Username: "Alice", HasData: true, Online: true,
+		Passive: []bitcraft.PassiveCraft{{RecipeID: 1, Name: "Cloth"}},
+	})
+	a.menuAccount = 7
+	render := func() *ui.Tester {
+		tt := ui.NewTester(func() {
+			ui.Current().SetTheme(appTheme())
+			a.menuView()
+		}, 184, 180)
+		tt.SetLocale("ja")
+		tt.Frame()
+		return tt
+	}
+	tt := render()
+	if !tt.HasText(locales.CardMenuPassiveList()) {
+		t.Fatalf("passive menu item missing while display is on: %q", tt.Texts())
+	}
+	tt.Close()
+	a.showPassive.Set(false)
+	tt = render()
+	t.Cleanup(tt.Close)
+	if tt.HasText(locales.CardMenuPassiveList()) {
+		t.Fatalf("passive menu item shown while display is off: %q", tt.Texts())
+	}
+}
+
+func TestValidateShortcutConflicts(t *testing.T) {
+	a := newSettingsTestApp(t)
+	a.accounts = ui.NewSignalFunc([]bitcraft.AccountView{{EntityID: 70}}, nil)
+	a.syncPlayerShortcuts(a.accounts.Peek())
+	a.shortcutOverlay.Set(ui.KeyShortcut{Mods: ui.Ctrl | ui.Alt, Key: ui.KeyY})
+	k := ui.KeyShortcut{Mods: ui.Ctrl | ui.Alt, Key: ui.KeyO}
+	if err := a.validateShortcut(shortcutOverlayID, ui.KeyShortcut{Mods: ui.Ctrl | ui.Alt, Key: ui.KeyY}); err != nil {
+		t.Fatalf("own shortcut rejected: %v", err)
+	}
+	a.shortcutHistory.Set(k)
+	if err := a.validateShortcut(shortcutOverlayID, k); err == nil {
+		t.Fatal("duplicate shortcut accepted")
+	}
+	if err := a.validateShortcut(shortcutHistoryID, k); err != nil {
+		t.Fatalf("own shortcut rejected after duplicate check: %v", err)
+	}
+	if err := a.validateShortcut(shortcutHistoryID, ui.KeyShortcut{Mods: ui.Ctrl | ui.Alt, Key: ui.Key1}); err == nil {
+		t.Fatal("player shortcut accepted for a global action")
+	}
+	if err := a.validatePlayerShortcut(70, k); err == nil {
+		t.Fatal("global shortcut accepted for a player")
+	}
+	if err := a.validatePlayerShortcut(70, ui.KeyShortcut{Mods: ui.Ctrl | ui.Alt, Key: ui.Key1}); err != nil {
+		t.Fatalf("own player shortcut rejected: %v", err)
+	}
+	a.cardDetachClick.Set("Ctrl+Middle")
+	if err := a.validateCardFocusGesture(mouseGesture{mods: ui.Ctrl, button: 2}); err == nil {
+		t.Fatal("duplicate mouse gesture accepted")
+	}
+	if err := a.validateCardFocusGesture(mouseGesture{mods: ui.Ctrl, button: 0}); err != nil {
+		t.Fatalf("distinct mouse gesture rejected: %v", err)
+	}
+}
+
+func TestCtrlHoldTemporarilyUnlocksOverlayView(t *testing.T) {
+	a := newOverlayTestApp(t)
+	a.locked.Set(true)
+	a.ctrlHeld.Set(false)
+	tt := ui.NewTester(func() {
+		ui.Current().SetTheme(appTheme())
+		a.overlayView()
+	}, overlayWidth, 400)
+	t.Cleanup(tt.Close)
+	tt.SetLocale("ja")
+	tt.Frame()
+	exact := func(want string) bool {
+		for _, got := range tt.Texts() {
+			if got == want {
+				return true
+			}
+		}
+		return false
+	}
+	if !a.effectiveLockedPeek() || !exact("ロック解除") || exact("設定") {
+		t.Fatalf("locked header wrong while Ctrl is up: %q", tt.Texts())
+	}
+	a.ctrlHeld.Set(true)
+	tt.Frame()
+	if a.effectiveLockedPeek() || !exact("設定") {
+		t.Fatalf("Ctrl held did not unlock the view: %q", tt.Texts())
+	}
+	if !exact("ロック解除") || exact("ロック (クリック透過)") {
+		t.Fatalf("temporarily unlocked lock button should still offer Unlock: %q", tt.Texts())
+	}
+	a.locked.Set(false)
+	tt.Frame()
+	if a.effectiveLockedPeek() || !exact("設定") || exact("ロック解除") || !exact("ロック (クリック透過)") {
+		t.Fatalf("saved unlocked state should offer Lock: %q", tt.Texts())
+	}
+	a.locked.Set(true)
+	a.ctrlHeld.Set(false)
+	tt.Frame()
+	if !a.effectiveLockedPeek() || !exact("ロック解除") {
+		t.Fatalf("releasing Ctrl did not lock the view again: %q", tt.Texts())
+	}
+}
+
+func TestShortcutsSettingsPersistAndReregister(t *testing.T) {
+	a := newHistoryTestApp(t)
+	a.opacity = ui.NewSignal(0.8)
+	a.hideOffline = ui.NewSignal(false)
+	a.showPing = ui.NewSignal(false)
+	a.snap = ui.NewSignalFunc(bitcraft.Snapshot{}, nil)
+	a.settingsTab = ui.NewSignal(3)
+	rows := []settingsAccount{{EntityID: 70, Username: "Alice"}, {EntityID: 80, Username: "Bob"}}
+	a.settingsAccounts = ui.NewSignalFunc(rows, nil)
+	a.notifyFocus = ui.NewSignal(true)
+	a.accounts = ui.NewSignalFunc([]bitcraft.AccountView{{EntityID: 70, Username: "Alice"}, {EntityID: 80, Username: "Bob"}}, nil)
+	var registered, unregistered []string
+	a.hotkeyRegister = func(acc string, fn func()) error {
+		if acc == defaultShortcutSettings {
+			return errors.New("taken")
+		}
+		registered = append(registered, acc)
+		return nil
+	}
+	a.hotkeyUnregister = func(acc string) { unregistered = append(unregistered, acc) }
+	a.applyHotkeys()
+	tt := ui.NewTester(func() {
+		ui.Current().SetTheme(appTheme())
+		a.settingsView()
+	}, 640, 900)
+	t.Cleanup(tt.Close)
+	tt.SetLocale("ja")
+	tt.Frame()
+	for _, want := range []string{
+		locales.GlobalShortcutsSection(),
+		locales.ShortcutOverlay(),
+		locales.OverlayGestureSection(),
+		locales.ShortcutUnlockAction(),
+		locales.ShortcutCardFocusAction(),
+		locales.ShortcutCardDetachAction(),
+		locales.PlayerFocusSection(),
+		locales.ShortcutPlayerFocusRow("Alice"),
+		locales.ShortcutPlayerFocusRow("Bob"),
+		locales.ShortcutUnavailable(defaultShortcutSettings),
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("shortcut settings missing %q: %q", want, tt.Texts())
+		}
+	}
+	if tt.HasText(locales.ResetShortcutsAction()) {
+		t.Fatalf("reset shown while all shortcuts are default: %q", tt.Texts())
+	}
+	registered, unregistered = nil, nil
+	a.shortcutLock.Set(ui.KeyShortcut{})
+	tt.Frame()
+	if got := a.cfg.Get().Shortcuts.Lock; got != "" {
+		t.Fatalf("cleared lock shortcut saved as %q, want empty", got)
+	}
+	if strings.Contains(strings.Join(registered, ","), defaultShortcutLock) {
+		t.Fatalf("cleared lock shortcut was registered: %v", registered)
+	}
+	if !strings.Contains(strings.Join(unregistered, ","), defaultShortcutLock) {
+		t.Fatalf("previous lock shortcut was not unregistered: %v", unregistered)
+	}
+	if !tt.HasText(locales.ResetShortcutsAction()) {
+		t.Fatalf("reset hidden after clearing a shortcut: %q", tt.Texts())
+	}
+	if err := tt.Click(locales.ResetShortcutsAction()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if got := a.cfg.Get().Shortcuts.Lock; got != defaultShortcutLock {
+		t.Fatalf("reset lock shortcut saved as %q, want %q", got, defaultShortcutLock)
+	}
+	if !strings.Contains(strings.Join(registered, ","), defaultShortcutLock) {
+		t.Fatalf("reset lock shortcut was not registered: %v", registered)
+	}
+	a.shortcutSettings.Set(ui.KeyShortcut{})
+	tt.Frame()
+	if tt.HasText(locales.ShortcutUnavailable(defaultShortcutSettings)) {
+		t.Fatalf("cleared settings shortcut error stayed: %q", tt.Texts())
+	}
+	a.unlockMods.Set("Alt")
+	a.cardFocusClick.Set("Ctrl+Alt+Middle")
+	a.cardDetachClick.Set("Ctrl+Alt+Click")
+	tt.Frame()
+	if got := a.cfg.Get().Shortcuts; got.UnlockMods != "Alt" || got.CardFocusClick != "Ctrl+Alt+Middle" || got.CardDetachClick != "Ctrl+Alt+Click" {
+		t.Fatalf("changed gesture settings saved as %+v", got)
+	}
+	if err := tt.Click(locales.ShortcutPlayerFocusRow("Alice")); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(ui.Ctrl|ui.Shift, ui.KeyQ)
+	tt.Frame()
+	if got := a.cfg.Get().Shortcuts.Players[70]; got != "Ctrl+Shift+Q" {
+		t.Fatalf("player shortcut saved as %q, want Ctrl+Shift+Q", got)
+	}
+	if !tt.HasText(locales.ResetShortcutsAction()) {
+		t.Fatalf("reset hidden after changing shortcut settings: %q", tt.Texts())
+	}
+	if err := tt.Click(locales.ResetShortcutsAction()); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	got := a.cfg.Get().Shortcuts
+	if got.UnlockMods != defaultUnlockMods || got.CardFocusClick != defaultCardFocusClick || got.CardDetachClick != defaultCardDetachClick {
+		t.Fatalf("reset gesture settings saved as %+v, want defaults", got)
+	}
+	if got.Players[70] != defaultPlayerShortcut(0) || got.Players[80] != defaultPlayerShortcut(1) {
+		t.Fatalf("reset player shortcuts saved as %+v, want defaults", got.Players)
+	}
+}
+
+func TestSquareShortcutRecorderRecordsClearsAndCancels(t *testing.T) {
+	i18n.SetLocaleFunc(func() string { return "ja" })
+	t.Cleanup(func() { i18n.SetLocaleFunc(nil) })
+	value := ui.NewSignal(ui.KeyShortcut{Mods: ui.Ctrl | ui.Alt, Key: ui.KeyL})
+	starts, stops := 0, 0
+	var stopFn func()
+	tt := ui.NewTester(func() {
+		ui.Current().SetTheme(appTheme())
+		ui.Column().Style(s.Width(s.Fill), s.Background(cDark)).Children(func() {
+			squareShortcutRecorder(value, "Lock", "placeholder", nil,
+				func(stop func()) { starts++; stopFn = stop },
+				func() { stops++ },
+				nil,
+			)
+		})
+	}, 300, 120)
+	t.Cleanup(tt.Close)
+	tt.SetLocale("ja")
+	tt.Frame()
+
+	clear, ok := tt.Find(locales.ShortcutClear())
+	if !ok {
+		t.Fatalf("square clear button missing: access=%+v texts=%q", tt.AccessAll(), tt.Texts())
+	}
+	tt.ClickAt(clear.Center())
+	if !value.Peek().IsZero() {
+		t.Fatalf("clear did not empty the shortcut: %+v", value.Peek())
+	}
+
+	if err := tt.Click("Lock"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText(locales.ShortcutRecordPrompt()) || starts != 1 {
+		t.Fatalf("recording did not start: starts=%d texts=%q", starts, tt.Texts())
+	}
+	tt.Key(ui.Ctrl|ui.Alt, ui.KeyY)
+	if got := value.Peek().Accelerator(); got != "Ctrl+Alt+Y" || stops != 1 {
+		t.Fatalf("recorded = %q stops=%d, want Ctrl+Alt+Y/1", got, stops)
+	}
+
+	if err := tt.Click("Lock"); err != nil {
+		t.Fatal(err)
+	}
+	cancel, ok := tt.Find(locales.CancelAction())
+	if !ok {
+		t.Fatal("square cancel button missing while recording")
+	}
+	tt.ClickAt(cancel.Center())
+	if got := value.Peek().Accelerator(); got != "Ctrl+Alt+Y" || stops != 2 {
+		t.Fatalf("cancel changed shortcut: %q stops=%d", got, stops)
+	}
+
+	if err := tt.Click("Lock"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyEscape)
+	if got := value.Peek().Accelerator(); got != "Ctrl+Alt+Y" || stops != 3 {
+		t.Fatalf("Escape changed shortcut: %q stops=%d", got, stops)
+	}
+
+	if err := tt.Click("Lock"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyBackspace)
+	if !value.Peek().IsZero() || stops != 4 {
+		t.Fatalf("Backspace did not clear: value=%+v stops=%d", value.Peek(), stops)
+	}
+	if stopFn == nil {
+		t.Fatal("recorder never handed its stop function to the owner")
+	}
+}
+
+func TestSquareSelectOpensAndPicksOption(t *testing.T) {
+	value := ui.NewSignal("Ctrl")
+	tt := ui.NewTester(func() {
+		ui.Current().SetTheme(appTheme())
+		ui.Column().Style(s.Width(s.Fill), s.Background(cDark)).Children(func() {
+			squareSelect(value, []string{"Ctrl", "Alt", ""}, func(v string) string {
+				if v == "" {
+					return "None"
+				}
+				return v
+			}, "Unlock").Style(s.Width(settingsControlWidth), s.NoShrink(true))
+		})
+	}, 300, 200)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+	if !tt.HasText("Ctrl") {
+		t.Fatalf("select value not shown: %q", tt.Texts())
+	}
+	if err := tt.Click("Unlock"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if !tt.HasText("Alt") || !tt.HasText("None") {
+		t.Fatalf("select options not shown: %q", tt.Texts())
+	}
+	if err := tt.Click("Alt"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if value.Peek() != "Alt" {
+		t.Fatalf("picked value = %q, want Alt", value.Peek())
+	}
+	if err := tt.Click("Unlock"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if err := tt.Click("None"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Frame()
+	if value.Peek() != "" || !tt.HasText("None") {
+		t.Fatalf("cleared value = %q texts=%q", value.Peek(), tt.Texts())
+	}
+}
+
+func TestSquareMouseShortcutRecorderRecordsButtonsAndRefusesPlainClick(t *testing.T) {
+	i18n.SetLocaleFunc(func() string { return "ja" })
+	t.Cleanup(func() { i18n.SetLocaleFunc(nil) })
+	value := ui.NewSignal("Ctrl+Click")
+	changes := 0
+	tt := ui.NewTester(func() {
+		ui.Current().SetTheme(appTheme())
+		ui.Column().Style(s.Width(s.Fill), s.Background(cDark)).Children(func() {
+			squareMouseShortcutRecorder(value, "Gesture", "placeholder", nil, nil, nil, func() { changes++ })
+			ui.Button("Other")
+		})
+	}, 300, 120)
+	t.Cleanup(tt.Close)
+	tt.SetLocale("ja")
+	tt.Frame()
+	if !tt.HasText("Ctrl+クリック") {
+		t.Fatalf("mouse shortcut not shown: %q", tt.Texts())
+	}
+	if r, ok := tt.Find(locales.ShortcutClear()); ok {
+		tt.ClickAt(r.Center())
+	} else {
+		t.Fatal("mouse clear button missing")
+	}
+	if value.Peek() != "" || changes != 1 {
+		t.Fatalf("clear = %q changes=%d", value.Peek(), changes)
+	}
+
+	if err := tt.Click("Gesture"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText(locales.ShortcutGesturePrompt()) {
+		t.Fatalf("mouse recording did not start: %q", tt.Texts())
+	}
+	field, ok := tt.Find("Gesture")
+	if !ok {
+		t.Fatal("mouse recorder field missing")
+	}
+	tt.ClickAt(field.Center())
+	if !tt.HasText(locales.MouseShortcutNeedsModifier()) || value.Peek() != "" {
+		t.Fatalf("plain click was not refused: value=%q texts=%q", value.Peek(), tt.Texts())
+	}
+	tt.HoldModifiers(ui.Ctrl | ui.Alt)
+	tt.ClickAt(field.Center())
+	if got := value.Peek(); got != "Ctrl+Alt+Click" || changes != 2 {
+		t.Fatalf("recorded mouse shortcut = %q changes=%d", got, changes)
+	}
+	if tt.HasText(locales.ShortcutGesturePrompt()) {
+		t.Fatalf("mouse recording restarted after click: %q", tt.Texts())
+	}
+	tt.HoldModifiers(0)
+
+	if err := tt.Click("Gesture"); err != nil {
+		t.Fatal(err)
+	}
+	field, _ = tt.Find("Gesture")
+	tt.HoldModifiers(ui.Ctrl)
+	tt.PressButton(field.Center(), 2, 1)
+	tt.ReleaseButton(field.Center(), 2)
+	if got := value.Peek(); got != "Ctrl+Middle" || changes != 3 {
+		t.Fatalf("recorded middle shortcut = %q changes=%d", got, changes)
+	}
+	if !tt.HasText("Ctrl+中クリック") {
+		t.Fatalf("middle shortcut not shown: %q", tt.Texts())
+	}
+
+	if err := tt.Click("Gesture"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText(locales.ShortcutGesturePrompt()) {
+		t.Fatalf("mouse recording did not restart: %q", tt.Texts())
+	}
+	tt.Key(0, ui.KeyTab)
+	if tt.HasText(locales.ShortcutGesturePrompt()) {
+		t.Fatalf("Tab did not leave mouse recording: %q", tt.Texts())
+	}
+}
+
+func TestCtrlClickCardFocusesGameAndKeepsButtonAndDrag(t *testing.T) {
+	a := newOverlayTestApp(t)
+	card := bitcraft.AccountView{
+		EntityID: 7, Username: "Alice", HasData: true, Online: true, Connected: true,
+		Stamina: 10, MaxStamina: 10,
+		Passive: []bitcraft.PassiveCraft{{RecipeID: 1, Name: "Cloth", CityID: 20, City: "Alpha", Region: 12}},
+	}
+	a.visible.Set([]bitcraft.AccountView{card})
+	a.accounts = ui.NewSignalFunc([]bitcraft.AccountView{card}, nil)
+	madePassive := newFakePassiveWindows(a)
+	a.alwaysOnTop = ui.NewSignal(false)
+	a.buffTip = ui.NewSignalFunc(buffTip{}, nil)
+	var focused uint64
+	a.focusGameFn = func(id uint64) bool { focused = id; return true }
+	tt := ui.NewTester(func() {
+		ui.Current().SetTheme(appTheme())
+		a.overlayView()
+	}, overlayWidth, 800)
+	t.Cleanup(tt.Close)
+	tt.SetLocale("ja")
+	tt.Frame()
+	tt.Frame()
+	el, ok := a.cardEls[7]
+	if !ok {
+		t.Fatal("overlay card missing")
+	}
+	r := el.Bounds()
+	btn, ok := a.cardPassiveButtons[7]
+	if !ok {
+		t.Fatal("passive list button not registered")
+	}
+	br := btn.Bounds()
+
+	a.cardLayerHeld.Set(true)
+	tt.Frame()
+	tt.HoldModifiers(ui.Ctrl)
+	tt.ClickAt(ui.Point{X: r.X + r.W - 10, Y: r.Y + 10})
+	if focused != 7 {
+		t.Fatalf("Ctrl+click card focused %d, want 7", focused)
+	}
+	if tt.WindowDrags() != 0 {
+		t.Fatalf("Ctrl+click card started %d window drags", tt.WindowDrags())
+	}
+	focused = 0
+	tt.ClickAt(ui.Point{X: br.X + br.W/2, Y: br.Y + br.H/2})
+	if focused != 0 {
+		t.Fatalf("Ctrl+click on passive button focused %d", focused)
+	}
+	if len(*madePassive) != 1 {
+		t.Fatalf("Ctrl+click on passive button opened %d windows, want 1", len(*madePassive))
+	}
+	tt.HoldModifiers(0)
+	a.cardLayerHeld.Set(false)
+	tt.Frame()
+	tt.ClickAt(ui.Point{X: r.X + r.W - 10, Y: r.Y + 10})
+	if tt.WindowDrags() == 0 {
+		t.Fatal("plain click on the card stopped dragging the window")
+	}
+}

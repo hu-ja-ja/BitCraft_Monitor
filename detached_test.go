@@ -344,7 +344,7 @@ func TestDetachedCardMenuSwitchesMode(t *testing.T) {
 	tt := ui.NewTester(func() {
 		ui.Current().SetTheme(appTheme())
 		a.menuView()
-	}, 184, 40)
+	}, 184, 180)
 	t.Cleanup(tt.Close)
 	tt.SetLocale("ja")
 	tt.Frame()
@@ -361,7 +361,7 @@ func TestDetachedCardMenuSwitchesMode(t *testing.T) {
 	tt = ui.NewTester(func() {
 		ui.Current().SetTheme(appTheme())
 		a.menuView()
-	}, 184, 40)
+	}, 184, 180)
 	tt.SetLocale("ja")
 	tt.Frame()
 	if !tt.HasText(locales.ReattachCard()) {

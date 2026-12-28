@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"log/slog"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -32,33 +33,56 @@ type App struct {
 	settingsAccounts *ui.Signal[[]settingsAccount]
 	settingsTab      *ui.Signal[int]
 
-	locked             *ui.Signal[bool]
-	opacity            *ui.Signal[float64]
-	historyOpacity     *ui.Signal[float64]
-	historyBottomUp    *ui.Signal[bool]
-	historyOpenOnStart *ui.Signal[bool]
-	detachedBottomUp   *ui.Signal[bool]
-	historyToday       *ui.Signal[string]
-	alwaysOnTop        *ui.Signal[bool]
-	showHealth         *ui.Signal[bool]
-	showSatiation      *ui.Signal[bool]
-	hideOffline        *ui.Signal[bool]
-	showPing           *ui.Signal[bool]
-	showCurrent        *ui.Signal[bool]
-	showPassive        *ui.Signal[bool]
-	showPlaceables     *ui.Signal[bool]
-	showNotifyBadges   *ui.Signal[bool]
-	locale             *ui.Signal[string]
-	gameLocale         *ui.Signal[string]
-	buffTip            *ui.Signal[buffTip]
-	buffTipRect        ui.Rect
-	buffTipW           int
-	buffTipH           int
-	buffHideSeq        int
-	buffSeq            int
-	buffPending        *buffTarget
-	buffFadeSeq        int
-	buffTipAlpha       float64
+	locked               *ui.Signal[bool]
+	opacity              *ui.Signal[float64]
+	historyOpacity       *ui.Signal[float64]
+	historyBottomUp      *ui.Signal[bool]
+	historyOpenOnStart   *ui.Signal[bool]
+	detachedBottomUp     *ui.Signal[bool]
+	historyToday         *ui.Signal[string]
+	alwaysOnTop          *ui.Signal[bool]
+	showHealth           *ui.Signal[bool]
+	showSatiation        *ui.Signal[bool]
+	hideOffline          *ui.Signal[bool]
+	showPing             *ui.Signal[bool]
+	showCurrent          *ui.Signal[bool]
+	showPassive          *ui.Signal[bool]
+	showPlaceables       *ui.Signal[bool]
+	showNotifyBadges     *ui.Signal[bool]
+	locale               *ui.Signal[string]
+	gameLocale           *ui.Signal[string]
+	shortcutOverlay      *ui.Signal[ui.KeyShortcut]
+	shortcutSettings     *ui.Signal[ui.KeyShortcut]
+	shortcutHistory      *ui.Signal[ui.KeyShortcut]
+	shortcutLock         *ui.Signal[ui.KeyShortcut]
+	unlockMods           *ui.Signal[string]
+	cardFocusClick       *ui.Signal[string]
+	cardDetachClick      *ui.Signal[string]
+	playerShortcuts      map[uint64]*ui.Signal[ui.KeyShortcut]
+	hotkeyErrors         map[string]*ui.Signal[string]
+	shortcutRecorderID   string
+	stopShortcutRecorder func()
+	ctrlHeld             *ui.Signal[bool]
+	cardLayerHeld        *ui.Signal[bool]
+	unlockMask           atomic.Uint32
+	cardLayerFocusMask   atomic.Uint32
+	cardLayerDetachMask  atomic.Uint32
+	hotkeysRecording     bool
+	hotkeyPlayerIDs      []uint64
+	registeredHotkeys    []string
+	hotkeyRegister       func(acc string, fn func()) error
+	hotkeyUnregister     func(acc string)
+	focusGameFn          func(accountID uint64) bool
+	cardPassiveButtons   map[uint64]ui.Element
+	buffTip              *ui.Signal[buffTip]
+	buffTipRect          ui.Rect
+	buffTipW             int
+	buffTipH             int
+	buffHideSeq          int
+	buffSeq              int
+	buffPending          *buffTarget
+	buffFadeSeq          int
+	buffTipAlpha         float64
 
 	notifyStamina        *ui.Signal[bool]
 	notifyStaminaMinUse  *ui.Signal[float64]
@@ -203,6 +227,18 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 		showNotifyBadges:   ui.NewSignal(c.Panel.ShowNotifyBadges),
 		locale:             ui.NewSignal(c.Locale),
 		gameLocale:         ui.NewSignal(c.GameLocale),
+		shortcutOverlay:    ui.NewSignal(shortcutFromConfig(c.Shortcuts.Overlay)),
+		shortcutSettings:   ui.NewSignal(shortcutFromConfig(c.Shortcuts.Settings)),
+		shortcutHistory:    ui.NewSignal(shortcutFromConfig(c.Shortcuts.History)),
+		shortcutLock:       ui.NewSignal(shortcutFromConfig(c.Shortcuts.Lock)),
+		unlockMods:         ui.NewSignal(c.Shortcuts.UnlockMods),
+		cardFocusClick:     ui.NewSignal(c.Shortcuts.CardFocusClick),
+		cardDetachClick:    ui.NewSignal(c.Shortcuts.CardDetachClick),
+		playerShortcuts:    map[uint64]*ui.Signal[ui.KeyShortcut]{},
+		hotkeyErrors:       newHotkeyErrorSignals(),
+		ctrlHeld:           ui.NewSignal(false),
+		cardLayerHeld:      ui.NewSignal(false),
+		cardPassiveButtons: map[uint64]ui.Element{},
 		buffTip:            ui.NewSignalFunc(buffTip{}, nil),
 
 		notifyStamina:        ui.NewSignal(c.Notifications.Stamina),
@@ -250,6 +286,10 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 		notifyHistory:    ui.NewSignalFunc([]notifyRecord(nil), nil),
 		historyStatic:    ui.NewSignal[*bitcraft.Static](nil),
 	}
+	a.unlockMask.Store(uint32(shortcutModifiers(c.Shortcuts.UnlockMods)))
+	a.cardLayerFocusMask.Store(uint32(cardLayerGestureMods(c.Shortcuts.CardFocusClick)))
+	a.cardLayerDetachMask.Store(uint32(cardLayerGestureMods(c.Shortcuts.CardDetachClick)))
+	a.syncPlayerShortcuts(initial.Accounts)
 	for _, acc := range c.Accounts {
 		a.accountSignalsFor(acc.EntityID)
 	}
@@ -319,6 +359,8 @@ func (a *App) start() {
 	a.hub.SetGameLocale(a.gameLocale.Peek())
 	a.setPingInterval()
 	go a.loop()
+	a.applyHotkeys()
+	go a.pollHeldModifier()
 
 	if a.cfg.Get().Panel.HistoryOpenOnStart {
 		a.openNotifyHistory()
@@ -331,6 +373,7 @@ func (a *App) start() {
 func (a *App) stop() {
 	a.hideBuffTipNow()
 	a.persistPrefs()
+	a.unregisterHotkeys()
 	a.cancel()
 	if a.hub != nil {
 		a.hub.Stop()
@@ -390,6 +433,10 @@ func (a *App) loop() {
 				visible := visibleAccounts(snap.Accounts, a.hideOffline.Peek(), a.cfg.Get().DetachedAccounts)
 				a.snap.Set(snap)
 				a.accounts.Set(snap.Accounts)
+				a.syncPlayerShortcuts(snap.Accounts)
+				if !slices.Equal(a.hotkeyPlayerIDs, playerAccountIDs(snap.Accounts)) {
+					a.applyHotkeys()
+				}
 				a.syncSettingsAccounts(snap.Accounts)
 				a.visible.Set(visible)
 				a.keepBuffTip(a.buffShownAccounts(visible, snap.Accounts))
@@ -416,7 +463,9 @@ func (a *App) openSettings() {
 		BackgroundColor: "#0B0F14",
 		Content:         ui.View(a.settingsView),
 	})
+	a.settingsWin.OnBlur(a.stopShortcutRecording)
 	a.settingsWin.OnClosed(func() {
+		a.stopShortcutRecording()
 		a.settingsWin = nil
 		a.resetSearch()
 	})

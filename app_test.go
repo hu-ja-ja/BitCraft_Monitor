@@ -138,6 +138,18 @@ func newSettingsTestApp(t *testing.T) *App {
 		notifySpawns:         ui.NewSignal(true),
 		spawnSilenced:        ui.NewSignalFunc([]string(nil), nil),
 		spawnFilterQuery:     ui.NewSignal(""),
+		shortcutOverlay:      ui.NewSignal(shortcutFromConfig(defaultShortcutOverlay)),
+		shortcutSettings:     ui.NewSignal(shortcutFromConfig(defaultShortcutSettings)),
+		shortcutHistory:      ui.NewSignal(shortcutFromConfig(defaultShortcutHistory)),
+		shortcutLock:         ui.NewSignal(shortcutFromConfig(defaultShortcutLock)),
+		unlockMods:           ui.NewSignal(defaultUnlockMods),
+		cardFocusClick:       ui.NewSignal(defaultCardFocusClick),
+		cardDetachClick:      ui.NewSignal(defaultCardDetachClick),
+		playerShortcuts:      map[uint64]*ui.Signal[ui.KeyShortcut]{},
+		hotkeyErrors:         newHotkeyErrorSignals(),
+		ctrlHeld:             ui.NewSignal(false),
+		cardLayerHeld:        ui.NewSignal(false),
+		cardPassiveButtons:   map[uint64]ui.Element{},
 		recentNotify:         map[uint64][]recentNotify{},
 	}
 }

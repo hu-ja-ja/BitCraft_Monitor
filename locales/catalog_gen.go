@@ -1246,6 +1246,18 @@ func (msgs Messages) TabAppearance() string {
 	return Catalog.Format(msgs.locale, "tabAppearance", nil)
 }
 
+// TabShortcuts says "Shortcuts"
+// in the language the app shows.
+func TabShortcuts() string {
+	return Catalog.Say("tabShortcuts", nil)
+}
+
+// TabShortcuts says "Shortcuts"
+// in the language of msgs.
+func (msgs Messages) TabShortcuts() string {
+	return Catalog.Format(msgs.locale, "tabShortcuts", nil)
+}
+
 // TabInfo says "About"
 // in the language the app shows.
 func TabInfo() string {
@@ -3704,4 +3716,340 @@ func LicensesHint() string {
 // in the language of msgs.
 func (msgs Messages) LicensesHint() string {
 	return Catalog.Format(msgs.locale, "licensesHint", nil)
+}
+
+// CardMenuFocusGame says "Focus game window"
+// in the language the app shows.
+func CardMenuFocusGame() string {
+	return Catalog.Say("cardMenuFocusGame", nil)
+}
+
+// CardMenuFocusGame says "Focus game window"
+// in the language of msgs.
+func (msgs Messages) CardMenuFocusGame() string {
+	return Catalog.Format(msgs.locale, "cardMenuFocusGame", nil)
+}
+
+// CardMenuPassiveList says "Open passive crafts"
+// in the language the app shows.
+func CardMenuPassiveList() string {
+	return Catalog.Say("cardMenuPassiveList", nil)
+}
+
+// CardMenuPassiveList says "Open passive crafts"
+// in the language of msgs.
+func (msgs Messages) CardMenuPassiveList() string {
+	return Catalog.Format(msgs.locale, "cardMenuPassiveList", nil)
+}
+
+// ShortcutsSection says "Shortcuts"
+// in the language the app shows.
+func ShortcutsSection() string {
+	return Catalog.Say("shortcutsSection", nil)
+}
+
+// ShortcutsSection says "Shortcuts"
+// in the language of msgs.
+func (msgs Messages) ShortcutsSection() string {
+	return Catalog.Format(msgs.locale, "shortcutsSection", nil)
+}
+
+// ShortcutOverlay says "Show/hide overlay"
+// in the language the app shows.
+func ShortcutOverlay() string {
+	return Catalog.Say("shortcutOverlay", nil)
+}
+
+// ShortcutOverlay says "Show/hide overlay"
+// in the language of msgs.
+func (msgs Messages) ShortcutOverlay() string {
+	return Catalog.Format(msgs.locale, "shortcutOverlay", nil)
+}
+
+// ShortcutSettings says "Open Settings"
+// in the language the app shows.
+func ShortcutSettings() string {
+	return Catalog.Say("shortcutSettings", nil)
+}
+
+// ShortcutSettings says "Open Settings"
+// in the language of msgs.
+func (msgs Messages) ShortcutSettings() string {
+	return Catalog.Format(msgs.locale, "shortcutSettings", nil)
+}
+
+// ShortcutHistory says "Open notification history"
+// in the language the app shows.
+func ShortcutHistory() string {
+	return Catalog.Say("shortcutHistory", nil)
+}
+
+// ShortcutHistory says "Open notification history"
+// in the language of msgs.
+func (msgs Messages) ShortcutHistory() string {
+	return Catalog.Format(msgs.locale, "shortcutHistory", nil)
+}
+
+// ShortcutLock says "Toggle lock"
+// in the language the app shows.
+func ShortcutLock() string {
+	return Catalog.Say("shortcutLock", nil)
+}
+
+// ShortcutLock says "Toggle lock"
+// in the language of msgs.
+func (msgs Messages) ShortcutLock() string {
+	return Catalog.Format(msgs.locale, "shortcutLock", nil)
+}
+
+// ShortcutConflict says "Already used by another shortcut"
+// in the language the app shows.
+func ShortcutConflict() string {
+	return Catalog.Say("shortcutConflict", nil)
+}
+
+// ShortcutConflict says "Already used by another shortcut"
+// in the language of msgs.
+func (msgs Messages) ShortcutConflict() string {
+	return Catalog.Format(msgs.locale, "shortcutConflict", nil)
+}
+
+// ShortcutUnavailable says "Could not register {key} (another app may use it)"
+// in the language the app shows.
+func ShortcutUnavailable(key string) string {
+	return Catalog.Say("shortcutUnavailable", map[string]any{"key": key})
+}
+
+// ShortcutUnavailable says "Could not register {key} (another app may use it)"
+// in the language of msgs.
+func (msgs Messages) ShortcutUnavailable(key string) string {
+	return Catalog.Format(msgs.locale, "shortcutUnavailable", map[string]any{"key": key})
+}
+
+// ShortcutClear says "Clear shortcut"
+// in the language the app shows.
+func ShortcutClear() string {
+	return Catalog.Say("shortcutClear", nil)
+}
+
+// ShortcutClear says "Clear shortcut"
+// in the language of msgs.
+func (msgs Messages) ShortcutClear() string {
+	return Catalog.Format(msgs.locale, "shortcutClear", nil)
+}
+
+// ShortcutRecordPlaceholder says "Click to record"
+// in the language the app shows.
+func ShortcutRecordPlaceholder() string {
+	return Catalog.Say("shortcutRecordPlaceholder", nil)
+}
+
+// ShortcutRecordPlaceholder says "Click to record"
+// in the language of msgs.
+func (msgs Messages) ShortcutRecordPlaceholder() string {
+	return Catalog.Format(msgs.locale, "shortcutRecordPlaceholder", nil)
+}
+
+// ShortcutRecordPrompt says "Press a shortcut"
+// in the language the app shows.
+func ShortcutRecordPrompt() string {
+	return Catalog.Say("shortcutRecordPrompt", nil)
+}
+
+// ShortcutRecordPrompt says "Press a shortcut"
+// in the language of msgs.
+func (msgs Messages) ShortcutRecordPrompt() string {
+	return Catalog.Format(msgs.locale, "shortcutRecordPrompt", nil)
+}
+
+// ResetShortcutsAction says "Restore defaults"
+// in the language the app shows.
+func ResetShortcutsAction() string {
+	return Catalog.Say("resetShortcutsAction", nil)
+}
+
+// ResetShortcutsAction says "Restore defaults"
+// in the language of msgs.
+func (msgs Messages) ResetShortcutsAction() string {
+	return Catalog.Format(msgs.locale, "resetShortcutsAction", nil)
+}
+
+// GlobalShortcutsSection says "Global shortcuts"
+// in the language the app shows.
+func GlobalShortcutsSection() string {
+	return Catalog.Say("globalShortcutsSection", nil)
+}
+
+// GlobalShortcutsSection says "Global shortcuts"
+// in the language of msgs.
+func (msgs Messages) GlobalShortcutsSection() string {
+	return Catalog.Format(msgs.locale, "globalShortcutsSection", nil)
+}
+
+// OverlayGestureSection says "Overlay actions"
+// in the language the app shows.
+func OverlayGestureSection() string {
+	return Catalog.Say("overlayGestureSection", nil)
+}
+
+// OverlayGestureSection says "Overlay actions"
+// in the language of msgs.
+func (msgs Messages) OverlayGestureSection() string {
+	return Catalog.Format(msgs.locale, "overlayGestureSection", nil)
+}
+
+// ShortcutUnlockAction says "Temporary unlock (hold)"
+// in the language the app shows.
+func ShortcutUnlockAction() string {
+	return Catalog.Say("shortcutUnlockAction", nil)
+}
+
+// ShortcutUnlockAction says "Temporary unlock (hold)"
+// in the language of msgs.
+func (msgs Messages) ShortcutUnlockAction() string {
+	return Catalog.Format(msgs.locale, "shortcutUnlockAction", nil)
+}
+
+// ShortcutCardFocusAction says "Focus clicked player"
+// in the language the app shows.
+func ShortcutCardFocusAction() string {
+	return Catalog.Say("shortcutCardFocusAction", nil)
+}
+
+// ShortcutCardFocusAction says "Focus clicked player"
+// in the language of msgs.
+func (msgs Messages) ShortcutCardFocusAction() string {
+	return Catalog.Format(msgs.locale, "shortcutCardFocusAction", nil)
+}
+
+// ShortcutCardDetachAction says "Separate window / return"
+// in the language the app shows.
+func ShortcutCardDetachAction() string {
+	return Catalog.Say("shortcutCardDetachAction", nil)
+}
+
+// ShortcutCardDetachAction says "Separate window / return"
+// in the language of msgs.
+func (msgs Messages) ShortcutCardDetachAction() string {
+	return Catalog.Format(msgs.locale, "shortcutCardDetachAction", nil)
+}
+
+// ShortcutGesturePlaceholder says "Click to record"
+// in the language the app shows.
+func ShortcutGesturePlaceholder() string {
+	return Catalog.Say("shortcutGesturePlaceholder", nil)
+}
+
+// ShortcutGesturePlaceholder says "Click to record"
+// in the language of msgs.
+func (msgs Messages) ShortcutGesturePlaceholder() string {
+	return Catalog.Format(msgs.locale, "shortcutGesturePlaceholder", nil)
+}
+
+// ShortcutGesturePrompt says "Modifiers + click"
+// in the language the app shows.
+func ShortcutGesturePrompt() string {
+	return Catalog.Say("shortcutGesturePrompt", nil)
+}
+
+// ShortcutGesturePrompt says "Modifiers + click"
+// in the language of msgs.
+func (msgs Messages) ShortcutGesturePrompt() string {
+	return Catalog.Format(msgs.locale, "shortcutGesturePrompt", nil)
+}
+
+// MouseShortcutNeedsModifier says "Modifier + click"
+// in the language the app shows.
+func MouseShortcutNeedsModifier() string {
+	return Catalog.Say("mouseShortcutNeedsModifier", nil)
+}
+
+// MouseShortcutNeedsModifier says "Modifier + click"
+// in the language of msgs.
+func (msgs Messages) MouseShortcutNeedsModifier() string {
+	return Catalog.Format(msgs.locale, "mouseShortcutNeedsModifier", nil)
+}
+
+// MouseShortcutUnsupportedButton says "Left/middle only"
+// in the language the app shows.
+func MouseShortcutUnsupportedButton() string {
+	return Catalog.Say("mouseShortcutUnsupportedButton", nil)
+}
+
+// MouseShortcutUnsupportedButton says "Left/middle only"
+// in the language of msgs.
+func (msgs Messages) MouseShortcutUnsupportedButton() string {
+	return Catalog.Format(msgs.locale, "mouseShortcutUnsupportedButton", nil)
+}
+
+// MouseClick says "Click"
+// in the language the app shows.
+func MouseClick() string {
+	return Catalog.Say("mouseClick", nil)
+}
+
+// MouseClick says "Click"
+// in the language of msgs.
+func (msgs Messages) MouseClick() string {
+	return Catalog.Format(msgs.locale, "mouseClick", nil)
+}
+
+// MouseMiddleClick says "Middle-click"
+// in the language the app shows.
+func MouseMiddleClick() string {
+	return Catalog.Say("mouseMiddleClick", nil)
+}
+
+// MouseMiddleClick says "Middle-click"
+// in the language of msgs.
+func (msgs Messages) MouseMiddleClick() string {
+	return Catalog.Format(msgs.locale, "mouseMiddleClick", nil)
+}
+
+// PlayerFocusSection says "Player focus"
+// in the language the app shows.
+func PlayerFocusSection() string {
+	return Catalog.Say("playerFocusSection", nil)
+}
+
+// PlayerFocusSection says "Player focus"
+// in the language of msgs.
+func (msgs Messages) PlayerFocusSection() string {
+	return Catalog.Format(msgs.locale, "playerFocusSection", nil)
+}
+
+// ShortcutPlayerFocusRow says "{name}"
+// in the language the app shows.
+func ShortcutPlayerFocusRow(name string) string {
+	return Catalog.Say("shortcutPlayerFocusRow", map[string]any{"name": name})
+}
+
+// ShortcutPlayerFocusRow says "{name}"
+// in the language of msgs.
+func (msgs Messages) ShortcutPlayerFocusRow(name string) string {
+	return Catalog.Format(msgs.locale, "shortcutPlayerFocusRow", map[string]any{"name": name})
+}
+
+// ShortcutPlayerFocusEmpty says "No players are tracked."
+// in the language the app shows.
+func ShortcutPlayerFocusEmpty() string {
+	return Catalog.Say("shortcutPlayerFocusEmpty", nil)
+}
+
+// ShortcutPlayerFocusEmpty says "No players are tracked."
+// in the language of msgs.
+func (msgs Messages) ShortcutPlayerFocusEmpty() string {
+	return Catalog.Format(msgs.locale, "shortcutPlayerFocusEmpty", nil)
+}
+
+// ModifierNone says "None"
+// in the language the app shows.
+func ModifierNone() string {
+	return Catalog.Say("modifierNone", nil)
+}
+
+// ModifierNone says "None"
+// in the language of msgs.
+func (msgs Messages) ModifierNone() string {
+	return Catalog.Format(msgs.locale, "modifierNone", nil)
 }

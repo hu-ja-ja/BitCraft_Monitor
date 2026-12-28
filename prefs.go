@@ -26,6 +26,7 @@ func (a *App) persistPrefsSoon() {
 }
 
 func (a *App) persistPrefs() {
+	players := a.playerShortcutValues()
 	a.cfg.Update(func(c *Config) {
 		c.Panel.Opacity = a.opacity.Peek()
 		c.Panel.HistoryOpacity = a.historyOpacity.Peek()
@@ -64,6 +65,16 @@ func (a *App) persistPrefs() {
 			SilencedBuffs:         append([]string(nil), a.buffSilenced.Peek()...),
 			SilencedPlaceables:    append([]string(nil), a.placeableSilenced.Peek()...),
 			FocusGame:             a.notifyFocus.Peek(),
+		}
+		c.Shortcuts = ShortcutsPrefs{
+			Overlay:         shortcutSignalPeek(a.shortcutOverlay).Accelerator(),
+			Settings:        shortcutSignalPeek(a.shortcutSettings).Accelerator(),
+			History:         shortcutSignalPeek(a.shortcutHistory).Accelerator(),
+			Lock:            shortcutSignalPeek(a.shortcutLock).Accelerator(),
+			UnlockMods:      shortcutStringPeek(a.unlockMods),
+			CardFocusClick:  shortcutStringPeek(a.cardFocusClick),
+			CardDetachClick: shortcutStringPeek(a.cardDetachClick),
+			Players:         players,
 		}
 		c.Locale = a.locale.Peek()
 		c.GameLocale = a.gameLocale.Peek()
@@ -107,6 +118,27 @@ func (a *App) applyPrefs(p, prev prefs) {
 		a.gameLocale.Set(p.gameLocale)
 		a.hub.SetGameLocale(p.gameLocale)
 		a.syncHistoryStatic()
+	}
+	if p.shortcuts != prev.shortcuts {
+		if p.shortcuts.unlockMods != prev.shortcuts.unlockMods {
+			if a.unlockMods != nil {
+				a.unlockMods.Set(p.shortcuts.unlockMods)
+			}
+			a.unlockMask.Store(uint32(shortcutModifiers(p.shortcuts.unlockMods)))
+		}
+		if p.shortcuts.cardFocusClick != prev.shortcuts.cardFocusClick {
+			if a.cardFocusClick != nil {
+				a.cardFocusClick.Set(p.shortcuts.cardFocusClick)
+			}
+			a.cardLayerFocusMask.Store(uint32(cardLayerGestureMods(p.shortcuts.cardFocusClick)))
+		}
+		if p.shortcuts.cardDetachClick != prev.shortcuts.cardDetachClick {
+			if a.cardDetachClick != nil {
+				a.cardDetachClick.Set(p.shortcuts.cardDetachClick)
+			}
+			a.cardLayerDetachMask.Store(uint32(cardLayerGestureMods(p.shortcuts.cardDetachClick)))
+		}
+		a.applyHotkeys()
 	}
 	a.syncInheritedAccountSettings()
 	a.persistPrefsSoon()

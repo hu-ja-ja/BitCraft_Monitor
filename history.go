@@ -104,7 +104,7 @@ func (a *App) openNotifyHistory() {
 	})
 	win.Show()
 	win.Focus()
-	a.applyHistoryLock(a.locked.Peek())
+	a.applyHistoryLock(a.effectiveLockedPeek())
 }
 
 func (a *App) closeNotifyHistory() {
@@ -199,7 +199,7 @@ func (a *App) notifyHistoryView() {
 	root := ui.Column().Style(rootStyle)
 	root.Focusable().FocusRing(false)
 	root.ObserveInput(func(ev ui.InputEvent) {
-		if ev.Kind == ui.InputKeyDown && ev.Key == ui.KeyEscape && !a.locked.Peek() {
+		if ev.Kind == ui.InputKeyDown && ev.Key == ui.KeyEscape && !a.effectiveLockedPeek() {
 			a.closeNotifyHistory()
 		}
 	})
@@ -226,7 +226,7 @@ func (a *App) notifyHistoryView() {
 							a.notifyHistoryList(false)
 						})
 					})
-					ui.Show(func() bool { return !a.locked.Get() }, func() {
+					ui.Show(func() bool { return !a.uiLocked() }, func() {
 						windowResizeKnob(func() (int, bool) { return a.historyHeight, true }, a.resizeNotifyHistory)
 					})
 				})
@@ -267,11 +267,11 @@ func (a *App) notifyHistoryHeader() {
 			}).Style(s.Font(fontMono), s.FontSize(9), s.TextColor(cMuted), s.NoWrap(true))
 		})
 		ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
-			ui.Show(func() bool { return a.locked.Get() }, func() {
+			ui.Show(func() bool { return a.uiLocked() }, func() {
 				iconButton(iconLock, locales.TooltipUnlock(), a.toggleLock)
 			})
-			ui.Show(func() bool { return !a.locked.Get() }, func() {
-				iconButton(iconUnlock, locales.TooltipLock(), a.toggleLock)
+			ui.Show(func() bool { return !a.uiLocked() }, func() {
+				a.lockToggleButton()
 				iconButton(iconClose, locales.NotifyHistoryClose(), a.closeNotifyHistory)
 			})
 		})

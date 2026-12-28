@@ -99,13 +99,13 @@ func (a *App) overlayHeader() {
 		})
 
 		ui.Row().Style(s.Gap(3), s.Align(s.Center)).Children(func() {
-			ui.Show(func() bool { return a.locked.Get() }, func() {
+			ui.Show(func() bool { return a.uiLocked() }, func() {
 				a.unlockEl = iconButton(iconLock, locales.TooltipUnlock(), a.toggleLock)
 			})
-			ui.Show(func() bool { return !a.locked.Get() }, func() {
+			ui.Show(func() bool { return !a.uiLocked() }, func() {
 				iconButton(iconHistory, locales.NotifyHistoryTitle(), a.openNotifyHistory)
 				iconButton(iconSettings, locales.TooltipSettings(), a.openSettings)
-				iconButton(iconUnlock, locales.TooltipLock(), a.toggleLock)
+				a.lockToggleButton()
 				iconButton(iconPower, locales.TrayQuit(), a.quit)
 			})
 		})
@@ -303,6 +303,44 @@ func (a *App) playerCard(v bitcraft.AccountView, parent *mygo.Window) ui.Element
 				})
 			})
 		})
+		// While a left-button card gesture's modifiers are held, this sheet
+		// takes the press instead of the drag handle so the gesture can run.
+		// Controls inside the card keep their own clicks.
+		ui.Show(func() bool { return a.cardLayerHeldGet() }, func() {
+			ui.Box().Style(
+				s.Position(s.Absolute), s.Insets(0),
+			).HitTest(func(x, y float32, r ui.Rect) bool {
+				return !a.cardControlAt(v.EntityID, ui.Point{X: x, Y: y})
+			}).Role(ui.RoleNone).OnClick(func() {})
+		})
 	})
 	return card
+}
+
+// lockToggleButton shows the saved lock state's action, even while Ctrl is
+// holding the windows temporarily unlocked.
+func (a *App) lockToggleButton() {
+	locked := func() bool { return a.locked != nil && a.locked.Get() }
+	ui.Show(locked, func() {
+		iconButton(iconLock, locales.TooltipUnlock(), a.toggleLock)
+	})
+	ui.Show(func() bool { return !locked() }, func() {
+		iconButton(iconUnlock, locales.TooltipLock(), a.toggleLock)
+	})
+}
+
+func (a *App) rememberCardPassiveButton(id uint64, el ui.Element) {
+	if a.cardPassiveButtons == nil {
+		a.cardPassiveButtons = map[uint64]ui.Element{}
+	}
+	a.cardPassiveButtons[id] = el
+}
+
+func (a *App) cardControlAt(id uint64, p ui.Point) bool {
+	btn, ok := a.cardPassiveButtons[id]
+	if !ok || !btn.Valid() {
+		return false
+	}
+	b := btn.Bounds()
+	return p.X >= b.X && p.X < b.X+b.W && p.Y >= b.Y && p.Y < b.Y+b.H
 }
