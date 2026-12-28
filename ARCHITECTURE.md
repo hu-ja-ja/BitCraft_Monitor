@@ -968,6 +968,11 @@ These are limits of the code at the snapshot commit, not aspirations.
   account values require the relay. Notification history is session-only.
 - Buff icons are generic Lucide icons mapped from game icon codes, not the
   original game artwork.
+- Buff expiry notifications follow the server's start + duration, but the
+  game's buff HUD derives a whole-second remaining time from a client clock
+  that is resynced only occasionally, then counts it down with a local tween.
+  A notification can therefore appear about 1-2 seconds before the in-game
+  icon disappears, or rarely after it.
 - Game-window focusing is heuristic and depends on visible windows, process
   access, and optional Sandboxie/preview metadata. Failure falls back to the
   overlay.

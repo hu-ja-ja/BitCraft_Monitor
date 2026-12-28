@@ -172,6 +172,13 @@ BitCraftSync is community-operated, so availability depends on the relay.
   walking and idle; other player actions are not currently displayed.
 - Buffs use generic Lucide icons matched to the game's icon codes rather than
   the game's original artwork.
+- Buff expiry notifications follow the server's start + duration, while the
+  game's own buff HUD derives a whole-second remaining time from a client clock
+  that is only resynced occasionally, then counts it down with a local tween.
+  The notification usually appears about 1-2 seconds before the in-game icon
+  disappears, though the icon can rarely disappear first. The buff's timer has
+  expired on the server when the notification arrives, so reapplying it
+  immediately is safe even if the game still shows the old icon.
 - English names are used when a game translation is unavailable or the mirror
   is outdated.
 - Public craft projects (`craft_set_public`) and claim-wide views are not
