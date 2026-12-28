@@ -28,6 +28,12 @@ type App struct {
 	snap     *ui.Signal[bitcraft.Snapshot]
 	accounts *ui.Signal[[]bitcraft.AccountView]
 	visible  *ui.Signal[[]bitcraft.AccountView]
+	// Derived signals wake only the views that show the changed field, so the
+	// 250ms snapshot time update does not re-evaluate relay and static widgets.
+	now         *ui.Signal[time.Time]
+	relayState  *ui.Signal[bitcraft.RelayState]
+	relayPing   *ui.Signal[int64]
+	staticState *ui.Signal[int]
 	// settingsAccounts is the stable projection Settings rows bind to, so
 	// the per-second snapshot does not rebuild them while typing.
 	settingsAccounts *ui.Signal[[]settingsAccount]
@@ -213,6 +219,10 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 		snap:                 ui.NewSignalFunc(initial, nil),
 		accounts:             ui.NewSignalFunc(initial.Accounts, equalAccountViews),
 		visible:              ui.NewSignalFunc(visibleAccounts(initial.Accounts, c.Panel.HideOffline, c.DetachedAccounts), equalAccountViews),
+		now:                  ui.NewSignal(initial.Now),
+		relayState:           ui.NewSignal(initial.Relay),
+		relayPing:            ui.NewSignal(initial.RelayPingMs),
+		staticState:          ui.NewSignal(initial.Static),
 		settingsAccounts:     ui.NewSignalFunc(settingsRows(initial.Accounts), nil),
 		settingsTab:          ui.NewSignal(0),
 		locked:               ui.NewSignal(c.Panel.Locked),
@@ -405,6 +415,34 @@ func equalAccountViews(a, b []bitcraft.AccountView) bool {
 	return slices.EqualFunc(a, b, func(x, y bitcraft.AccountView) bool { return x.Equal(y) })
 }
 
+func (a *App) nowGet() time.Time {
+	if a.now != nil {
+		return a.now.Get()
+	}
+	return a.snap.Get().Now
+}
+
+func (a *App) relayStateGet() bitcraft.RelayState {
+	if a.relayState != nil {
+		return a.relayState.Get()
+	}
+	return a.snap.Get().Relay
+}
+
+func (a *App) relayPingGet() int64 {
+	if a.relayPing != nil {
+		return a.relayPing.Get()
+	}
+	return a.snap.Get().RelayPingMs
+}
+
+func (a *App) staticStateGet() int {
+	if a.staticState != nil {
+		return a.staticState.Get()
+	}
+	return a.snap.Get().Static
+}
+
 func (a *App) loop() {
 	t := time.NewTicker(overlayFrameInterval)
 	defer t.Stop()
@@ -446,6 +484,10 @@ func (a *App) loop() {
 				visible := visibleAccounts(snap.Accounts, a.hideOffline.Peek(), a.cfg.Get().DetachedAccounts)
 				accountsChanged := !equalAccountViews(a.accounts.Peek(), snap.Accounts)
 				visibleChanged := !equalAccountViews(a.visible.Peek(), visible)
+				a.now.Set(snap.Now)
+				a.relayState.Set(snap.Relay)
+				a.relayPing.Set(snap.RelayPingMs)
+				a.staticState.Set(snap.Static)
 				a.snap.Set(snap)
 				if accountsChanged {
 					a.accounts.Set(snap.Accounts)

@@ -233,7 +233,7 @@ func (a *App) settingsView() {
 func (a *App) relayStatusPill() {
 	colors := func() (bg, border, fg s.Color) {
 		bg, border, fg = s.RGBA(255, 255, 255, 0.04), cBorder, cMuted
-		switch a.snap.Get().Relay {
+		switch a.relayStateGet() {
 		case bitcraft.StateLive:
 			bg, border, fg = s.RGBA(74, 214, 155, 0.12), s.RGBA(74, 214, 155, 0.45), cSuccess
 		case bitcraft.StateReconnecting:
@@ -252,7 +252,7 @@ func (a *App) relayStatusPill() {
 		s.BorderColor(func() s.Color { _, border, _ := colors(); return border }),
 	).Children(func() {
 		ui.Box().Style(s.Width(7), s.Height(7), s.Background(fgColor))
-		ui.Text(func() string { return relayStatusText(a.snap.Get().Relay) }).Style(
+		ui.Text(func() string { return relayStatusText(a.relayStateGet()) }).Style(
 			s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(fgColor), s.NoWrap(true),
 		)
 	})
@@ -1224,9 +1224,9 @@ func (a *App) shortcutSettingRow(id, label string, sig *ui.Signal[ui.KeyShortcut
 func (a *App) infoTab() {
 	settingsScroll(func() {
 		settingsGroup(locales.ConnectionSection(), func() {
-			statusRow(locales.RelayLabel, func() string { return relayStatusText(a.snap.Get().Relay) })
+			statusRow(locales.RelayLabel, func() string { return relayStatusText(a.relayStateGet()) })
 			statusRow(locales.GameDataLabel, func() string {
-				switch bitcraft.StaticState(a.snap.Get().Static) {
+				switch bitcraft.StaticState(a.staticStateGet()) {
 				case bitcraft.StaticReady:
 					return locales.GameDataReady()
 				case bitcraft.StaticFailed:

@@ -140,7 +140,7 @@ func placeableNameOr(name string, id int) string {
 
 func (a *App) overlayFooter() {
 	ui.Show(func() bool {
-		return a.snap.Get().Static != int(bitcraft.StaticReady)
+		return a.staticStateGet() != int(bitcraft.StaticReady)
 	}, func() {
 		footer := ui.Row().Style(s.Dynamic(func() s.Attr {
 			return s.Of(footerPanelStyle, s.Background(cardBG(a.opacity.Get())))
@@ -148,7 +148,7 @@ func (a *App) overlayFooter() {
 		a.footerEl = footer
 		footer.Children(func() {
 			ui.Text(func() string {
-				if a.snap.Get().Static == int(bitcraft.StaticFailed) {
+				if a.staticStateGet() == int(bitcraft.StaticFailed) {
 					return locales.GameDataUnavailable()
 				}
 				return locales.GameDataLoading()

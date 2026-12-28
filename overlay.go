@@ -71,7 +71,7 @@ func (a *App) overlayHeader() {
 				s.TextColor(cText), s.SingleLine(true),
 			)
 			ui.Text(func() string {
-				switch a.snap.Get().Relay {
+				switch a.relayStateGet() {
 				case bitcraft.StateLive:
 					return locales.StatusLive()
 				case bitcraft.StateReconnecting:
@@ -81,7 +81,7 @@ func (a *App) overlayHeader() {
 				}
 			}).Style(s.Dynamic(func() s.Attr {
 				c := cMuted
-				switch a.snap.Get().Relay {
+				switch a.relayStateGet() {
 				case bitcraft.StateLive:
 					c = cSuccess
 				case bitcraft.StateReconnecting:
@@ -90,10 +90,10 @@ func (a *App) overlayHeader() {
 				return s.Of(s.FontSize(9), s.FontWeight(s.Bold), s.LetterSpacing(0.8), s.TextColor(c))
 			}))
 			ui.Show(func() bool {
-				return a.showPing.Get() && a.snap.Get().RelayPingMs > 0
+				return a.showPing.Get() && a.relayPingGet() > 0
 			}, func() {
 				ui.Text(func() string {
-					return strconv.FormatInt(a.snap.Get().RelayPingMs, 10) + " ms"
+					return strconv.FormatInt(a.relayPingGet(), 10) + " ms"
 				}).Style(s.Font(fontMono), s.FontSize(9), s.TextColor(cMuted))
 			})
 		})
@@ -299,7 +299,7 @@ func (a *App) playerCard(v bitcraft.AccountView, parent *mygo.Window) ui.Element
 					default:
 						ui.Text(func() string {
 							seconds := a.cfg.Get().accountNotificationPrefs(v.EntityID).IdleSeconds
-							return idleStatusLabel(v, seconds, a.snap.Get().Now)
+							return idleStatusLabel(v, seconds, a.nowGet())
 						}).Style(faintStyle)
 					}
 				})

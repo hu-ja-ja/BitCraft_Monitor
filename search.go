@@ -114,7 +114,13 @@ func (a *App) removePlayer(id uint64) {
 }
 
 func (a *App) isTracked(id uint64) bool {
-	for _, acc := range a.snap.Get().Accounts {
+	var accounts []bitcraft.AccountView
+	if a.accounts != nil {
+		accounts = a.accounts.Get()
+	} else {
+		accounts = a.snap.Get().Accounts
+	}
+	for _, acc := range accounts {
 		if acc.EntityID == id {
 			return true
 		}
