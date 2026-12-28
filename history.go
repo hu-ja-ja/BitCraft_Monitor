@@ -149,19 +149,6 @@ func (a *App) removeHistoryForAccount(accountID uint64) {
 	}
 }
 
-// historyVisibleCount is the number of records the current account filters
-// let through.
-func (a *App) historyVisibleCount() int {
-	records := a.notifyHistory.Get()
-	n := 0
-	for _, r := range records {
-		if a.accountShowsHistory(r.accountID) {
-			n++
-		}
-	}
-	return n
-}
-
 // historyRows renders the visible records newest first in the current
 // language.
 func (a *App) historyRows() []historyRow {
@@ -171,6 +158,7 @@ func (a *App) historyRows() []historyRow {
 		return nil
 	}
 	st := a.currentHistoryStatic()
+	today := a.historyToday.Get()
 	rows := make([]historyRow, 0, len(records))
 	for _, r := range records {
 		if !a.accountShowsHistory(r.accountID) {
@@ -179,7 +167,7 @@ func (a *App) historyRows() []historyRow {
 		account, message := r.notice.logParts(r.kind, st)
 		rows = append(rows, historyRow{
 			id:      r.id,
-			at:      historyTimestamp(r.at, a.historyToday.Get()),
+			at:      historyTimestamp(r.at, today),
 			account: account,
 			message: message,
 		})
@@ -203,15 +191,16 @@ func (a *App) notifyHistoryView() {
 			a.closeNotifyHistory()
 		}
 	})
+	rows := ui.NewMemoFunc(a.historyRows, nil)
 	root.Children(func() {
 		ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill)).DragWindow().Children(func() {
-			a.notifyHistoryHeader()
+			a.notifyHistoryHeader(rows)
 			ui.Column().Style(s.Grow(1), s.Width(s.Fill), s.Padding(8)).Children(func() {
 				log := ui.Column().Style(s.Dynamic(func() s.Attr {
 					return s.Of(cardStyle, s.Background(cardBG(a.historyOpacity.Get())))
 				}), s.Grow(1))
 				log.Children(func() {
-					ui.Show(func() bool { return a.historyVisibleCount() == 0 }, func() {
+					ui.Show(func() bool { return len(rows.Get()) == 0 }, func() {
 						ui.Column().Style(
 							s.Grow(1), s.Padding(18), s.Gap(8), s.Align(s.Center), s.Justify(s.Center),
 						).Children(func() {
@@ -219,11 +208,11 @@ func (a *App) notifyHistoryView() {
 							ui.Text(locales.NotifyHistoryEmptyHint()).Style(mutedStyle)
 						})
 					})
-					ui.Show(func() bool { return a.historyVisibleCount() > 0 }, func() {
+					ui.Show(func() bool { return len(rows.Get()) > 0 }, func() {
 						ui.Show(func() bool { return a.historyBottomUp.Get() }, func() {
-							a.notifyHistoryList(true)
+							a.notifyHistoryList(rows, true)
 						}, func() {
-							a.notifyHistoryList(false)
+							a.notifyHistoryList(rows, false)
 						})
 					})
 					ui.Show(func() bool { return !a.uiLocked() }, func() {
@@ -237,21 +226,21 @@ func (a *App) notifyHistoryView() {
 
 // notifyHistoryList shows the rows, either from the top or stacked up from
 // the bottom and following the newest entry.
-func (a *App) notifyHistoryList(bottomUp bool) {
+func (a *App) notifyHistoryList(rows *ui.Memo[[]historyRow], bottomUp bool) {
 	scroll := ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill))
 	if bottomUp {
 		scroll.FollowEnd().Style(s.Justify(s.End))
 	}
 	scroll.Children(func() {
 		ui.For(
-			func() []historyRow { return a.historyRows() },
+			rows,
 			func(r historyRow) uint64 { return r.id },
 			a.historyLogRow,
 		)
 	})
 }
 
-func (a *App) notifyHistoryHeader() {
+func (a *App) notifyHistoryHeader(rows *ui.Memo[[]historyRow]) {
 	header := ui.Row().Style(s.Dynamic(func() s.Attr {
 		return s.Of(headerStyle, s.Background(headerBG(a.historyOpacity.Get())))
 	}))
@@ -263,7 +252,7 @@ func (a *App) notifyHistoryHeader() {
 				s.TextColor(cText), s.SingleLine(true),
 			)
 			ui.Text(func() string {
-				return locales.NotifyHistoryCount(a.historyVisibleCount())
+				return locales.NotifyHistoryCount(len(rows.Get()))
 			}).Style(s.Font(fontMono), s.FontSize(9), s.TextColor(cMuted), s.NoWrap(true))
 		})
 		ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
