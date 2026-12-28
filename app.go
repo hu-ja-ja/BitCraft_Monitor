@@ -55,6 +55,7 @@ type App struct {
 	shortcutSettings     *ui.Signal[ui.KeyShortcut]
 	shortcutHistory      *ui.Signal[ui.KeyShortcut]
 	shortcutLock         *ui.Signal[ui.KeyShortcut]
+	switchWindowShortcut *ui.Signal[string]
 	unlockMods           *ui.Signal[string]
 	cardFocusClick       *ui.Signal[string]
 	cardDetachClick      *ui.Signal[string]
@@ -67,12 +68,15 @@ type App struct {
 	unlockMask           atomic.Uint32
 	cardLayerFocusMask   atomic.Uint32
 	cardLayerDetachMask  atomic.Uint32
+	switchWindowVK       atomic.Uint32
+	switchWindowMods     atomic.Uint32
 	hotkeysRecording     bool
 	hotkeyPlayerIDs      []uint64
 	registeredHotkeys    []string
 	hotkeyRegister       func(acc string, fn func()) error
 	hotkeyUnregister     func(acc string)
 	focusGameFn          func(accountID uint64) bool
+	lastSwitchedGameHWND uintptr
 	cardPassiveButtons   map[uint64]ui.Element
 	buffTip              *ui.Signal[buffTip]
 	buffTipRect          ui.Rect
@@ -199,47 +203,48 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 	}
 
 	a := &App{
-		log:                log,
-		cfg:                cfg,
-		cacheDir:           cacheDir,
-		ctx:                ctx,
-		cancel:             cancel,
-		snap:               ui.NewSignalFunc(initial, nil),
-		accounts:           ui.NewSignalFunc(initial.Accounts, nil),
-		visible:            ui.NewSignalFunc(visibleAccounts(initial.Accounts, c.Panel.HideOffline, c.DetachedAccounts), nil),
-		settingsAccounts:   ui.NewSignalFunc(settingsRows(initial.Accounts), nil),
-		settingsTab:        ui.NewSignal(0),
-		locked:             ui.NewSignal(c.Panel.Locked),
-		opacity:            ui.NewSignal(c.Panel.Opacity),
-		historyOpacity:     ui.NewSignal(c.Panel.HistoryOpacity),
-		historyBottomUp:    ui.NewSignal(c.Panel.HistoryBottomUp),
-		historyOpenOnStart: ui.NewSignal(c.Panel.HistoryOpenOnStart),
-		detachedBottomUp:   ui.NewSignal(c.Panel.DetachedBottomUp),
-		historyToday:       ui.NewSignal(time.Now().Format("2006-01-02")),
-		alwaysOnTop:        ui.NewSignal(c.Panel.AlwaysOnTop),
-		showHealth:         ui.NewSignal(c.Panel.Health),
-		showSatiation:      ui.NewSignal(c.Panel.Satiation),
-		hideOffline:        ui.NewSignal(c.Panel.HideOffline),
-		showPing:           ui.NewSignal(c.Panel.Ping),
-		showCurrent:        ui.NewSignal(c.Panel.ShowCurrent),
-		showPassive:        ui.NewSignal(c.Panel.ShowPassive),
-		showPlaceables:     ui.NewSignal(c.Panel.ShowPlaceables),
-		showNotifyBadges:   ui.NewSignal(c.Panel.ShowNotifyBadges),
-		locale:             ui.NewSignal(c.Locale),
-		gameLocale:         ui.NewSignal(c.GameLocale),
-		shortcutOverlay:    ui.NewSignal(shortcutFromConfig(c.Shortcuts.Overlay)),
-		shortcutSettings:   ui.NewSignal(shortcutFromConfig(c.Shortcuts.Settings)),
-		shortcutHistory:    ui.NewSignal(shortcutFromConfig(c.Shortcuts.History)),
-		shortcutLock:       ui.NewSignal(shortcutFromConfig(c.Shortcuts.Lock)),
-		unlockMods:         ui.NewSignal(c.Shortcuts.UnlockMods),
-		cardFocusClick:     ui.NewSignal(c.Shortcuts.CardFocusClick),
-		cardDetachClick:    ui.NewSignal(c.Shortcuts.CardDetachClick),
-		playerShortcuts:    map[uint64]*ui.Signal[ui.KeyShortcut]{},
-		hotkeyErrors:       newHotkeyErrorSignals(),
-		ctrlHeld:           ui.NewSignal(false),
-		cardLayerHeld:      ui.NewSignal(false),
-		cardPassiveButtons: map[uint64]ui.Element{},
-		buffTip:            ui.NewSignalFunc(buffTip{}, nil),
+		log:                  log,
+		cfg:                  cfg,
+		cacheDir:             cacheDir,
+		ctx:                  ctx,
+		cancel:               cancel,
+		snap:                 ui.NewSignalFunc(initial, nil),
+		accounts:             ui.NewSignalFunc(initial.Accounts, nil),
+		visible:              ui.NewSignalFunc(visibleAccounts(initial.Accounts, c.Panel.HideOffline, c.DetachedAccounts), nil),
+		settingsAccounts:     ui.NewSignalFunc(settingsRows(initial.Accounts), nil),
+		settingsTab:          ui.NewSignal(0),
+		locked:               ui.NewSignal(c.Panel.Locked),
+		opacity:              ui.NewSignal(c.Panel.Opacity),
+		historyOpacity:       ui.NewSignal(c.Panel.HistoryOpacity),
+		historyBottomUp:      ui.NewSignal(c.Panel.HistoryBottomUp),
+		historyOpenOnStart:   ui.NewSignal(c.Panel.HistoryOpenOnStart),
+		detachedBottomUp:     ui.NewSignal(c.Panel.DetachedBottomUp),
+		historyToday:         ui.NewSignal(time.Now().Format("2006-01-02")),
+		alwaysOnTop:          ui.NewSignal(c.Panel.AlwaysOnTop),
+		showHealth:           ui.NewSignal(c.Panel.Health),
+		showSatiation:        ui.NewSignal(c.Panel.Satiation),
+		hideOffline:          ui.NewSignal(c.Panel.HideOffline),
+		showPing:             ui.NewSignal(c.Panel.Ping),
+		showCurrent:          ui.NewSignal(c.Panel.ShowCurrent),
+		showPassive:          ui.NewSignal(c.Panel.ShowPassive),
+		showPlaceables:       ui.NewSignal(c.Panel.ShowPlaceables),
+		showNotifyBadges:     ui.NewSignal(c.Panel.ShowNotifyBadges),
+		locale:               ui.NewSignal(c.Locale),
+		gameLocale:           ui.NewSignal(c.GameLocale),
+		shortcutOverlay:      ui.NewSignal(shortcutFromConfig(c.Shortcuts.Overlay)),
+		shortcutSettings:     ui.NewSignal(shortcutFromConfig(c.Shortcuts.Settings)),
+		shortcutHistory:      ui.NewSignal(shortcutFromConfig(c.Shortcuts.History)),
+		shortcutLock:         ui.NewSignal(shortcutFromConfig(c.Shortcuts.Lock)),
+		switchWindowShortcut: ui.NewSignal(normalizeSwitchWindowShortcut(c.Shortcuts.SwitchWindow, defaultSwitchWindowShortcut)),
+		unlockMods:           ui.NewSignal(c.Shortcuts.UnlockMods),
+		cardFocusClick:       ui.NewSignal(c.Shortcuts.CardFocusClick),
+		cardDetachClick:      ui.NewSignal(c.Shortcuts.CardDetachClick),
+		playerShortcuts:      map[uint64]*ui.Signal[ui.KeyShortcut]{},
+		hotkeyErrors:         newHotkeyErrorSignals(),
+		ctrlHeld:             ui.NewSignal(false),
+		cardLayerHeld:        ui.NewSignal(false),
+		cardPassiveButtons:   map[uint64]ui.Element{},
+		buffTip:              ui.NewSignalFunc(buffTip{}, nil),
 
 		notifyStamina:        ui.NewSignal(c.Notifications.Stamina),
 		notifyStaminaMinUse:  ui.NewSignal(c.Notifications.StaminaMinUse),

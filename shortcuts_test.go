@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo/i18n"
 	s "github.com/egoist/mygo/style"
@@ -33,10 +34,23 @@ func TestShortcutConfigDefaultsAndNormalization(t *testing.T) {
 	write(`{"shortcuts":{"overlay":"","settings":"Ctrl+Alt+S","history":"bad+","lock":"Ctrl+Alt+L","unlock_mods":"Alt","card_focus_click":"Ctrl+Alt+Middle","card_detach_click":"bad"}}`)
 	want := ShortcutsPrefs{
 		Overlay: "", Settings: "Ctrl+Alt+S", History: defaultShortcutHistory, Lock: "Ctrl+Alt+L",
-		UnlockMods: "Alt", CardFocusClick: "Ctrl+Alt+Middle", CardDetachClick: defaultCardDetachClick,
+		SwitchWindow: defaultSwitchWindowShortcut,
+		UnlockMods:   "Alt", CardFocusClick: "Ctrl+Alt+Middle", CardDetachClick: defaultCardDetachClick,
 	}
 	if got := loadSettings(path, testLogger()).Get().Shortcuts; !reflect.DeepEqual(got, want) {
 		t.Fatalf("normalized shortcuts = %+v, want %+v", got, want)
+	}
+	write(`{"version":9,"shortcuts":{"switch_window":""}}`)
+	if got := loadSettings(path, testLogger()).Get().Shortcuts.SwitchWindow; got != "" {
+		t.Fatalf("cleared switch-window shortcut reloaded as %q, want empty", got)
+	}
+	write(`{"version":9,"shortcuts":{"switch_window":"bad"}}`)
+	if got := loadSettings(path, testLogger()).Get().Shortcuts.SwitchWindow; got != defaultSwitchWindowShortcut {
+		t.Fatalf("invalid switch-window shortcut reloaded as %q, want %q", got, defaultSwitchWindowShortcut)
+	}
+	write(`{"version":9,"shortcuts":{"switch_window":"alt+mouse5"}}`)
+	if got := loadSettings(path, testLogger()).Get().Shortcuts.SwitchWindow; got != "Alt+Mouse5" {
+		t.Fatalf("normalized switch-window shortcut = %q, want Alt+Mouse5", got)
 	}
 	write(`{"shortcuts":{"unlock_mods":"","card_focus_click":"","card_detach_click":""}}`)
 	if got := loadSettings(path, testLogger()).Get().Shortcuts; got.UnlockMods != "" || got.CardFocusClick != "" || got.CardDetachClick != "" {
@@ -60,6 +74,108 @@ func TestShortcutConfigDefaultsAndNormalization(t *testing.T) {
 	}
 }
 
+func TestSwitchWindowShortcutParseFormatAndDisplay(t *testing.T) {
+	tests := []struct {
+		raw       string
+		ok        bool
+		vk        uint32
+		mods      ui.Modifiers
+		mouse     bool
+		canonical string
+		display   string
+	}{
+		{"", true, 0, 0, false, "", ""},
+		{"Mouse5", true, 0x06, 0, true, "Mouse5", "Mouse5"},
+		{"Ctrl+Alt+Mouse4", true, 0x05, ui.Ctrl | ui.Alt, true, "Ctrl+Alt+Mouse4", "Ctrl+Alt+Mouse4"},
+		{"alt+mouse2", true, 0x02, ui.Alt, true, "Alt+Mouse2", "Alt+Mouse2"},
+		{"Super+Shift+Mouse1", true, 0x01, ui.Super | ui.Shift, true, "Super+Shift+Mouse1", "Super+Shift+Mouse1"},
+		{"Ctrl+Alt+Q", true, 'Q', ui.Ctrl | ui.Alt, false, "Ctrl+Alt+Q", "Ctrl+Alt+Q"},
+		{"F8", true, 0x77, 0, false, "F8", "F8"},
+		{"Mouse9", false, 0, 0, false, "", ""},
+		{"Ctrl+Mouse0", false, 0, 0, false, "", ""},
+		{"Bad+Mouse5", false, 0, 0, false, "", ""},
+		{"Q++", false, 0, 0, false, "", ""},
+	}
+	for _, tc := range tests {
+		hotkey, ok := parseSwitchWindowShortcut(tc.raw)
+		if ok != tc.ok || hotkey.vk != tc.vk || hotkey.mods != tc.mods || hotkey.mouse != tc.mouse || hotkey.canonical != tc.canonical {
+			t.Errorf("parseSwitchWindowShortcut(%q) = (%+v, %v), want vk=%#x mods=%v mouse=%v canonical=%q ok=%v",
+				tc.raw, hotkey, ok, tc.vk, tc.mods, tc.mouse, tc.canonical, tc.ok)
+		}
+		if tc.ok {
+			if got := displaySwitchWindowShortcut(tc.raw); got != tc.display {
+				t.Errorf("displaySwitchWindowShortcut(%q) = %q, want %q", tc.raw, got, tc.display)
+			}
+		}
+	}
+	if got := normalizeSwitchWindowShortcut("", defaultSwitchWindowShortcut); got != "" {
+		t.Errorf("cleared switch-window shortcut = %q, want empty", got)
+	}
+	if got := normalizeSwitchWindowShortcut("bogus", defaultSwitchWindowShortcut); got != defaultSwitchWindowShortcut {
+		t.Errorf("invalid switch-window shortcut = %q, want %q", got, defaultSwitchWindowShortcut)
+	}
+	for _, raw := range []string{"Mouse1", "Mouse2", "Mouse3"} {
+		if got := normalizeSwitchWindowShortcut(raw, defaultSwitchWindowShortcut); got != defaultSwitchWindowShortcut {
+			t.Errorf("bare %s normalized to %q, want default %q", raw, got, defaultSwitchWindowShortcut)
+		}
+	}
+	if got := normalizeSwitchWindowShortcut("Ctrl+Mouse1", defaultSwitchWindowShortcut); got != "Ctrl+Mouse1" {
+		t.Errorf("modified Mouse1 normalized to %q, want Ctrl+Mouse1", got)
+	}
+	if got := switchWindowShortcutFromKey(ui.KeyShortcut{Mods: ui.Ctrl, Key: ui.KeyBack}); got != "Ctrl+Mouse4" {
+		t.Errorf("back side button shortcut = %q, want Ctrl+Mouse4", got)
+	}
+	if got := switchWindowShortcutFromKey(ui.KeyShortcut{Key: ui.KeyForward}); got != "Mouse5" {
+		t.Errorf("forward side button shortcut = %q, want Mouse5", got)
+	}
+	if recordableSwitchWindowMouse(1, 0) || !recordableSwitchWindowMouse(2, ui.Alt) ||
+		recordableSwitchWindowMouse(3, 0) || !recordableSwitchWindowMouse(4, 0) ||
+		!recordableSwitchWindowMouse(5, 0) || recordableSwitchWindowMouse(9, 0) {
+		t.Error("recordableSwitchWindowMouse allowed a bare normal button or rejected a side button")
+	}
+}
+
+func TestSwitchWindowPollingHelpers(t *testing.T) {
+	keys := map[ui.Key]uint32{
+		ui.KeyA: 0x41, ui.KeyZ: 0x5A, ui.Key0: 0x30, ui.KeyF8: 0x77,
+		ui.KeyF12: 0x7B, ui.KeyEnter: 0x0D, ui.KeySpace: 0x20,
+		ui.KeyLeft: 0x25, ui.KeySlash: 0xBF, ui.KeyUnknown: 0,
+	}
+	for key, want := range keys {
+		if got := switchWindowKeyVK(key); got != want {
+			t.Errorf("switchWindowKeyVK(%v) = %#x, want %#x", key, got, want)
+		}
+	}
+	if got := switchWindowFallbackVK(0x05); got != 0xA6 {
+		t.Errorf("fallback for Mouse4 = %#x, want 0xA6", got)
+	}
+	if got := switchWindowFallbackVK(0x06); got != 0xA7 {
+		t.Errorf("fallback for Mouse5 = %#x, want 0xA7", got)
+	}
+	if got := switchWindowFallbackVK(0x41); got != 0 {
+		t.Errorf("fallback for a plain key = %#x, want 0", got)
+	}
+	if !switchWindowModifiersHeld(0) {
+		t.Error("no modifiers must count as held")
+	}
+	cases := []struct {
+		down, pressed, last, want bool
+	}{
+		{true, false, false, true},
+		{true, true, false, true},
+		{true, true, true, true},
+		{true, false, true, false},
+		{false, true, false, true},
+		{false, true, true, true},
+		{false, false, false, false},
+	}
+	for _, tc := range cases {
+		if got := switchWindowTrigger(tc.down, tc.pressed, tc.last); got != tc.want {
+			t.Errorf("switchWindowTrigger(%v, %v, %v) = %v, want %v", tc.down, tc.pressed, tc.last, got, tc.want)
+		}
+	}
+}
+
 func TestApplyHotkeysRegistersConflictsAndPauses(t *testing.T) {
 	a := newSettingsTestApp(t)
 	a.log = testLogger()
@@ -79,6 +195,9 @@ func TestApplyHotkeysRegistersConflictsAndPauses(t *testing.T) {
 	wantCount := 2 + 3
 	if len(registered) != wantCount {
 		t.Fatalf("registered = %v, want %d entries", registered, wantCount)
+	}
+	if got := a.switchWindowVK.Load(); got != 0x06 {
+		t.Fatalf("switch-window mouse vk = %#x, want 0x06", got)
 	}
 	joined := strings.Join(registered, ",")
 	for _, acc := range []string{"Ctrl+Alt+1", "Ctrl+Alt+2", "Ctrl+Alt+O", "Ctrl+Alt+H", "Ctrl+Alt+L"} {
@@ -113,6 +232,9 @@ func TestApplyHotkeysRegistersConflictsAndPauses(t *testing.T) {
 	if len(a.registeredHotkeys) != 0 || len(unregistered) != beforeUnreg+wantCount {
 		t.Fatalf("recording did not unregister all: active=%d unregistered=%d", len(a.registeredHotkeys), len(unregistered)-beforeUnreg)
 	}
+	if got := a.switchWindowVK.Load(); got != 0 {
+		t.Fatalf("switch-window mouse stayed armed while recording: vk=%#x", got)
+	}
 	beforeReg := len(registered)
 	a.shortcutSettings.Set(ui.KeyShortcut{})
 	a.applyHotkeys()
@@ -122,6 +244,9 @@ func TestApplyHotkeysRegistersConflictsAndPauses(t *testing.T) {
 	a.setHotkeysRecording(false)
 	if len(a.registeredHotkeys) != 2+3 {
 		t.Fatalf("after recording active = %v, want all shortcuts", a.registeredHotkeys)
+	}
+	if got := a.switchWindowVK.Load(); got != 0x06 {
+		t.Fatalf("switch-window mouse after recording = %#x, want 0x06", got)
 	}
 
 	registered = nil
@@ -139,6 +264,57 @@ func TestApplyHotkeysRegistersConflictsAndPauses(t *testing.T) {
 	got := strings.Join(registered, ",")
 	if !strings.Contains(got, "Ctrl+Shift+Q") || strings.Contains(got, "Ctrl+Alt+1") || strings.Contains(got, "Ctrl+Alt+2") {
 		t.Fatalf("changed player shortcuts registered %v", registered)
+	}
+}
+
+func TestSwitchWindowShortcutHotkeyModes(t *testing.T) {
+	a := newSettingsTestApp(t)
+	a.log = testLogger()
+	var registered []string
+	a.hotkeyRegister = func(acc string, fn func()) error {
+		registered = append(registered, acc)
+		return nil
+	}
+	a.hotkeyUnregister = func(string) {}
+
+	a.switchWindowShortcut.Set("Ctrl+Alt+W")
+	a.applyHotkeys()
+	if strings.Contains(strings.Join(registered, ","), "Ctrl+Alt+W") {
+		t.Fatalf("keyboard switch-window shortcut was globally registered: %v", registered)
+	}
+	if got := a.switchWindowVK.Load(); got != uint32('W') {
+		t.Fatalf("keyboard switch-window vk = %#x, want %#x", got, 'W')
+	}
+	if got := ui.Modifiers(a.switchWindowMods.Load()); got != ui.Ctrl|ui.Alt {
+		t.Fatalf("keyboard switch-window mods = %v, want Ctrl+Alt", got)
+	}
+
+	a.switchWindowShortcut.Set("F8")
+	a.applyHotkeys()
+	if got := a.switchWindowVK.Load(); got != 0x77 {
+		t.Fatalf("F8 switch-window vk = %#x, want 0x77", got)
+	}
+	if got := a.switchWindowMods.Load(); got != 0 {
+		t.Fatalf("F8 switch-window mods = %#x, want 0", got)
+	}
+
+	registered = nil
+	a.switchWindowShortcut.Set("Alt+Mouse4")
+	a.applyHotkeys()
+	if strings.Contains(strings.Join(registered, ","), "Ctrl+Alt+W") {
+		t.Fatalf("previous switch-window shortcut still registered: %v", registered)
+	}
+	if got := a.switchWindowVK.Load(); got != 0x05 {
+		t.Fatalf("mouse switch-window vk = %#x, want 0x05", got)
+	}
+	if got := ui.Modifiers(a.switchWindowMods.Load()); got != ui.Alt {
+		t.Fatalf("mouse switch-window mods = %v, want Alt", got)
+	}
+
+	a.switchWindowShortcut.Set("")
+	a.applyHotkeys()
+	if a.switchWindowVK.Load() != 0 || a.switchWindowMods.Load() != 0 {
+		t.Fatal("cleared switch-window shortcut left polling armed")
 	}
 }
 
@@ -378,6 +554,25 @@ func TestValidateShortcutConflicts(t *testing.T) {
 	if err := a.validateCardFocusGesture(mouseGesture{mods: ui.Ctrl, button: 0}); err != nil {
 		t.Fatalf("distinct mouse gesture rejected: %v", err)
 	}
+	a.switchWindowShortcut.Set("Ctrl+Alt+W")
+	for _, raw := range []string{"Ctrl+Alt+O", "Ctrl+Alt+1", "Ctrl+Mouse1", "Ctrl+Mouse3"} {
+		if err := a.validateSwitchWindowShortcut(raw); err == nil {
+			t.Errorf("switch-window shortcut %q accepted over another action", raw)
+		}
+	}
+	if err := a.validateSwitchWindowShortcut("Mouse5"); err != nil {
+		t.Errorf("distinct switch-window shortcut rejected: %v", err)
+	}
+	if err := a.validateShortcut(shortcutOverlayID, ui.KeyShortcut{Mods: ui.Ctrl | ui.Alt, Key: ui.KeyW}); err == nil {
+		t.Fatal("global shortcut accepted over switch-window shortcut")
+	}
+	if err := a.validatePlayerShortcut(70, ui.KeyShortcut{Mods: ui.Ctrl | ui.Alt, Key: ui.KeyW}); err == nil {
+		t.Fatal("player shortcut accepted over switch-window shortcut")
+	}
+	a.switchWindowShortcut.Set("Ctrl+Mouse1")
+	if err := a.validateCardFocusGesture(mouseGesture{mods: ui.Ctrl, button: 0}); err == nil {
+		t.Fatal("card focus gesture accepted over switch-window shortcut")
+	}
 }
 
 func TestCtrlHoldTemporarilyUnlocksOverlayView(t *testing.T) {
@@ -454,6 +649,7 @@ func TestShortcutsSettingsPersistAndReregister(t *testing.T) {
 	for _, want := range []string{
 		locales.GlobalShortcutsSection(),
 		locales.ShortcutOverlay(),
+		locales.ShortcutWindowSwitch(),
 		locales.OverlayGestureSection(),
 		locales.ShortcutUnlockAction(),
 		locales.ShortcutCardFocusAction(),
@@ -467,6 +663,28 @@ func TestShortcutsSettingsPersistAndReregister(t *testing.T) {
 			t.Fatalf("shortcut settings missing %q: %q", want, tt.Texts())
 		}
 	}
+	if err := tt.Hover(locales.ShortcutWindowSwitch()); err != nil {
+		t.Fatalf("hover switch-window help: %v", err)
+	}
+	tt.Advance(2 * time.Second)
+	tt.Frame()
+	for _, want := range []string{
+		locales.ShortcutWindowSwitchHelpIntro(),
+		locales.ShortcutWindowSwitchHelpBehavior(),
+		locales.ShortcutWindowSwitchHelpOrder(),
+		locales.ShortcutWindowSwitchHelpAdvance(),
+		locales.ShortcutWindowSwitchHelpHold(),
+		locales.ShortcutWindowSwitchHelpFooter(),
+	} {
+		if !tt.HasText(want) {
+			t.Fatalf("switch-window help missing %q: %q", want, tt.Texts())
+		}
+	}
+	if _, ok := tt.AccessNamed("1 → 2 → 3 → 1"); !ok {
+		t.Fatal("switch-window cycle diagram missing from help")
+	}
+	tt.MoveTo(ui.Point{X: 1, Y: 1})
+	tt.Frame()
 	if tt.HasText(locales.ResetShortcutsAction()) {
 		t.Fatalf("reset shown while all shortcuts are default: %q", tt.Texts())
 	}
@@ -503,9 +721,10 @@ func TestShortcutsSettingsPersistAndReregister(t *testing.T) {
 	a.unlockMods.Set("Alt")
 	a.cardFocusClick.Set("Ctrl+Alt+Middle")
 	a.cardDetachClick.Set("Ctrl+Alt+Click")
+	a.switchWindowShortcut.Set("Ctrl+Alt+W")
 	tt.Frame()
-	if got := a.cfg.Get().Shortcuts; got.UnlockMods != "Alt" || got.CardFocusClick != "Ctrl+Alt+Middle" || got.CardDetachClick != "Ctrl+Alt+Click" {
-		t.Fatalf("changed gesture settings saved as %+v", got)
+	if got := a.cfg.Get().Shortcuts; got.UnlockMods != "Alt" || got.CardFocusClick != "Ctrl+Alt+Middle" || got.CardDetachClick != "Ctrl+Alt+Click" || got.SwitchWindow != "Ctrl+Alt+W" {
+		t.Fatalf("changed shortcut settings saved as %+v", got)
 	}
 	if err := tt.Click(locales.ShortcutPlayerFocusRow("Alice")); err != nil {
 		t.Fatal(err)
@@ -523,8 +742,8 @@ func TestShortcutsSettingsPersistAndReregister(t *testing.T) {
 	}
 	tt.Frame()
 	got := a.cfg.Get().Shortcuts
-	if got.UnlockMods != defaultUnlockMods || got.CardFocusClick != defaultCardFocusClick || got.CardDetachClick != defaultCardDetachClick {
-		t.Fatalf("reset gesture settings saved as %+v, want defaults", got)
+	if got.UnlockMods != defaultUnlockMods || got.CardFocusClick != defaultCardFocusClick || got.CardDetachClick != defaultCardDetachClick || got.SwitchWindow != defaultSwitchWindowShortcut {
+		t.Fatalf("reset shortcut settings saved as %+v, want defaults", got)
 	}
 	if got.Players[70] != defaultPlayerShortcut(0) || got.Players[80] != defaultPlayerShortcut(1) {
 		t.Fatalf("reset player shortcuts saved as %+v, want defaults", got.Players)
@@ -723,6 +942,94 @@ func TestSquareMouseShortcutRecorderRecordsButtonsAndRefusesPlainClick(t *testin
 	if tt.HasText(locales.ShortcutGesturePrompt()) {
 		t.Fatalf("Tab did not leave mouse recording: %q", tt.Texts())
 	}
+}
+
+func TestSquareSwitchWindowShortcutRecorder(t *testing.T) {
+	i18n.SetLocaleFunc(func() string { return "ja" })
+	t.Cleanup(func() { i18n.SetLocaleFunc(nil) })
+	value := ui.NewSignal("Mouse5")
+	changes := 0
+	tt := ui.NewTester(func() {
+		ui.Current().SetTheme(appTheme())
+		ui.Column().Style(s.Width(s.Fill), s.Background(cDark)).Children(func() {
+			squareSwitchWindowShortcutRecorder(value, "Switch", "placeholder", nil, nil, nil, func() { changes++ })
+		})
+	}, 300, 120)
+	t.Cleanup(tt.Close)
+	tt.SetLocale("ja")
+	tt.Frame()
+	if !tt.HasText("Mouse5") {
+		t.Fatalf("switch-window shortcut not shown: %q", tt.Texts())
+	}
+
+	clear, ok := tt.Find(locales.ShortcutClear())
+	if !ok {
+		t.Fatal("switch-window clear button missing")
+	}
+	tt.ClickAt(clear.Center())
+	if value.Peek() != "" || changes != 1 {
+		t.Fatalf("clear = %q changes=%d", value.Peek(), changes)
+	}
+
+	if err := tt.Click("Switch"); err != nil {
+		t.Fatal(err)
+	}
+	if !tt.HasText(locales.ShortcutWindowSwitchPrompt()) {
+		t.Fatalf("switch-window recording did not start: %q", tt.Texts())
+	}
+	field, ok := tt.Find("Switch")
+	if !ok {
+		t.Fatal("switch-window recorder field missing")
+	}
+	tt.ClickAt(field.Center())
+	tt.Frame()
+	if !tt.HasText(locales.MouseShortcutNeedsModifier()) || value.Peek() != "" {
+		t.Fatalf("bare left click was not refused: value=%q texts=%q", value.Peek(), tt.Texts())
+	}
+	tt.HoldModifiers(ui.Ctrl)
+	tt.ClickAt(field.Center())
+	tt.Frame()
+	if got := value.Peek(); got != "Ctrl+Mouse1" || changes != 2 {
+		t.Fatalf("recorded mouse shortcut = %q changes=%d, want Ctrl+Mouse1/2", got, changes)
+	}
+	if tt.HasText(locales.ShortcutWindowSwitchPrompt()) {
+		t.Fatalf("switch-window recording restarted after click: %q", tt.Texts())
+	}
+	tt.HoldModifiers(0)
+
+	if err := tt.Click("Switch"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(0, ui.KeyBack)
+	tt.Frame()
+	if got := value.Peek(); got != "Mouse4" || changes != 3 {
+		t.Fatalf("recorded side button = %q changes=%d, want Mouse4/3", got, changes)
+	}
+	if !tt.HasText("Mouse4") {
+		t.Fatalf("side-button shortcut not shown: %q", tt.Texts())
+	}
+
+	if err := tt.Click("Switch"); err != nil {
+		t.Fatal(err)
+	}
+	tt.Key(ui.Ctrl|ui.Shift, ui.KeyQ)
+	tt.Frame()
+	if got := value.Peek(); got != "Ctrl+Shift+Q" || changes != 4 {
+		t.Fatalf("recorded keyboard shortcut = %q changes=%d, want Ctrl+Shift+Q/4", got, changes)
+	}
+
+	if err := tt.Click("Switch"); err != nil {
+		t.Fatal(err)
+	}
+	field, _ = tt.Find("Switch")
+	tt.HoldModifiers(ui.Alt)
+	tt.PressButton(field.Center(), 2, 1)
+	tt.ReleaseButton(field.Center(), 2)
+	tt.Frame()
+	if got := value.Peek(); got != "Alt+Mouse3" || changes != 5 {
+		t.Fatalf("recorded middle shortcut = %q changes=%d, want Alt+Mouse3/5", got, changes)
+	}
+	tt.HoldModifiers(0)
 }
 
 func TestCtrlClickCardFocusesGameAndKeepsButtonAndDrag(t *testing.T) {

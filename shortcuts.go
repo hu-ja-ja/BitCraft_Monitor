@@ -3,6 +3,7 @@ package main
 import (
 	"errors"
 	"log/slog"
+	"runtime"
 	"strconv"
 	"strings"
 	"time"
@@ -18,14 +19,16 @@ const (
 	shortcutSettingsID = "settings"
 	shortcutHistoryID  = "history"
 	shortcutLockID     = "lock"
+	switchWindowID     = "switch_window"
 
-	defaultShortcutOverlay  = "Ctrl+Alt+O"
-	defaultShortcutSettings = "Ctrl+Alt+S"
-	defaultShortcutHistory  = "Ctrl+Alt+H"
-	defaultShortcutLock     = "Ctrl+Alt+L"
-	defaultUnlockMods       = "Ctrl"
-	defaultCardFocusClick   = "Ctrl+Click"
-	defaultCardDetachClick  = "Ctrl+Middle"
+	defaultShortcutOverlay      = "Ctrl+Alt+O"
+	defaultShortcutSettings     = "Ctrl+Alt+S"
+	defaultShortcutHistory      = "Ctrl+Alt+H"
+	defaultShortcutLock         = "Ctrl+Alt+L"
+	defaultSwitchWindowShortcut = "Mouse5"
+	defaultUnlockMods           = "Ctrl"
+	defaultCardFocusClick       = "Ctrl+Click"
+	defaultCardDetachClick      = "Ctrl+Middle"
 
 	modifierPollInterval = 25 * time.Millisecond
 )
@@ -45,10 +48,224 @@ func defaultShortcuts() ShortcutsPrefs {
 		Settings:        defaultShortcutSettings,
 		History:         defaultShortcutHistory,
 		Lock:            defaultShortcutLock,
+		SwitchWindow:    defaultSwitchWindowShortcut,
 		UnlockMods:      defaultUnlockMods,
 		CardFocusClick:  defaultCardFocusClick,
 		CardDetachClick: defaultCardDetachClick,
 	}
+}
+
+type switchWindowHotkey struct {
+	key       ui.KeyShortcut
+	vk        uint32
+	mods      ui.Modifiers
+	button    int
+	mouse     bool
+	canonical string
+}
+
+func switchWindowMouseVK(button int) uint32 {
+	switch button {
+	case 1:
+		return 0x01 // VK_LBUTTON
+	case 2:
+		return 0x02 // VK_RBUTTON
+	case 3:
+		return 0x04 // VK_MBUTTON
+	case 4:
+		return 0x05 // VK_XBUTTON1
+	case 5:
+		return 0x06 // VK_XBUTTON2
+	default:
+		return 0
+	}
+}
+
+// switchWindowFallbackVK lets Mouse4/5 also match the keyboard's browser
+// back/forward keys, which MyGo reports as KeyBack/KeyForward.
+func switchWindowFallbackVK(vk uint32) uint32 {
+	switch vk {
+	case 0x05:
+		return 0xA6 // VK_BROWSER_BACK
+	case 0x06:
+		return 0xA7 // VK_BROWSER_FORWARD
+	default:
+		return 0
+	}
+}
+
+// switchWindowKeyVK maps the keyboard keys a shortcut can name to their
+// Windows virtual-key codes for polling. Zero means polling cannot read it.
+func switchWindowKeyVK(key ui.Key) uint32 {
+	switch {
+	case key >= ui.KeyA && key <= ui.KeyZ:
+		return uint32(0x41 + int(key-ui.KeyA))
+	case key >= ui.Key0 && key <= ui.Key9:
+		return uint32(0x30 + int(key-ui.Key0))
+	case key >= ui.KeyF1 && key <= ui.KeyF12:
+		return uint32(0x70 + int(key-ui.KeyF1))
+	}
+	switch key {
+	case ui.KeyEnter:
+		return 0x0D
+	case ui.KeyEscape:
+		return 0x1B
+	case ui.KeyBackspace:
+		return 0x08
+	case ui.KeyTab:
+		return 0x09
+	case ui.KeySpace:
+		return 0x20
+	case ui.KeyDelete:
+		return 0x2E
+	case ui.KeyHome:
+		return 0x24
+	case ui.KeyEnd:
+		return 0x23
+	case ui.KeyPageUp:
+		return 0x21
+	case ui.KeyPageDown:
+		return 0x22
+	case ui.KeyLeft:
+		return 0x25
+	case ui.KeyUp:
+		return 0x26
+	case ui.KeyRight:
+		return 0x27
+	case ui.KeyDown:
+		return 0x28
+	case ui.KeyMinus:
+		return 0xBD
+	case ui.KeyEqual:
+		return 0xBB
+	case ui.KeyComma:
+		return 0xBC
+	case ui.KeyPeriod:
+		return 0xBE
+	case ui.KeySlash:
+		return 0xBF
+	default:
+		return 0
+	}
+}
+
+// recordableSwitchWindowMouse refuses a bare left, right, or middle button;
+// the side buttons need no modifier.
+func recordableSwitchWindowMouse(button int, mods ui.Modifiers) bool {
+	if switchWindowMouseVK(button) == 0 {
+		return false
+	}
+	return mods != 0 || button == 4 || button == 5
+}
+
+func formatSwitchWindowMouse(button int, mods ui.Modifiers) string {
+	if switchWindowMouseVK(button) == 0 {
+		return ""
+	}
+	var parts []string
+	for _, m := range [...]struct {
+		mod  ui.Modifiers
+		name string
+	}{{ui.Super, "Super"}, {ui.Ctrl, "Ctrl"}, {ui.Alt, "Alt"}, {ui.Shift, "Shift"}} {
+		if mods&m.mod != 0 {
+			parts = append(parts, m.name)
+		}
+	}
+	return strings.Join(append(parts, "Mouse"+strconv.Itoa(button)), "+")
+}
+
+func parseSwitchWindowShortcut(raw string) (switchWindowHotkey, bool) {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return switchWindowHotkey{}, true
+	}
+	parts := strings.Split(raw, "+")
+	last := strings.TrimSpace(parts[len(parts)-1])
+	if strings.HasPrefix(strings.ToLower(last), "mouse") {
+		n, err := strconv.Atoi(last[len("mouse"):])
+		if err != nil || switchWindowMouseVK(n) == 0 {
+			return switchWindowHotkey{}, false
+		}
+		var mods ui.Modifiers
+		for _, part := range parts[:len(parts)-1] {
+			switch strings.ToLower(strings.TrimSpace(part)) {
+			case "super", "win":
+				mods |= ui.Super
+			case "ctrl", "control":
+				mods |= ui.Ctrl
+			case "alt":
+				mods |= ui.Alt
+			case "shift":
+				mods |= ui.Shift
+			default:
+				return switchWindowHotkey{}, false
+			}
+		}
+		button := n
+		return switchWindowHotkey{
+			vk:        switchWindowMouseVK(button),
+			mods:      mods,
+			button:    button,
+			mouse:     true,
+			canonical: formatSwitchWindowMouse(button, mods),
+		}, true
+	}
+
+	key, err := ui.ParseKeyShortcut(raw)
+	if err != nil {
+		return switchWindowHotkey{}, false
+	}
+	if key.Key == ui.KeyBack || key.Key == ui.KeyForward {
+		button := 4
+		if key.Key == ui.KeyForward {
+			button = 5
+		}
+		return switchWindowHotkey{
+			vk:        switchWindowMouseVK(button),
+			mods:      key.Mods,
+			button:    button,
+			mouse:     true,
+			canonical: formatSwitchWindowMouse(button, key.Mods),
+		}, true
+	}
+	vk := switchWindowKeyVK(key.Key)
+	if vk == 0 {
+		return switchWindowHotkey{}, false
+	}
+	return switchWindowHotkey{key: key, vk: vk, mods: key.Mods, canonical: key.Accelerator()}, true
+}
+
+func normalizeSwitchWindowShortcut(raw, def string) string {
+	if raw == "" {
+		return ""
+	}
+	if hotkey, ok := parseSwitchWindowShortcut(raw); ok &&
+		(!hotkey.mouse || recordableSwitchWindowMouse(hotkey.button, hotkey.mods)) {
+		return hotkey.canonical
+	}
+	hotkey, _ := parseSwitchWindowShortcut(def)
+	return hotkey.canonical
+}
+
+func switchWindowShortcutFromKey(key ui.KeyShortcut) string {
+	if key.Key == ui.KeyBack || key.Key == ui.KeyForward {
+		button := 4
+		if key.Key == ui.KeyForward {
+			button = 5
+		}
+		return formatSwitchWindowMouse(button, key.Mods)
+	}
+	return key.Accelerator()
+}
+
+func displaySwitchWindowShortcut(raw string) string {
+	if hotkey, ok := parseSwitchWindowShortcut(raw); ok {
+		if hotkey.mouse {
+			return hotkey.canonical
+		}
+		return hotkey.key.String()
+	}
+	return raw
 }
 
 func defaultPlayerShortcut(index int) string {
@@ -238,6 +455,7 @@ func normalizeShortcuts(sp *ShortcutsPrefs, path string, log *slog.Logger) {
 	sp.Settings = fix(sp.Settings, defaultShortcutSettings)
 	sp.History = fix(sp.History, defaultShortcutHistory)
 	sp.Lock = fix(sp.Lock, defaultShortcutLock)
+	sp.SwitchWindow = normalizeSwitchWindowShortcut(sp.SwitchWindow, defaultSwitchWindowShortcut)
 	sp.UnlockMods = normalizeModifierCombo(sp.UnlockMods, defaultUnlockMods)
 	sp.CardFocusClick = normalizeMouseGesture(sp.CardFocusClick, defaultCardFocusClick)
 	sp.CardDetachClick = normalizeMouseGesture(sp.CardDetachClick, defaultCardDetachClick)
@@ -405,6 +623,7 @@ func (a *App) shortcutsAreDefault() bool {
 		shortcutSignalGet(a.shortcutSettings).Accelerator() != def.Settings ||
 		shortcutSignalGet(a.shortcutHistory).Accelerator() != def.History ||
 		shortcutSignalGet(a.shortcutLock).Accelerator() != def.Lock ||
+		shortcutStringGet(a.switchWindowShortcut) != def.SwitchWindow ||
 		shortcutStringGet(a.unlockMods) != def.UnlockMods ||
 		shortcutStringGet(a.cardFocusClick) != def.CardFocusClick ||
 		shortcutStringGet(a.cardDetachClick) != def.CardDetachClick {
@@ -434,6 +653,9 @@ func (a *App) resetShortcuts() {
 	}
 	if a.shortcutLock != nil {
 		a.shortcutLock.Set(shortcutFromConfig(def.Lock))
+	}
+	if a.switchWindowShortcut != nil {
+		a.switchWindowShortcut.Set(def.SwitchWindow)
 	}
 	if a.unlockMods != nil {
 		a.unlockMods.Set(def.UnlockMods)
@@ -510,22 +732,60 @@ func (a *App) validatePlayerShortcut(accountID uint64, k ui.KeyShortcut) error {
 	return a.validateShortcutAgainst("", accountID, k)
 }
 
+func (a *App) validateSwitchWindowShortcut(raw string) error {
+	hotkey, ok := parseSwitchWindowShortcut(raw)
+	if !ok || hotkey.canonical == "" {
+		return nil
+	}
+	for _, action := range a.shortcutActions() {
+		if switchWindowShortcutFromKey(shortcutSignalPeek(action.sig)) == hotkey.canonical {
+			return errors.New(locales.ShortcutConflict())
+		}
+	}
+	for _, sig := range a.playerShortcuts {
+		if sig != nil && switchWindowShortcutFromKey(sig.Peek()) == hotkey.canonical {
+			return errors.New(locales.ShortcutConflict())
+		}
+	}
+	for _, rawGesture := range []string{shortcutStringPeek(a.cardFocusClick), shortcutStringPeek(a.cardDetachClick)} {
+		if gesture, ok := parseMouseGesture(rawGesture); ok {
+			button := 1
+			if gesture.button == 2 {
+				button = 3
+			}
+			if formatSwitchWindowMouse(button, gesture.mods) == hotkey.canonical {
+				return errors.New(locales.ShortcutConflict())
+			}
+		}
+	}
+	return nil
+}
+
 func (a *App) validateCardFocusGesture(g mouseGesture) error {
-	if formatMouseGesture(g) == shortcutStringPeek(a.cardDetachClick) {
+	if formatMouseGesture(g) == shortcutStringPeek(a.cardDetachClick) ||
+		formatSwitchWindowMouse(mouseGestureButton(g), g.mods) == normalizeSwitchWindowShortcut(shortcutStringPeek(a.switchWindowShortcut), defaultSwitchWindowShortcut) {
 		return errors.New(locales.ShortcutConflict())
 	}
 	return nil
 }
 
 func (a *App) validateCardDetachGesture(g mouseGesture) error {
-	if formatMouseGesture(g) == shortcutStringPeek(a.cardFocusClick) {
+	if formatMouseGesture(g) == shortcutStringPeek(a.cardFocusClick) ||
+		formatSwitchWindowMouse(mouseGestureButton(g), g.mods) == normalizeSwitchWindowShortcut(shortcutStringPeek(a.switchWindowShortcut), defaultSwitchWindowShortcut) {
 		return errors.New(locales.ShortcutConflict())
 	}
 	return nil
 }
 
+func mouseGestureButton(g mouseGesture) int {
+	if g.button == 2 {
+		return 3
+	}
+	return 1
+}
+
 func (a *App) validateShortcutAgainst(ignoreID string, ignoreAccount uint64, k ui.KeyShortcut) error {
-	acc := k.Accelerator()
+	acc := switchWindowShortcutFromKey(k)
 	if acc == "" {
 		return nil
 	}
@@ -533,15 +793,19 @@ func (a *App) validateShortcutAgainst(ignoreID string, ignoreAccount uint64, k u
 		if other == ignoreID {
 			continue
 		}
-		if shortcutSignalPeek(a.shortcutSignal(other)).Accelerator() == acc {
+		if switchWindowShortcutFromKey(shortcutSignalPeek(a.shortcutSignal(other))) == acc {
 			return errors.New(locales.ShortcutConflict())
 		}
+	}
+	if a.switchWindowShortcut != nil && ignoreID != switchWindowID &&
+		normalizeSwitchWindowShortcut(a.switchWindowShortcut.Peek(), defaultSwitchWindowShortcut) == acc {
+		return errors.New(locales.ShortcutConflict())
 	}
 	for id, sig := range a.playerShortcuts {
 		if id == ignoreAccount || sig == nil {
 			continue
 		}
-		if sig.Peek().Accelerator() == acc {
+		if switchWindowShortcutFromKey(sig.Peek()) == acc {
 			return errors.New(locales.ShortcutConflict())
 		}
 	}
@@ -594,6 +858,8 @@ func (a *App) applyHotkeys() {
 			failures[id] = append(failures[id], acc)
 		}
 	}
+	a.switchWindowVK.Store(0)
+	a.switchWindowMods.Store(0)
 	if !a.hotkeysRecording {
 		for _, v := range players {
 			sig := a.playerShortcutSignal(v.EntityID)
@@ -621,6 +887,12 @@ func (a *App) applyHotkeys() {
 				fail(b.id, acc, err)
 			} else {
 				a.registeredHotkeys = append(a.registeredHotkeys, acc)
+			}
+		}
+		if a.switchWindowShortcut != nil {
+			if hotkey, ok := parseSwitchWindowShortcut(a.switchWindowShortcut.Peek()); ok && hotkey.vk != 0 {
+				a.switchWindowVK.Store(hotkey.vk)
+				a.switchWindowMods.Store(uint32(hotkey.mods))
 			}
 		}
 	}
@@ -662,23 +934,72 @@ func (a *App) setHotkeysRecording(recording bool) {
 	a.hotkeysRecording = recording
 	if recording {
 		a.unregisterHotkeys()
+		a.switchWindowVK.Store(0)
+		a.switchWindowMods.Store(0)
 	} else {
 		a.applyHotkeys()
 	}
 }
 
+func switchWindowModifiersHeld(mods ui.Modifiers) bool {
+	return mods == 0 || modifierComboHeld(mods)
+}
+
+// switchWindowTrigger fires on a press recorded since the previous poll or on
+// a rising edge. A physical press that starts and ends, or repeats, between
+// two polls still counts once; holding the input alone does not repeat it.
+func switchWindowTrigger(down, pressed, lastDown bool) bool {
+	return pressed || down && !lastDown
+}
+
+func (a *App) switchWindowInput() (down, pressed bool) {
+	vk := a.switchWindowVK.Load()
+	if vk == 0 {
+		return false, false
+	}
+	down, pressed = switchWindowKeyState(vk)
+	if (down || pressed) && !switchWindowModifiersHeld(ui.Modifiers(a.switchWindowMods.Load())) {
+		return false, false
+	}
+	return down, pressed
+}
+
 // pollHeldModifier watches the configured unlock and card-gesture modifiers
-// system-wide while the app runs. Locked windows are click-through and never
-// see the keys themselves.
+// and the mouse window-switch button system-wide while the app runs. Locked
+// windows are click-through and never see the keys themselves.
 func (a *App) pollHeldModifier() {
+	// GetAsyncKeyState's pressed-since-last-call bit is per calling thread.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	ticker := time.NewTicker(modifierPollInterval)
 	defer ticker.Stop()
+	switchTrigger := make(chan struct{}, 4)
+	go func() {
+		for {
+			select {
+			case <-a.ctx.Done():
+				return
+			case <-switchTrigger:
+				mygo.RunOnMain(a.switchGameWindows)
+			}
+		}
+	}()
 	lastUnlock, lastLayer := false, false
+	lastSwitch := false
 	for {
 		select {
 		case <-a.ctx.Done():
 			return
 		case <-ticker.C:
+			switchDown, switchPressed := a.switchWindowInput()
+			if switchWindowTrigger(switchDown, switchPressed, lastSwitch) {
+				select {
+				case switchTrigger <- struct{}{}:
+				default:
+				}
+			}
+			lastSwitch = switchDown
+
 			unlockHeld := modifierComboHeld(ui.Modifiers(a.unlockMask.Load()))
 			layerHeld := modifierComboHeld(ui.Modifiers(a.cardLayerFocusMask.Load())) ||
 				modifierComboHeld(ui.Modifiers(a.cardLayerDetachMask.Load()))

@@ -7,6 +7,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/hu-ja-ja/BitCraft_Monitor/internal/bitcraft"
 )
@@ -248,4 +249,138 @@ func entityMatches(raw string, id uint64) bool {
 		return n == id
 	}
 	return raw == strconv.FormatUint(id, 10)
+}
+
+// trackedGameWindows resolves visible game windows in account-list order.
+// Duplicate processes are omitted when more than one account maps to them.
+func trackedGameWindows(accounts []bitcraft.Account, views []bitcraft.AccountView, instances []previewInstance, candidates []gameWindowCandidate) []gameWindowCandidate {
+	onlineByID := make(map[uint64]bool, len(views))
+	onlineCount := 0
+	for _, v := range views {
+		onlineByID[v.EntityID] = v.Online
+		if v.Online {
+			onlineCount++
+		}
+	}
+	seenPID := make(map[uint32]bool, len(accounts))
+	out := make([]gameWindowCandidate, 0, len(accounts))
+	for _, acc := range accounts {
+		window, ok := pickGameWindow(acc, accounts, instances, candidates, onlineByID[acc.EntityID] && onlineCount == 1)
+		if !ok || seenPID[window.PID] {
+			continue
+		}
+		seenPID[window.PID] = true
+		out = append(out, window)
+	}
+	return out
+}
+
+func nextGameWindow(windows []gameWindowCandidate, activeHWND, lastHWND uintptr) (gameWindowCandidate, bool) {
+	if len(windows) == 0 {
+		return gameWindowCandidate{}, false
+	}
+	index := -1
+	for i, window := range windows {
+		if window.HWND == lastHWND && lastHWND != 0 {
+			index = i
+			break
+		}
+	}
+	if index < 0 {
+		for i, window := range windows {
+			if window.HWND == activeHWND && activeHWND != 0 {
+				index = i
+				break
+			}
+		}
+	}
+	if index < 0 {
+		return windows[0], true
+	}
+	return windows[(index+1)%len(windows)], true
+}
+
+func (a *App) switchGameWindows() {
+	active := foregroundGameWindow()
+	if active == 0 || a.hub == nil {
+		return
+	}
+	a.switchGameWindowsFrom(active, a.hub.Accounts(), a.snap.Peek().Accounts, loadPreviewInstances(), enumerateGameWindows(), func(target gameWindowCandidate) bool {
+		if shouldReleaseMiddleBeforeSwitch(target.HWND, active, a.switchWindowVK.Load()) &&
+			releaseMiddleMouseButton() {
+			time.Sleep(5 * time.Millisecond)
+		}
+		return activateGameWindow(target)
+	})
+}
+
+func shouldReleaseMiddleBeforeSwitch(targetHWND, activeHWND uintptr, switchVK uint32) bool {
+	return targetHWND != activeHWND && switchVK != 0 && switchVK != switchWindowMouseVK(3)
+}
+
+// activationHooks lets tests drive the foreground sequence without Win32.
+type activationHooks struct {
+	foreground     func() uintptr
+	threadOf       func(uintptr) uint32
+	currentThread  func() uint32
+	raise          func(uintptr)
+	setForeground  func(uintptr)
+	nudge          func()
+	waitForeground func(uintptr) bool
+	attach         func(current, thread uint32) bool
+	detach         func(current, thread uint32)
+}
+
+// activateWithHooks raises hwnd asynchronously, nudges the foreground lock
+// with an Alt tap, and attaches only to the old foreground thread as a last
+// resort. It never attaches to hwnd's own thread.
+func activateWithHooks(hwnd uintptr, h activationHooks) bool {
+	h.raise(hwnd)
+	h.setForeground(hwnd)
+	if h.foreground() == hwnd {
+		return true
+	}
+	h.nudge()
+	h.setForeground(hwnd)
+	if h.waitForeground(hwnd) {
+		return true
+	}
+	foreground := h.foreground()
+	if foreground == hwnd {
+		return true
+	}
+	current := h.currentThread()
+	thread := h.threadOf(foreground)
+	attached := thread != 0 && thread != current && h.attach(current, thread)
+	h.raise(hwnd)
+	h.setForeground(hwnd)
+	ok := h.waitForeground(hwnd)
+	if attached {
+		h.detach(current, thread)
+	}
+	return ok
+}
+
+// switchGameWindowsFrom advances the switch cursor and activates the next
+// tracked window. It does nothing unless a BitCraft window is in front.
+func (a *App) switchGameWindowsFrom(active uintptr, accounts []bitcraft.Account, views []bitcraft.AccountView, instances []previewInstance, candidates []gameWindowCandidate, activate func(gameWindowCandidate) bool) {
+	if active == 0 {
+		return
+	}
+	ordered := trackedGameWindows(accounts, views, instances, candidates)
+	target, ok := nextGameWindow(ordered, active, a.lastSwitchedGameHWND)
+	if !ok {
+		return
+	}
+	a.lastSwitchedGameHWND = target.HWND
+	start := time.Now()
+	if activate(target) {
+		if a.log != nil {
+			a.log.Info("switched game window", "pid", target.PID, "owner", target.Owner, "sandbox", target.Sandbox, "ms", time.Since(start).Milliseconds())
+		}
+		return
+	}
+	if a.log != nil {
+		a.log.Warn("game window switch failed", "pid", target.PID, "owner", target.Owner, "sandbox", target.Sandbox, "ms", time.Since(start).Milliseconds())
+	}
 }

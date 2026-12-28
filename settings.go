@@ -63,6 +63,7 @@ type shortcutsPrefs struct {
 	unlockMods      string
 	cardFocusClick  string
 	cardDetachClick string
+	switchWindow    string
 }
 
 // settingsAccount is the subset of an account a Settings row displays.
@@ -170,6 +171,7 @@ func (a *App) settingsView() {
 				unlockMods:      shortcutStringGet(a.unlockMods),
 				cardFocusClick:  shortcutStringGet(a.cardFocusClick),
 				cardDetachClick: shortcutStringGet(a.cardDetachClick),
+				switchWindow:    shortcutStringGet(a.switchWindowShortcut),
 			},
 		}
 	}, func(p, prev prefs) {
@@ -777,16 +779,77 @@ func windowKeyHelp(anchor ui.Element) {
 			ui.Text(locales.WindowKeyHelpIntro()).Style(mutedStyle)
 			ui.Box().Style(separatorStyle)
 			ui.Text(locales.WindowKeyHelpExamples()).Style(groupTitleStyle)
-			windowKeyHelpExample(locales.WindowKeyHelpDirect(), "Owner")
-			windowKeyHelpExample(locales.WindowKeyHelpPreview(), "bitcraft1")
-			windowKeyHelpExample(locales.WindowKeyHelpSandbox(), "MyBox")
+			settingHelpExample(locales.WindowKeyHelpDirect(), "Owner")
+			settingHelpExample(locales.WindowKeyHelpPreview(), "bitcraft1")
+			settingHelpExample(locales.WindowKeyHelpSandbox(), "MyBox")
 			ui.Box().Style(separatorStyle)
 			ui.Text(locales.WindowKeyHelpFooter()).Style(mutedStyle)
 		})
 	})
 }
 
-func windowKeyHelpExample(label, value string) {
+func switchWindowHelp(anchor ui.Element) {
+	ui.TooltipBase(anchor, locales.ShortcutWindowSwitchHint(), func(tip ui.Element) {
+		tip.Style(
+			s.Width(300), s.Padding(12), s.Gap(8), s.Radius(0),
+			s.Background(cPanel), s.BorderWidth(1), s.BorderColor(cBorder),
+			s.Font(fontUI), s.FontSize(11), s.TextColor(cText),
+			s.Shadow(s.BoxShadow{Y: 4, Blur: 16, Color: s.RGBA(0, 0, 0, 0.45)}),
+		).Children(func() {
+			ui.Text(locales.ShortcutWindowSwitch()).Style(s.FontSize(11), s.FontWeight(s.Bold))
+			ui.Text(locales.ShortcutWindowSwitchHelpIntro()).Style(mutedStyle)
+			ui.Box().Style(separatorStyle)
+			ui.Text(locales.ShortcutWindowSwitchHelpBehavior()).Style(groupTitleStyle)
+			switchWindowCycleDiagram()
+			ui.Text(locales.ShortcutWindowSwitchHelpOrder()).Style(mutedStyle)
+			ui.Text(locales.ShortcutWindowSwitchHelpAdvance()).Style(mutedStyle)
+			ui.Text(locales.ShortcutWindowSwitchHelpHold()).Style(mutedStyle)
+			ui.Box().Style(separatorStyle)
+			ui.Text(locales.ShortcutWindowSwitchHelpFooter()).Style(mutedStyle)
+		})
+	})
+}
+
+// switchWindowCycleDiagram draws three game windows in switch order, with
+// the last one looping back to the first.
+func switchWindowCycleDiagram() ui.Element {
+	const (
+		boxW   float32 = 56
+		boxH   float32 = 28
+		gap    float32 = 30
+		height float32 = 54
+	)
+	el := ui.Box().Style(s.Width(s.Fill), s.Height(height)).Label("1 → 2 → 3 → 1")
+	el.Draw(func(p *ui.Painter, r ui.Rect) {
+		x0 := r.X + (r.W-(boxW*3+gap*2))/2
+		y0 := r.Y + 2
+		labelStyle := s.Of(s.Font(fontMono), s.FontSize(11), s.FontWeight(s.Bold), s.TextColor(cText))
+		for i := 0; i < 3; i++ {
+			x := x0 + float32(i)*(boxW+gap)
+			p.Fill(ui.Rect{X: x, Y: y0, W: boxW, H: boxH}, cBorder, 0)
+			p.Fill(ui.Rect{X: x + 1, Y: y0 + 1, W: boxW - 2, H: boxH - 2}, cChip, 0)
+			label := p.ShapeText(strconv.Itoa(i+1), labelStyle, 0)
+			p.Text(label, x+(boxW-label.Width)/2, y0+(boxH-label.Height)/2, cText)
+		}
+		midY := y0 + boxH/2
+		for i := 0; i < 2; i++ {
+			from := x0 + float32(i)*(boxW+gap) + boxW + 5
+			to := x0 + float32(i+1)*(boxW+gap) - 5
+			p.StrokePolyline([][2]float32{{from, midY}, {to, midY}}, 1.2, cMuted)
+			p.StrokePolyline([][2]float32{{to - 6, midY - 4}, {to, midY}, {to - 6, midY + 4}}, 1.2, cMuted)
+		}
+		cx1 := x0 + boxW/2
+		cx3 := x0 + 2*(boxW+gap) + boxW/2
+		bottom := y0 + boxH
+		wrapY := bottom + 18
+		endY := bottom + 3
+		p.StrokePolyline([][2]float32{{cx3, bottom}, {cx3, wrapY}, {cx1, wrapY}, {cx1, endY}}, 1.2, cMuted)
+		p.StrokePolyline([][2]float32{{cx1 - 4, endY + 6}, {cx1, endY}, {cx1 + 4, endY + 6}}, 1.2, cMuted)
+	})
+	return el
+}
+
+func settingHelpExample(label, value string) {
 	ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
 		ui.Text(label).Style(mutedStyle, s.Grow(1), s.NoWrap(true))
 		ui.Text(value).Style(
@@ -1013,6 +1076,7 @@ func (a *App) shortcutsTab(accounts *ui.Signal[[]settingsAccount]) {
 			a.shortcutSettingRow(shortcutSettingsID, locales.ShortcutSettings(), a.shortcutSettings)
 			a.shortcutSettingRow(shortcutHistoryID, locales.ShortcutHistory(), a.shortcutHistory)
 			a.shortcutSettingRow(shortcutLockID, locales.ShortcutLock(), a.shortcutLock)
+			a.switchWindowShortcutSettingRow()
 		})
 
 		settingsGroup(locales.OverlayGestureSection(), func() {
@@ -1047,6 +1111,27 @@ func (a *App) mouseShortcutSettingRow(id, label string, sig *ui.Signal[string], 
 			func(stop func()) { a.beginShortcutRecording(id, stop) },
 			func() { a.endShortcutRecording(id) },
 			nil,
+		).Style(s.Width(settingsControlWidth), s.NoShrink(true))
+	})
+}
+
+func (a *App) switchWindowShortcutSettingRow() {
+	label := locales.ShortcutWindowSwitch()
+	ui.Row().Style(settingRowStyle).Children(func() {
+		help := ui.Row().Style(s.Grow(1), s.Gap(4), s.Align(s.Center))
+		help.Children(func() {
+			ui.Text(label).Style(s.NoWrap(true))
+			ui.Icon(iconInfo).Style(s.Width(11), s.Height(11), s.TextColor(cFaint))
+		})
+		switchWindowHelp(help)
+		squareSwitchWindowShortcutRecorder(a.switchWindowShortcut, label, locales.ShortcutRecordPlaceholder(),
+			a.validateSwitchWindowShortcut,
+			func(stop func()) { a.beginShortcutRecording(switchWindowID, stop) },
+			func() { a.endShortcutRecording(switchWindowID) },
+			func() {
+				a.applyHotkeys()
+				a.persistPrefsSoon()
+			},
 		).Style(s.Width(settingsControlWidth), s.NoShrink(true))
 	})
 }

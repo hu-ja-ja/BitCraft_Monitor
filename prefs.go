@@ -74,6 +74,7 @@ func (a *App) persistPrefs() {
 			UnlockMods:      shortcutStringPeek(a.unlockMods),
 			CardFocusClick:  shortcutStringPeek(a.cardFocusClick),
 			CardDetachClick: shortcutStringPeek(a.cardDetachClick),
+			SwitchWindow:    shortcutStringPeek(a.switchWindowShortcut),
 			Players:         players,
 		}
 		c.Locale = a.locale.Peek()
@@ -137,6 +138,9 @@ func (a *App) applyPrefs(p, prev prefs) {
 				a.cardDetachClick.Set(p.shortcuts.cardDetachClick)
 			}
 			a.cardLayerDetachMask.Store(uint32(cardLayerGestureMods(p.shortcuts.cardDetachClick)))
+		}
+		if p.shortcuts.switchWindow != prev.shortcuts.switchWindow && a.switchWindowShortcut != nil {
+			a.switchWindowShortcut.Set(p.shortcuts.switchWindow)
 		}
 		a.applyHotkeys()
 	}

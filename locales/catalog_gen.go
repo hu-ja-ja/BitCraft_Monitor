@@ -3802,6 +3802,114 @@ func (msgs Messages) ShortcutLock() string {
 	return Catalog.Format(msgs.locale, "shortcutLock", nil)
 }
 
+// ShortcutWindowSwitch says "Switch BitCraft window"
+// in the language the app shows.
+func ShortcutWindowSwitch() string {
+	return Catalog.Say("shortcutWindowSwitch", nil)
+}
+
+// ShortcutWindowSwitch says "Switch BitCraft window"
+// in the language of msgs.
+func (msgs Messages) ShortcutWindowSwitch() string {
+	return Catalog.Format(msgs.locale, "shortcutWindowSwitch", nil)
+}
+
+// ShortcutWindowSwitchHint says "Cycles through tracked accounts' game windows in account order while BitCraft is in the foreground.\nEach press advanc…"
+// in the language the app shows.
+func ShortcutWindowSwitchHint() string {
+	return Catalog.Say("shortcutWindowSwitchHint", nil)
+}
+
+// ShortcutWindowSwitchHint says "Cycles through tracked accounts' game windows in account order while BitCraft is in the foreground.\nEach press advanc…"
+// in the language of msgs.
+func (msgs Messages) ShortcutWindowSwitchHint() string {
+	return Catalog.Format(msgs.locale, "shortcutWindowSwitchHint", nil)
+}
+
+// ShortcutWindowSwitchHelpIntro says "Cycles through the game windows of tracked accounts in account order while BitCraft is in the foreground."
+// in the language the app shows.
+func ShortcutWindowSwitchHelpIntro() string {
+	return Catalog.Say("shortcutWindowSwitchHelpIntro", nil)
+}
+
+// ShortcutWindowSwitchHelpIntro says "Cycles through the game windows of tracked accounts in account order while BitCraft is in the foreground."
+// in the language of msgs.
+func (msgs Messages) ShortcutWindowSwitchHelpIntro() string {
+	return Catalog.Format(msgs.locale, "shortcutWindowSwitchHelpIntro", nil)
+}
+
+// ShortcutWindowSwitchHelpBehavior says "How switching works"
+// in the language the app shows.
+func ShortcutWindowSwitchHelpBehavior() string {
+	return Catalog.Say("shortcutWindowSwitchHelpBehavior", nil)
+}
+
+// ShortcutWindowSwitchHelpBehavior says "How switching works"
+// in the language of msgs.
+func (msgs Messages) ShortcutWindowSwitchHelpBehavior() string {
+	return Catalog.Format(msgs.locale, "shortcutWindowSwitchHelpBehavior", nil)
+}
+
+// ShortcutWindowSwitchHelpOrder says "Only game windows of tracked accounts are included, in account order."
+// in the language the app shows.
+func ShortcutWindowSwitchHelpOrder() string {
+	return Catalog.Say("shortcutWindowSwitchHelpOrder", nil)
+}
+
+// ShortcutWindowSwitchHelpOrder says "Only game windows of tracked accounts are included, in account order."
+// in the language of msgs.
+func (msgs Messages) ShortcutWindowSwitchHelpOrder() string {
+	return Catalog.Format(msgs.locale, "shortcutWindowSwitchHelpOrder", nil)
+}
+
+// ShortcutWindowSwitchHelpAdvance says "Each press advances to the window after the last one switched to, wrapping from the last back to the first."
+// in the language the app shows.
+func ShortcutWindowSwitchHelpAdvance() string {
+	return Catalog.Say("shortcutWindowSwitchHelpAdvance", nil)
+}
+
+// ShortcutWindowSwitchHelpAdvance says "Each press advances to the window after the last one switched to, wrapping from the last back to the first."
+// in the language of msgs.
+func (msgs Messages) ShortcutWindowSwitchHelpAdvance() string {
+	return Catalog.Format(msgs.locale, "shortcutWindowSwitchHelpAdvance", nil)
+}
+
+// ShortcutWindowSwitchHelpHold says "It triggers once per press and does not repeat while held."
+// in the language the app shows.
+func ShortcutWindowSwitchHelpHold() string {
+	return Catalog.Say("shortcutWindowSwitchHelpHold", nil)
+}
+
+// ShortcutWindowSwitchHelpHold says "It triggers once per press and does not repeat while held."
+// in the language of msgs.
+func (msgs Messages) ShortcutWindowSwitchHelpHold() string {
+	return Catalog.Format(msgs.locale, "shortcutWindowSwitchHelpHold", nil)
+}
+
+// ShortcutWindowSwitchHelpFooter says "It does nothing while BitCraft is not in the foreground. Left, right, and middle buttons need a modifier. Clear the f…"
+// in the language the app shows.
+func ShortcutWindowSwitchHelpFooter() string {
+	return Catalog.Say("shortcutWindowSwitchHelpFooter", nil)
+}
+
+// ShortcutWindowSwitchHelpFooter says "It does nothing while BitCraft is not in the foreground. Left, right, and middle buttons need a modifier. Clear the f…"
+// in the language of msgs.
+func (msgs Messages) ShortcutWindowSwitchHelpFooter() string {
+	return Catalog.Format(msgs.locale, "shortcutWindowSwitchHelpFooter", nil)
+}
+
+// ShortcutWindowSwitchPrompt says "Press a key or mouse button"
+// in the language the app shows.
+func ShortcutWindowSwitchPrompt() string {
+	return Catalog.Say("shortcutWindowSwitchPrompt", nil)
+}
+
+// ShortcutWindowSwitchPrompt says "Press a key or mouse button"
+// in the language of msgs.
+func (msgs Messages) ShortcutWindowSwitchPrompt() string {
+	return Catalog.Format(msgs.locale, "shortcutWindowSwitchPrompt", nil)
+}
+
 // ShortcutConflict says "Already used by another shortcut"
 // in the language the app shows.
 func ShortcutConflict() string {

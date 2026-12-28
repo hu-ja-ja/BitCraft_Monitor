@@ -532,6 +532,22 @@ which pause registration while recording. Choosing None or clearing a field
 disables that shortcut or gesture. A failed registration is reported under the
 affected action rather than retried.
 
+A separate window-switch shortcut cycles through the game windows of tracked
+accounts in account order while a BitCraft window is in the foreground. It
+remembers the last window it switched to and advances from there, falling back
+to the active window and then to the first; with no foreground BitCraft window
+it does nothing. The shortcut may be a keyboard accelerator or a mouse button (including the
+side buttons). Both are polled system-wide from the unlock modifier's timer,
+so a keyboard shortcut is not intercepted outside BitCraft, and each press
+triggers once without repeating while held. Mouse buttons left, right, and
+middle require a modifier, while the side buttons may be used alone; Mouse4
+and Mouse5 also match the keyboard's browser back and forward keys, which
+MyGo reports as the same key events. A held middle mouse button is released
+with a synthetic middle-up before activation, so the next window does not
+inherit a camera-drag press from focus sync. Its input, like the other
+shortcuts, is stored in `config.json` and recorded in the Shortcuts tab;
+recording clears the armed input until it ends.
+
 The history and passive-craft windows restore their height through their
 `StateKey` and resize only from a bottom knob that is hidden while locked. Each
 account's passive-craft window opens from the card's list button, follows the
@@ -711,9 +727,16 @@ activation, the HWND's current PID and executable are checked again so a
 recycled handle cannot focus an unrelated process. If focus is disabled, no
 unique window is found, or activation fails, the overlay is shown instead.
 
-The activation code ports bitcraft-preview's foreground-window handling:
-thread-input attachment, `SetForegroundWindow`, and a topmost-toggle/Alt-key
-fallback. It changes window focus only; it does not issue gameplay actions.
+Activation raises the target asynchronously with `SetWindowPos`, so it does
+not wait on the game's message loop or cover the always-on-top overlay. It
+then calls `SetForegroundWindow`, using an Alt-key nudge when Windows refuses.
+As a last resort it attaches only to the old foreground thread and never to
+the target or calls `SetFocus`, which would leave mouse capture on the old
+window. It changes window focus only; it does not issue gameplay actions.
+Window switching uses the same matching ladder to resolve each tracked
+account's window in account order, deduplicates windows by process, and skips
+accounts without a match. It activates the next window through the same
+activation path.
 
 ### Static Data and Deferred Work
 
@@ -734,7 +757,7 @@ All paths are per-user. Config and logs use `%APPDATA%`; regenerable caches use
 
 | Path | Contents | Lifetime and protection |
 | --- | --- | --- |
-| `%APPDATA%\BitCraft Monitor\config.json` | Tracked accounts and order, regions and window keys, detached player-card accounts, active and disabled per-account notification/display preferences, shared silence filters, panel and history preferences, global shortcut accelerators, UI and game locales. | `config.go` serializes access, clamps values, applies one-time version migrations, and writes a temp file plus rename with three attempts. An unreadable JSON file is renamed to `.bak` before defaults are used. |
+| `%APPDATA%\BitCraft Monitor\config.json` | Tracked accounts and order, regions and window keys, detached player-card accounts, active and disabled per-account notification/display preferences, shared silence filters, panel and history preferences, global and window-switch shortcut inputs, UI and game locales. | `config.go` serializes access, clamps values, applies one-time version migrations, and writes a temp file plus rename with three attempts. An unreadable JSON file is renamed to `.bak` before defaults are used. |
 | `%APPDATA%\BitCraft Monitor\logs\monitor.log` | Text `slog` output: lifecycle, relay diagnostics, notification and window-focus events, paths and account/window metadata. | Append-only application log; debug level via `BITCRAFT_DEBUG`. Not uploaded by the app. |
 | `%LOCALAPPDATA%\BitCraft Monitor\static.json` | Canonical parsed game descriptors and per-part versions, signatures, and fetch times. | Regenerable. Temp file plus rename; seven-day/schema/version staleness rules. |
 | `%LOCALAPPDATA%\BitCraft Monitor\schema_<db>.json` | SATS-JSON used to decode one relay database. | Regenerable. Six-hour freshness; stale fallback on fetch failure; deleted on decode failure. |
@@ -964,7 +987,7 @@ Links are relative to the repository root.
 | Windows toast registration, COM activation, XML | [notify_windows.go](notify_windows.go), [shortcut_windows.go](shortcut_windows.go) |
 | Notification history | [history.go](history.go) |
 | Spawn, buff, and placeable filters | [spawn_filter.go](spawn_filter.go), [buff_filter.go](buff_filter.go), [placeable_filter.go](placeable_filter.go), [filter_window.go](filter_window.go) |
-| Game-window matching and activation | [windowfocus.go](windowfocus.go), [windowfocus_windows.go](windowfocus_windows.go), [windowfocus_other.go](windowfocus_other.go) |
+| Game-window matching, activation, and window switching | [windowfocus.go](windowfocus.go), [windowfocus_windows.go](windowfocus_windows.go), [windowfocus_other.go](windowfocus_other.go) |
 | Embedded resources, app version, licenses | [embed.go](embed.go), [icons.go](icons.go), [licenses.go](licenses.go), [resources](resources/), [licenses](licenses/) |
 | Go native facade and UI types | [facade.go](internal/bitcraft/facade.go), [snapshot.go](internal/bitcraft/snapshot.go), [events.go](internal/bitcraft/events.go), [guard.go](internal/bitcraft/guard.go) |
 | Go static catalog and classification | [static.go](internal/bitcraft/static.go), [static_localize.go](internal/bitcraft/static_localize.go), [buffs.go](internal/bitcraft/buffs.go), [placeables.go](internal/bitcraft/placeables.go), [spawns.go](internal/bitcraft/spawns.go) |

@@ -7,6 +7,7 @@ import (
 	"runtime"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"golang.org/x/sys/windows"
@@ -19,9 +20,7 @@ var (
 	procIsWindow             = user32.NewProc("IsWindow")
 	procIsIconic             = user32.NewProc("IsIconic")
 	procShowWindowAsync      = user32.NewProc("ShowWindowAsync")
-	procBringWindowToTop     = user32.NewProc("BringWindowToTop")
 	procSetForegroundWindow  = user32.NewProc("SetForegroundWindow")
-	procSetFocus             = user32.NewProc("SetFocus")
 	procAttachThreadInput    = user32.NewProc("AttachThreadInput")
 	procSetWindowPos         = user32.NewProc("SetWindowPos")
 	procKeybdEvent           = user32.NewProc("keybd_event")
@@ -71,6 +70,21 @@ func enumerateGameWindows() []gameWindowCandidate {
 	})
 	_ = windows.EnumWindows(cb, nil)
 	return out
+}
+
+// foregroundGameWindow returns the active BitCraft window, or zero when
+// another application is in the foreground.
+func foregroundGameWindow() uintptr {
+	hwnd := windows.GetForegroundWindow()
+	if hwnd == 0 {
+		return 0
+	}
+	var pid uint32
+	windows.GetWindowThreadProcessId(hwnd, &pid)
+	if pid == 0 || !processIsBitCraft(pid) {
+		return 0
+	}
+	return uintptr(hwnd)
 }
 
 func processIsBitCraft(pid uint32) bool {
@@ -145,11 +159,12 @@ func windowTitle(h windows.HWND) string {
 }
 
 // activateGameWindow brings the candidate's window to the foreground.
-// This ports bitcraft-preview's activation: attach to the foreground and
-// target threads so SetForegroundWindow is allowed, with a
-// topmost-toggle plus Alt-key nudge as fallback when Windows still
-// refuses. The window is re-checked against the candidate's PID first,
-// so a handle recycled since enumeration is never activated.
+// It raises the window asynchronously and nudges the foreground lock with an
+// Alt key press, so it does not block on the target game's message loop or
+// cover the always-on-top overlay. If that fails it retries while attached
+// only to the old foreground thread, never to the target. The window is
+// re-checked against the candidate's PID first, so a handle recycled since
+// enumeration is never activated.
 func activateGameWindow(target gameWindowCandidate) bool {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -175,56 +190,49 @@ func activateGameWindow(target gameWindowCandidate) bool {
 	} else {
 		procShowWindowAsync.Call(hwnd, swShow)
 	}
-	if attachAndFocus(hwnd) {
-		return true
-	}
-	forceForeground(hwnd)
-	return windows.GetForegroundWindow() == windows.HWND(hwnd)
+	return activateWithHooks(hwnd, activationHooks{
+		foreground:     func() uintptr { return uintptr(windows.GetForegroundWindow()) },
+		threadOf:       func(h uintptr) uint32 { t, _ := windows.GetWindowThreadProcessId(windows.HWND(h), nil); return t },
+		currentThread:  windows.GetCurrentThreadId,
+		raise:          raiseWindowAsync,
+		setForeground:  func(h uintptr) { procSetForegroundWindow.Call(h) },
+		nudge:          nudgeForeground,
+		waitForeground: waitForeground,
+		attach: func(current, thread uint32) bool {
+			r, _, _ := procAttachThreadInput.Call(uintptr(current), uintptr(thread), 1)
+			return r != 0
+		},
+		detach: func(current, thread uint32) {
+			procAttachThreadInput.Call(uintptr(current), uintptr(thread), 0)
+		},
+	})
 }
 
-func attachAndFocus(target uintptr) bool {
-	foreground := windows.GetForegroundWindow()
-	if uintptr(foreground) == target {
-		return true
-	}
-	targetThread, _ := windows.GetWindowThreadProcessId(windows.HWND(target), nil)
-	foregroundThread, _ := windows.GetWindowThreadProcessId(foreground, nil)
-	current := windows.GetCurrentThreadId()
-
-	detach := func(thread uint32) {
-		procAttachThreadInput.Call(uintptr(current), uintptr(thread), 0)
-	}
-	if foregroundThread != 0 && foregroundThread != current {
-		if r, _, _ := procAttachThreadInput.Call(uintptr(current), uintptr(foregroundThread), 1); r != 0 {
-			defer detach(foregroundThread)
-		}
-	}
-	if targetThread != 0 && targetThread != current {
-		if r, _, _ := procAttachThreadInput.Call(uintptr(current), uintptr(targetThread), 1); r != 0 {
-			defer detach(targetThread)
-		}
-	}
-	// SetForegroundWindow raises the window; BringWindowToTop would also wait
-	// on the unfocused game's message loop, adding hundreds of milliseconds.
-	procSetForegroundWindow.Call(target)
-	procSetFocus.Call(target)
-	return windows.GetForegroundWindow() == windows.HWND(target)
-}
-
-func forceForeground(target uintptr) {
+func raiseWindowAsync(target uintptr) {
 	const (
-		hwndTopMost    = ^uintptr(0) // -1
-		hwndNotTopMost = ^uintptr(1) // -2
-		swpNoSize      = 0x0001
-		swpNoMove      = 0x0002
-		swpNoActivate  = 0x0010
+		swpNoSize         = 0x0001
+		swpNoMove         = 0x0002
+		swpShowWindow     = 0x0040
+		swpAsyncWindowPos = 0x4000
+	)
+	procSetWindowPos.Call(target, 0, 0, 0, 0, 0, swpNoMove|swpNoSize|swpShowWindow|swpAsyncWindowPos)
+}
+
+func nudgeForeground() {
+	const (
 		vkMenu         = 0x12
 		keyEventFKeyUp = 0x0002
 	)
-	procSetWindowPos.Call(target, hwndTopMost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate)
-	procSetWindowPos.Call(target, hwndNotTopMost, 0, 0, 0, 0, swpNoMove|swpNoSize|swpNoActivate)
 	procKeybdEvent.Call(vkMenu, 0, 0, 0)
 	procKeybdEvent.Call(vkMenu, 0, keyEventFKeyUp, 0)
-	procBringWindowToTop.Call(target)
-	procSetForegroundWindow.Call(target)
+}
+
+func waitForeground(target uintptr) bool {
+	for i := 0; i < 20; i++ {
+		if windows.GetForegroundWindow() == windows.HWND(target) {
+			return true
+		}
+		time.Sleep(time.Millisecond)
+	}
+	return windows.GetForegroundWindow() == windows.HWND(target)
 }

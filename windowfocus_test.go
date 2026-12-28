@@ -145,3 +145,176 @@ func TestLoadPreviewInstancesFrom(t *testing.T) {
 		t.Fatalf("missing file = %v, want nil", got)
 	}
 }
+
+func TestTrackedGameWindowsAccountOrderAndDedup(t *testing.T) {
+	a := bitcraft.Account{EntityID: 1, Username: "Alice", WindowKey: "owner"}
+	b := bitcraft.Account{EntityID: 2, Username: "Bob", WindowKey: "sandbox1"}
+	c := bitcraft.Account{EntityID: 3, Username: "Cara", WindowKey: "missing"}
+	d := bitcraft.Account{EntityID: 4, Username: "Dan", WindowKey: "owner"}
+	views := []bitcraft.AccountView{
+		{EntityID: 1, Online: true},
+		{EntityID: 2, Online: true},
+		{EntityID: 3, Online: false},
+		{EntityID: 4, Online: false},
+	}
+	windows := []gameWindowCandidate{
+		cand(20, 2, "sandbox1", ""),
+		cand(10, 1, "owner", ""),
+	}
+
+	got := trackedGameWindows([]bitcraft.Account{b, c, a, d}, views, nil, windows)
+	if len(got) != 2 || got[0].HWND != 20 || got[1].HWND != 10 {
+		t.Fatalf("trackedGameWindows = %+v, want Bob's window then Alice's deduped", got)
+	}
+	if got := trackedGameWindows(nil, views, nil, windows); len(got) != 0 {
+		t.Fatalf("trackedGameWindows without accounts = %+v, want empty", got)
+	}
+}
+
+func TestActivateWithHooks(t *testing.T) {
+	const target uintptr = 20
+	t.Run("nudge succeeds after refused foreground", func(t *testing.T) {
+		foreground := uintptr(10)
+		raises, nudges, sets := 0, 0, 0
+		ok := activateWithHooks(target, activationHooks{
+			foreground:    func() uintptr { return foreground },
+			threadOf:      func(uintptr) uint32 { return 111 },
+			currentThread: func() uint32 { return 9 },
+			raise:         func(uintptr) { raises++ },
+			setForeground: func(uintptr) {
+				sets++
+				if sets == 2 {
+					foreground = target
+				}
+			},
+			nudge:          func() { nudges++ },
+			waitForeground: func(h uintptr) bool { return foreground == h },
+			attach:         func(uint32, uint32) bool { t.Fatal("attach called on fast path"); return false },
+			detach:         func(uint32, uint32) { t.Fatal("detach called on fast path") },
+		})
+		if !ok || raises != 1 || nudges != 1 || sets != 2 {
+			t.Fatalf("activate = %v, raises=%d nudges=%d sets=%d", ok, raises, nudges, sets)
+		}
+	})
+
+	t.Run("fallback attaches old foreground only", func(t *testing.T) {
+		foreground := uintptr(10)
+		sets := 0
+		var attachedTo, detachedTo uint32
+		ok := activateWithHooks(target, activationHooks{
+			foreground:    func() uintptr { return foreground },
+			threadOf:      func(h uintptr) uint32 { return map[uintptr]uint32{10: 111, target: 222}[h] },
+			currentThread: func() uint32 { return 9 },
+			raise:         func(uintptr) {},
+			setForeground: func(uintptr) {
+				sets++
+				if sets == 3 {
+					foreground = target
+				}
+			},
+			nudge:          func() {},
+			waitForeground: func(h uintptr) bool { return foreground == h },
+			attach:         func(_, thread uint32) bool { attachedTo = thread; return true },
+			detach:         func(_, thread uint32) { detachedTo = thread },
+		})
+		if !ok || sets != 3 || attachedTo != 111 || detachedTo != 111 {
+			t.Fatalf("activate = %v sets=%d attach=%d detach=%d, want target through old thread 111", ok, sets, attachedTo, detachedTo)
+		}
+	})
+
+	t.Run("target foreground during wait skips attach", func(t *testing.T) {
+		reads, attached := 0, false
+		ok := activateWithHooks(target, activationHooks{
+			foreground: func() uintptr {
+				reads++
+				if reads >= 2 {
+					return target
+				}
+				return 10
+			},
+			threadOf:       func(uintptr) uint32 { return 222 },
+			currentThread:  func() uint32 { return 9 },
+			raise:          func(uintptr) {},
+			setForeground:  func(uintptr) {},
+			nudge:          func() {},
+			waitForeground: func(uintptr) bool { return false },
+			attach:         func(uint32, uint32) bool { attached = true; return true },
+			detach:         func(uint32, uint32) {},
+		})
+		if !ok || attached {
+			t.Fatalf("activate = %v attached=%v, want true without attaching to target", ok, attached)
+		}
+	})
+}
+
+func TestShouldReleaseMiddleBeforeSwitch(t *testing.T) {
+	if !shouldReleaseMiddleBeforeSwitch(20, 10, uint32('W')) ||
+		!shouldReleaseMiddleBeforeSwitch(20, 10, switchWindowMouseVK(5)) {
+		t.Fatal("keyboard/Mouse5 switch should release a held middle button")
+	}
+	if shouldReleaseMiddleBeforeSwitch(20, 10, switchWindowMouseVK(3)) {
+		t.Fatal("middle-button switch should not release its own input")
+	}
+	if shouldReleaseMiddleBeforeSwitch(20, 10, 0) {
+		t.Fatal("disabled switch should not release middle button")
+	}
+	if shouldReleaseMiddleBeforeSwitch(10, 10, uint32('W')) {
+		t.Fatal("same-window switch should not release middle button")
+	}
+}
+
+func TestSwitchGameWindowsFrom(t *testing.T) {
+	a := &App{}
+	alice := bitcraft.Account{EntityID: 1, Username: "Alice", WindowKey: "owner"}
+	bob := bitcraft.Account{EntityID: 2, Username: "Bob", WindowKey: "sandbox1"}
+	accounts := []bitcraft.Account{alice, bob}
+	views := []bitcraft.AccountView{{EntityID: 1, Online: true}, {EntityID: 2, Online: true}}
+	candidates := []gameWindowCandidate{cand(10, 1, "owner", ""), cand(20, 2, "sandbox1", "")}
+	var activated []uintptr
+	activate := func(c gameWindowCandidate) bool {
+		activated = append(activated, c.HWND)
+		return true
+	}
+
+	a.switchGameWindowsFrom(0, accounts, views, nil, candidates, activate)
+	if len(activated) != 0 || a.lastSwitchedGameHWND != 0 {
+		t.Fatalf("switch with no foreground activated %v, cursor %d", activated, a.lastSwitchedGameHWND)
+	}
+	a.switchGameWindowsFrom(10, accounts, views, nil, candidates, activate)
+	if len(activated) != 1 || activated[0] != 20 || a.lastSwitchedGameHWND != 20 {
+		t.Fatalf("first switch activated %v, cursor %d; want [20] and 20", activated, a.lastSwitchedGameHWND)
+	}
+	a.switchGameWindowsFrom(20, accounts, views, nil, candidates, activate)
+	if len(activated) != 2 || activated[1] != 10 || a.lastSwitchedGameHWND != 10 {
+		t.Fatalf("second switch activated %v, cursor %d; want [20 10] and 10", activated, a.lastSwitchedGameHWND)
+	}
+	a.switchGameWindowsFrom(10, accounts, views, nil, candidates, activate)
+	if len(activated) != 3 || activated[2] != 20 || a.lastSwitchedGameHWND != 20 {
+		t.Fatalf("third switch activated %v, cursor %d; want [20 10 20] and 20", activated, a.lastSwitchedGameHWND)
+	}
+}
+
+func TestNextGameWindow(t *testing.T) {
+	windows := []gameWindowCandidate{cand(10, 1, "", ""), cand(20, 2, "", ""), cand(30, 3, "", "")}
+	tests := []struct {
+		name   string
+		active uintptr
+		last   uintptr
+		want   uintptr
+	}{
+		{"last cursor wins", 20, 10, 20},
+		{"last wraps", 10, 30, 10},
+		{"stale last falls back to active", 20, 99, 30},
+		{"active at end wraps", 30, 0, 10},
+		{"stale last and active go first", 99, 98, 10},
+	}
+	for _, tc := range tests {
+		got, ok := nextGameWindow(windows, tc.active, tc.last)
+		if !ok || got.HWND != tc.want {
+			t.Errorf("%s: nextGameWindow = (%d, %v), want %d", tc.name, got.HWND, ok, tc.want)
+		}
+	}
+	if _, ok := nextGameWindow(nil, 10, 10); ok {
+		t.Fatal("nextGameWindow matched with no windows")
+	}
+}

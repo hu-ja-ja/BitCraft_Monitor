@@ -18,7 +18,7 @@ import (
 )
 
 // configVersion is bumped when a saved config needs a one-time field fill.
-const configVersion = 8
+const configVersion = 9
 
 const defaultSatiationThreshold = 10
 const defaultIdleSeconds = 30
@@ -43,8 +43,9 @@ type Config struct {
 	GameLocale       string         `json:"game_locale"`
 }
 
-// ShortcutsPrefs stores global shortcut accelerators. An empty value disables
-// that shortcut.
+// ShortcutsPrefs stores global shortcut accelerators and the foreground-gated
+// window-switch input, a key accelerator or Mouse1..5 chord. An empty value
+// disables that shortcut.
 type ShortcutsPrefs struct {
 	Overlay         string            `json:"overlay"`
 	Settings        string            `json:"settings"`
@@ -53,6 +54,7 @@ type ShortcutsPrefs struct {
 	UnlockMods      string            `json:"unlock_mods"`
 	CardFocusClick  string            `json:"card_focus_click"`
 	CardDetachClick string            `json:"card_detach_click"`
+	SwitchWindow    string            `json:"switch_window"`
 	Players         map[uint64]string `json:"players,omitempty"`
 }
 
@@ -389,6 +391,9 @@ func loadSettings(path string, log *slog.Logger) *settingsStore {
 		}
 		if loadedVersion < 8 {
 			s.cfg.Notifications.TravelMinDistance = defaultTravelMinDistance
+		}
+		if loadedVersion < 9 {
+			s.cfg.Shortcuts.SwitchWindow = defaultSwitchWindowShortcut
 		}
 		for id, v := range s.cfg.AccountPrefs {
 			if loadedVersion < 1 {

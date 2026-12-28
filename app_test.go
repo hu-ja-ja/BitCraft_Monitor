@@ -142,6 +142,7 @@ func newSettingsTestApp(t *testing.T) *App {
 		shortcutSettings:     ui.NewSignal(shortcutFromConfig(defaultShortcutSettings)),
 		shortcutHistory:      ui.NewSignal(shortcutFromConfig(defaultShortcutHistory)),
 		shortcutLock:         ui.NewSignal(shortcutFromConfig(defaultShortcutLock)),
+		switchWindowShortcut: ui.NewSignal(defaultSwitchWindowShortcut),
 		unlockMods:           ui.NewSignal(defaultUnlockMods),
 		cardFocusClick:       ui.NewSignal(defaultCardFocusClick),
 		cardDetachClick:      ui.NewSignal(defaultCardDetachClick),
