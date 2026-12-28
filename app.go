@@ -46,6 +46,9 @@ type App struct {
 	historyOpenOnStart   *ui.Signal[bool]
 	detachedBottomUp     *ui.Signal[bool]
 	historyToday         *ui.Signal[string]
+	historyYear          int
+	historyMonth         time.Month
+	historyDay           int
 	alwaysOnTop          *ui.Signal[bool]
 	showHealth           *ui.Signal[bool]
 	showSatiation        *ui.Signal[bool]
@@ -166,6 +169,8 @@ type App struct {
 	footerEl             ui.Element
 	windowHeight         int
 	regionScheduled      bool
+	regionSet            bool
+	lastRegion           []mygo.Rectangle
 	persistScheduled     bool
 
 	searchRunning bool
@@ -199,8 +204,10 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 	c := cfg.Get()
 	log.Info("config loaded", "path", cfgPath, "accounts", c.Accounts)
 	ctx, cancel := context.WithCancel(context.Background())
+	now := time.Now()
+	historyYear, historyMonth, historyDay := now.Date()
 
-	initial := bitcraft.Snapshot{Now: time.Now()}
+	initial := bitcraft.Snapshot{Now: now}
 	for _, acc := range c.Accounts {
 		initial.Accounts = append(initial.Accounts, bitcraft.AccountView{
 			EntityID:  acc.EntityID,
@@ -231,7 +238,10 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 		historyBottomUp:      ui.NewSignal(c.Panel.HistoryBottomUp),
 		historyOpenOnStart:   ui.NewSignal(c.Panel.HistoryOpenOnStart),
 		detachedBottomUp:     ui.NewSignal(c.Panel.DetachedBottomUp),
-		historyToday:         ui.NewSignal(time.Now().Format("2006-01-02")),
+		historyToday:         ui.NewSignal(now.Format("2006-01-02")),
+		historyYear:          historyYear,
+		historyMonth:         historyMonth,
+		historyDay:           historyDay,
 		alwaysOnTop:          ui.NewSignal(c.Panel.AlwaysOnTop),
 		showHealth:           ui.NewSignal(c.Panel.Health),
 		showSatiation:        ui.NewSignal(c.Panel.Satiation),

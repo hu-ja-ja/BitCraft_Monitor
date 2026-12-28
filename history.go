@@ -45,8 +45,14 @@ func (a *App) syncHistoryDay() {
 	if a.historyToday == nil {
 		return
 	}
-	if day := time.Now().Format("2006-01-02"); day != a.historyToday.Peek() {
-		a.historyToday.Set(day)
+	now := time.Now()
+	year, month, day := now.Date()
+	if year == a.historyYear && month == a.historyMonth && day == a.historyDay {
+		return
+	}
+	a.historyYear, a.historyMonth, a.historyDay = year, month, day
+	if text := now.Format("2006-01-02"); text != a.historyToday.Peek() {
+		a.historyToday.Set(text)
 	}
 }
 

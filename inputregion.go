@@ -2,6 +2,7 @@ package main
 
 import (
 	"math"
+	"slices"
 	"time"
 
 	"github.com/egoist/mygo"
@@ -14,7 +15,7 @@ func (a *App) applyLock(locked bool) {
 	if a.overlay != nil {
 		if locked {
 			a.hideBuffTipNow()
-			a.overlay.SetInputRegion([]mygo.Rectangle{{
+			a.setOverlayInputRegion([]mygo.Rectangle{{
 				X:      overlayWidth - 38,
 				Y:      4,
 				Width:  32,
@@ -73,6 +74,16 @@ func (a *App) fitOverlayHeight(h float32) {
 	a.scheduleRegion()
 }
 
+// setOverlayInputRegion forwards the click-through region only when it changed.
+func (a *App) setOverlayInputRegion(rects []mygo.Rectangle) {
+	if a.regionSet && slices.Equal(a.lastRegion, rects) {
+		return
+	}
+	a.regionSet = true
+	a.lastRegion = rects
+	a.overlay.SetInputRegion(rects)
+}
+
 func (a *App) scheduleRegion() {
 	if a.overlayCtx == nil || a.regionScheduled {
 		return
@@ -95,7 +106,7 @@ func (a *App) updateRegion() {
 		if a.unlockEl.Valid() {
 			r := a.unlockEl.Bounds()
 			if r.W > 0 && r.H > 0 {
-				a.overlay.SetInputRegion([]mygo.Rectangle{{
+				a.setOverlayInputRegion([]mygo.Rectangle{{
 					X:      int(r.X) - 2,
 					Y:      int(r.Y) - 2,
 					Width:  int(r.W) + 4,
@@ -104,7 +115,7 @@ func (a *App) updateRegion() {
 				return
 			}
 		}
-		a.overlay.SetInputRegion([]mygo.Rectangle{{
+		a.setOverlayInputRegion([]mygo.Rectangle{{
 			X:      overlayWidth - 38,
 			Y:      4,
 			Width:  32,
@@ -140,10 +151,10 @@ func (a *App) updateRegion() {
 	add(a.emptyEl)
 	add(a.footerEl)
 	if len(rects) == 0 {
-		a.overlay.SetInputRegion([]mygo.Rectangle{})
+		a.setOverlayInputRegion([]mygo.Rectangle{})
 		return
 	}
-	a.overlay.SetInputRegion(rects)
+	a.setOverlayInputRegion(rects)
 }
 
 func (a *App) accountExistsPeek(id uint64) bool {
