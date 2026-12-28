@@ -50,39 +50,80 @@ func filterItemMatch(name, groupName string, tier int, query string) bool {
 	if query == "" {
 		return true
 	}
-	if strings.Contains(strings.ToLower(name), query) ||
-		strings.Contains(strings.ToLower(groupName), query) {
+	return filterItemMatchLower(strings.ToLower(name), strings.ToLower(groupName), tier, query)
+}
+
+func filterItemMatchLower(name, groupName string, tier int, query string) bool {
+	if query == "" {
 		return true
 	}
-	return tier > 0 && strings.EqualFold("t"+strconv.Itoa(tier), query)
+	if strings.Contains(name, query) || strings.Contains(groupName, query) {
+		return true
+	}
+	return tier > 0 && "t"+strconv.Itoa(tier) == query
+}
+
+// filterWindowEntry keeps the lowercase search fields of one item, so a
+// query change does not lowercase every item again.
+type filterWindowEntry[T alertFilterItem] struct {
+	item      T
+	name      string
+	groupName string
+	group     string
+}
+
+func filterWindowEntries[T alertFilterItem](m filterWindowModel[T]) []filterWindowEntry[T] {
+	items := m.items()
+	if len(items) == 0 {
+		return nil
+	}
+	entries := make([]filterWindowEntry[T], len(items))
+	for i, item := range items {
+		entries[i] = filterWindowEntry[T]{
+			item:      item,
+			name:      strings.ToLower(m.itemName(item)),
+			groupName: strings.ToLower(m.itemGroupName(item)),
+			group:     m.itemGroup(item),
+		}
+	}
+	return entries
 }
 
 func buildFilterWindowRows[T alertFilterItem](m filterWindowModel[T]) []filterWindowRow[T] {
-	items := m.items()
-	if len(items) == 0 {
+	return buildFilterWindowRowsFrom(filterWindowEntries(m), m)
+}
+
+func buildFilterWindowRowsFrom[T alertFilterItem](entries []filterWindowEntry[T], m filterWindowModel[T]) []filterWindowRow[T] {
+	if len(entries) == 0 {
 		return nil
 	}
 	list := m.silencedList()
 	query := strings.ToLower(strings.TrimSpace(m.query.Get()))
 	var rows []filterWindowRow[T]
-	for i := 0; i < len(items); {
-		group := m.itemGroup(items[i])
+	for i := 0; i < len(entries); {
+		group := entries[i].group
 		j := i
-		for j < len(items) && m.itemGroup(items[j]) == group {
+		for j < len(entries) && entries[j].group == group {
 			j++
 		}
-		groupItems := items[i:j]
-		alerting, total := filterCounts(list, groupItems)
+		groupEntries := entries[i:j]
+		total := len(groupEntries)
+		alerting := 0
+		for _, entry := range groupEntries {
+			if !filterSilenced(list, entry.item) {
+				alerting++
+			}
+		}
 		var matched []filterWindowRow[T]
-		for _, item := range groupItems {
-			if !filterItemMatch(m.itemName(item), m.itemGroupName(item), m.itemTier(item), query) {
+		for _, entry := range groupEntries {
+			if !filterItemMatchLower(entry.name, entry.groupName, m.itemTier(entry.item), query) {
 				continue
 			}
 			matched = append(matched, filterWindowRow[T]{
-				key:      item.Key(),
+				key:      entry.item.Key(),
 				group:    group,
-				item:     item,
-				silenced: filterSilenced(list, item),
+				item:     entry.item,
+				silenced: filterSilenced(list, entry.item),
 			})
 		}
 		if len(matched) > 0 {
@@ -90,7 +131,7 @@ func buildFilterWindowRows[T alertFilterItem](m filterWindowModel[T]) []filterWi
 				key:       "group:" + group,
 				header:    true,
 				group:     group,
-				groupName: m.itemGroupName(groupItems[0]),
+				groupName: m.itemGroupName(groupEntries[0].item),
 				alerting:  alerting,
 				total:     total,
 			})
@@ -160,7 +201,10 @@ func filterWindowView[T alertFilterItem](m filterWindowModel[T]) {
 			ui.Text(m.hint()).Style(mutedStyle)
 		})
 		ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.Padding(12)).Children(func() {
-			rows := ui.NewMemoFunc(func() []filterWindowRow[T] { return buildFilterWindowRows(m) }, nil)
+			entries := ui.NewMemoFunc(func() []filterWindowEntry[T] { return filterWindowEntries(m) }, nil)
+			rows := ui.NewMemoFunc(func() []filterWindowRow[T] {
+				return buildFilterWindowRowsFrom(entries.Get(), m)
+			}, nil)
 			ui.Show(func() bool { return len(rows.Get()) == 0 }, func() {
 				ui.Text(m.empty()).Style(faintStyle)
 			})
