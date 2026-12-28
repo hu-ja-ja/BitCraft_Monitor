@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"math"
 	"slices"
 	"time"
@@ -154,6 +155,19 @@ func (a *App) updateRegion() {
 		a.setOverlayInputRegion([]mygo.Rectangle{})
 		return
 	}
+	// cardEls is a map, so sort the rectangles to keep the change check stable.
+	slices.SortFunc(rects, func(a, b mygo.Rectangle) int {
+		if c := cmp.Compare(a.Y, b.Y); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.X, b.X); c != 0 {
+			return c
+		}
+		if c := cmp.Compare(a.Width, b.Width); c != 0 {
+			return c
+		}
+		return cmp.Compare(a.Height, b.Height)
+	})
 	a.setOverlayInputRegion(rects)
 }
 

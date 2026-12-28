@@ -258,22 +258,6 @@ type buffFilterRow struct {
 	silenced  bool
 }
 
-func buffFilterMatch(item bitcraft.BuffItem, groupName, query string) bool {
-	if query == "" {
-		return true
-	}
-	if strings.Contains(strings.ToLower(item.Name), query) ||
-		strings.Contains(strings.ToLower(groupName), query) {
-		return true
-	}
-	for _, alias := range item.Aliases {
-		if strings.Contains(strings.ToLower(alias), query) {
-			return true
-		}
-	}
-	return false
-}
-
 type buffFilterEntry struct {
 	item      bitcraft.BuffItem
 	group     string

@@ -649,6 +649,27 @@ func TestCurrentActionPausedBarColor(t *testing.T) {
 	}
 }
 
+func TestNotifyBadgesFastPathKeepsPublishedSlice(t *testing.T) {
+	a := &App{recentNotify: map[uint64][]recentNotify{}, badgeOn: map[uint64]bool{7: true}}
+	now := time.Now()
+	a.rememberNotify(7, notifyStamina, now.Add(20*time.Second))
+	a.rememberNotify(7, notifyPassive, now)
+	got := a.notifyBadgesFor(7, now.Add(time.Second))
+	if len(got) != 2 {
+		t.Fatalf("published badges = %+v, want two", got)
+	}
+	if !a.badgeTickDue(now.Add(25 * time.Second)) {
+		t.Fatal("badge tick not due while stamina remains")
+	}
+	if len(got) != 2 || got[0].kind != notifyPassive || got[1].kind != notifyStamina {
+		t.Fatalf("badgeTickDue rewrote a published badge slice: %+v", got)
+	}
+	a.rememberNotify(7, notifyHealth, now.Add(26*time.Second))
+	if len(got) != 2 || got[0].kind != notifyPassive || got[1].kind != notifyStamina {
+		t.Fatalf("rememberNotify rewrote a published badge slice: %+v", got)
+	}
+}
+
 func TestNotifyRemaining(t *testing.T) {
 	now := time.Now()
 	until := now.Add(notifyBadgeDuration)
