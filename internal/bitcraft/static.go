@@ -3,6 +3,7 @@ package bitcraft
 import (
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -185,33 +186,18 @@ type Static struct {
 	Constructions        map[int]Construction `json:"constructions"`
 	Terraforms           map[int]int          `json:"terraforms"`
 	Parts                map[string]time.Time `json:"parts,omitempty"`
+
+	cache *staticCache
 }
 
-// newStatic returns a static cache with every map initialized.
-func newStatic() *Static {
-	return &Static{
-		Recipes:              map[int]Recipe{},
-		Items:                map[int]string{},
-		Cargo:                map[int]string{},
-		Buildings:            map[int]string{},
-		Placeables:           map[int]string{},
-		PlaceableTags:        map[int]string{},
-		PlaceableTiers:       map[int]int{},
-		SpawnPlaceables:      map[int]bool{},
-		PlaceableGrowth:      map[int]bool{},
-		PlaceableFinal:       map[int]bool{},
-		PlaceableCare:        map[int]int{},
-		PlaceableGroupLabels: map[string]string{},
-		Resources:            map[int]Resource{},
-		Buffs:                map[int]Buff{},
-		BuffOrigins:          map[int][]BuffOrigin{},
-		BuffGroupNames:       map[string]string{},
-		StatNames:            map[int]string{},
-		Constructions:        map[int]Construction{},
-		Terraforms:           map[int]int{},
-		SpawnGroupLabels:     map[string]string{},
-		Parts:                map[string]time.Time{},
-	}
+// staticCache holds the derived filter lists of one immutable Static view.
+type staticCache struct {
+	buffsOnce      sync.Once
+	buffs          []BuffItem
+	placeablesOnce sync.Once
+	placeables     []PlaceableItem
+	spawnsOnce     sync.Once
+	spawns         []SpawnItem
 }
 
 // Recipe returns a recipe by id.

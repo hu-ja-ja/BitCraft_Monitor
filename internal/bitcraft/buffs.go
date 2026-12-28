@@ -683,6 +683,14 @@ func (s *Static) BuffItems() []BuffItem {
 	if s == nil {
 		return nil
 	}
+	if s.cache != nil {
+		s.cache.buffsOnce.Do(func() { s.cache.buffs = s.buffItems() })
+		return s.cache.buffs
+	}
+	return s.buffItems()
+}
+
+func (s *Static) buffItems() []BuffItem {
 	groups := map[string][]buffMember{}
 	for id, b := range s.Buffs {
 		if b.Name == "" || s.buffRetiredByEventRegionOrigin(id) {

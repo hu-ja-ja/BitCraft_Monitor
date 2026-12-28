@@ -114,6 +114,81 @@ type AccountView struct {
 	IdleSince time.Time
 }
 
+// Equal reports whether v and o describe the same display state.
+func (v AccountView) Equal(o AccountView) bool {
+	if v.EntityID != o.EntityID || v.Username != o.Username ||
+		v.Region != o.Region || v.WindowKey != o.WindowKey ||
+		v.RegionName != o.RegionName || v.HasData != o.HasData ||
+		v.Connected != o.Connected || v.Online != o.Online ||
+		v.Stamina != o.Stamina || v.MaxStamina != o.MaxStamina ||
+		v.Satiation != o.Satiation || v.MaxSatiation != o.MaxSatiation ||
+		v.Health != o.Health || v.MaxHealth != o.MaxHealth ||
+		v.Attacking != o.Attacking || v.Stunned != o.Stunned ||
+		v.KnockedOut != o.KnockedOut || !v.IdleSince.Equal(o.IdleSince) {
+		return false
+	}
+	if !v.Current.equal(o.Current) || !v.Travel.equal(o.Travel) ||
+		!v.Position.equal(o.Position) {
+		return false
+	}
+	if len(v.Passive) != len(o.Passive) || len(v.Placeables) != len(o.Placeables) ||
+		len(v.Buffs) != len(o.Buffs) {
+		return false
+	}
+	for i := range v.Passive {
+		a, b := v.Passive[i], o.Passive[i]
+		if a.RecipeID != b.RecipeID || a.Name != b.Name || a.Building != b.Building ||
+			a.CityID != b.CityID || a.City != b.City || a.Region != b.Region ||
+			a.Status != b.Status || !a.ETA.Equal(b.ETA) ||
+			a.Remaining != b.Remaining || a.Count != b.Count {
+			return false
+		}
+	}
+	for i := range v.Placeables {
+		a, b := v.Placeables[i], o.Placeables[i]
+		if a.PlaceableID != b.PlaceableID || a.Name != b.Name ||
+			a.Remaining != b.Remaining || a.Count != b.Count {
+			return false
+		}
+	}
+	for i := range v.Buffs {
+		a, b := v.Buffs[i], o.Buffs[i]
+		if a.ID != b.ID || a.Name != b.Name || a.Category != b.Category ||
+			a.Family != b.Family || a.Icon != b.Icon || a.Beneficial != b.Beneficial ||
+			a.Remaining != b.Remaining || a.Persistent != b.Persistent ||
+			len(a.Stats) != len(b.Stats) {
+			return false
+		}
+		for j := range a.Stats {
+			if a.Stats[j] != b.Stats[j] {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+func (a *CurrentAction) equal(b *CurrentAction) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
+func (a *Travel) equal(b *Travel) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return a.Walking == b.Walking && a.EndsAt.Equal(b.EndsAt)
+}
+
+func (a *Position) equal(b *Position) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
 // Snapshot is everything the overlay needs for one frame.
 type Snapshot struct {
 	Now         time.Time

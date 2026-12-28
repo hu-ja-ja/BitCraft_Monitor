@@ -188,6 +188,14 @@ func (s *Static) SpawnItems() []SpawnItem {
 	if s == nil {
 		return nil
 	}
+	if s.cache != nil {
+		s.cache.spawnsOnce.Do(func() { s.cache.spawns = s.spawnItems() })
+		return s.cache.spawns
+	}
+	return s.spawnItems()
+}
+
+func (s *Static) spawnItems() []SpawnItem {
 	var items []SpawnItem
 	for id := range s.SpawnPlaceables {
 		if !s.spawnPlaceable(id) {

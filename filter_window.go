@@ -160,10 +160,11 @@ func filterWindowView[T alertFilterItem](m filterWindowModel[T]) {
 			ui.Text(m.hint()).Style(mutedStyle)
 		})
 		ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.Padding(12)).Children(func() {
-			ui.Show(func() bool { return len(buildFilterWindowRows(m)) == 0 }, func() {
+			rows := ui.NewMemoFunc(func() []filterWindowRow[T] { return buildFilterWindowRows(m) }, nil)
+			ui.Show(func() bool { return len(rows.Get()) == 0 }, func() {
 				ui.Text(m.empty()).Style(faintStyle)
 			})
-			ui.For(func() []filterWindowRow[T] { return buildFilterWindowRows(m) },
+			ui.For(rows,
 				func(r filterWindowRow[T]) string { return r.key },
 				func(r filterWindowRow[T]) { filterWindowRowUI(m, r) })
 		})

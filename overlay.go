@@ -298,7 +298,6 @@ func (a *App) playerCard(v bitcraft.AccountView, parent *mygo.Window) ui.Element
 						ui.Text(locales.WalkingLabel).Style(labelStyle)
 					default:
 						ui.Text(func() string {
-							a.notifyTick.Get()
 							seconds := a.cfg.Get().accountNotificationPrefs(v.EntityID).IdleSeconds
 							return idleStatusLabel(v, seconds, a.snap.Get().Now)
 						}).Style(faintStyle)

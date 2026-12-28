@@ -159,21 +159,27 @@ func (a *App) accountExistsPeek(id uint64) bool {
 // shown in its own window. Accounts that have no data yet stay visible as
 // "connecting", so an empty start does not flicker.
 func visibleAccounts(accs []bitcraft.AccountView, hideOffline bool, detached []uint64) []bitcraft.AccountView {
-	detachedSet := make(map[uint64]bool, len(detached))
-	for _, id := range detached {
-		detachedSet[id] = true
+	var detachedSet map[uint64]bool
+	if len(detached) > 0 {
+		detachedSet = make(map[uint64]bool, len(detached))
+		for _, id := range detached {
+			detachedSet[id] = true
+		}
 	}
-	out := make([]bitcraft.AccountView, 0, len(accs))
-	for _, v := range accs {
-		if detachedSet[v.EntityID] {
+	var out []bitcraft.AccountView
+	for i, v := range accs {
+		if detachedSet[v.EntityID] || (hideOffline && v.HasData && !v.Online) {
+			if out == nil {
+				out = make([]bitcraft.AccountView, 0, len(accs))
+				out = append(out, accs[:i]...)
+			}
 			continue
 		}
-		if hideOffline && v.HasData && !v.Online {
-			continue
+		if out != nil {
+			out = append(out, v)
 		}
-		out = append(out, v)
 	}
-	if len(out) == len(accs) {
+	if out == nil {
 		return accs
 	}
 	return out

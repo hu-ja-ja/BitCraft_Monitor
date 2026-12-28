@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/egoist/mygo/i18n"
@@ -326,6 +327,7 @@ type settingsStore struct {
 	path string
 	cfg  Config
 	log  *slog.Logger
+	snap atomic.Pointer[Config]
 }
 
 func loadSettings(path string, log *slog.Logger) *settingsStore {
@@ -439,6 +441,7 @@ func loadSettings(path string, log *slog.Logger) *settingsStore {
 	s.cfg.DetachedAccounts = normalizeDetachedAccounts(s.cfg.DetachedAccounts, s.cfg.Accounts)
 	normalizeShortcuts(&s.cfg.Shortcuts, path, s.log)
 	s.cfg.Shortcuts.Players = normalizePlayerShortcuts(s.cfg.Shortcuts.Players, s.cfg.Accounts)
+	s.publishLocked()
 	return s
 }
 
@@ -530,15 +533,19 @@ func (s *settingsStore) warn(msg string, err error) {
 }
 
 func (s *settingsStore) Get() Config {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.cfg
+	return *s.snap.Load()
+}
+
+func (s *settingsStore) publishLocked() {
+	next := s.cfg
+	s.snap.Store(&next)
 }
 
 func (s *settingsStore) Update(fn func(*Config)) {
 	s.mu.Lock()
 	fn(&s.cfg)
 	s.saveLocked()
+	s.publishLocked()
 	s.mu.Unlock()
 }
 
@@ -546,6 +553,7 @@ func (s *settingsStore) SetAccounts(accounts []bitcraft.Account) {
 	s.mu.Lock()
 	s.cfg.Accounts = append([]bitcraft.Account(nil), accounts...)
 	s.saveLocked()
+	s.publishLocked()
 	s.mu.Unlock()
 }
 

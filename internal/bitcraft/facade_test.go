@@ -39,6 +39,72 @@ func TestBuildStaticFromCatalog(t *testing.T) {
 	}
 }
 
+func TestAccountViewEqual(t *testing.T) {
+	now := time.UnixMicro(5_000_000)
+	base := AccountView{
+		EntityID: 7, Username: "Alice", Region: 12, WindowKey: "w", RegionName: "Dalen",
+		HasData: true, Connected: true, Online: true,
+		Stamina: 1, MaxStamina: 2, Satiation: 3, MaxSatiation: 4, Health: 5, MaxHealth: 6,
+		Current:    &CurrentAction{ActionType: 20, RecipeID: 3, Name: "Weave", Value: 2, Max: 4},
+		Passive:    []PassiveCraft{{RecipeID: 1, Name: "Cloth", CityID: 7, Status: 1, ETA: now, Remaining: 2}},
+		Placeables: []Placeable{{PlaceableID: 2, Name: "Tomato", Remaining: 3}},
+		Buffs:      []ActiveBuff{{ID: 4, Name: "Tea", Category: BuffCategoryFood, Icon: '☕', Remaining: 5, Stats: []ActiveBuffStat{{Name: "Speed", Value: 0.1, Percent: true}}}},
+		Travel:     &Travel{Walking: true, EndsAt: now},
+		Position:   &Position{X: 1, Z: 2, Dimension: 3},
+		IdleSince:  now,
+	}
+	same := base
+	if !base.Equal(same) {
+		t.Fatal("same view not equal")
+	}
+	changed := base
+	changed.Buffs = []ActiveBuff{base.Buffs[0]}
+	changed.Buffs[0].Stats = []ActiveBuffStat{{Name: "Speed", Value: 0.2, Percent: true}}
+	if base.Equal(changed) {
+		t.Fatal("changed buff stat reported equal")
+	}
+	changed = base
+	changed.Position = &Position{X: 1, Z: 9, Dimension: 3}
+	if base.Equal(changed) {
+		t.Fatal("changed position reported equal")
+	}
+	changed = base
+	changed.IdleSince = now.Add(time.Second)
+	if base.Equal(changed) {
+		t.Fatal("changed idle time reported equal")
+	}
+}
+
+func TestStaticFilterListsCached(t *testing.T) {
+	st := &Static{
+		cache:           &staticCache{},
+		Placeables:      map[int]string{1: "Tomato"},
+		PlaceableTags:   map[int]string{1: "Farmed Crop"},
+		PlaceableTiers:  map[int]int{1: 1},
+		PlaceableFinal:  map[int]bool{1: true},
+		SpawnPlaceables: map[int]bool{1: true},
+		Buffs:           map[int]Buff{1: {Name: "Hot Tea", Category: BuffCategoryFood, Beneficial: true}},
+	}
+	for name, get := range map[string]func() int{
+		"placeables": func() int { return len(st.PlaceableItems()) },
+		"spawns":     func() int { return len(st.SpawnItems()) },
+		"buffs":      func() int { return len(st.BuffItems()) },
+	} {
+		if get() == 0 {
+			t.Fatalf("%s: empty fixture", name)
+		}
+	}
+	if len(st.PlaceableItems()) == 0 || &st.PlaceableItems()[0] != &st.PlaceableItems()[0] {
+		t.Fatal("placeable items not cached")
+	}
+	if len(st.SpawnItems()) == 0 || &st.SpawnItems()[0] != &st.SpawnItems()[0] {
+		t.Fatal("spawn items not cached")
+	}
+	if len(st.BuffItems()) == 0 || &st.BuffItems()[0] != &st.BuffItems()[0] {
+		t.Fatal("buff items not cached")
+	}
+}
+
 func TestFromBackendViewTimesAndBuffs(t *testing.T) {
 	raw := backend.AccountView{
 		EntityID:        7,

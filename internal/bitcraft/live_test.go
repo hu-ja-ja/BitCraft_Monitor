@@ -36,7 +36,7 @@ func TestLiveBackend(t *testing.T) {
 		// keep that path in the live check to catch reentrancy deadlocks.
 		_ = hub.Static()
 		_ = hub.Accounts()
-		_ = hub.Snapshot()
+		_ = hub.Snapshot() // also refreshes the cached catalog view
 	})
 	hub.SetPersist(func(accounts []Account) {
 		if len(accounts) > 0 {
@@ -123,6 +123,7 @@ func TestLiveBackend(t *testing.T) {
 		after := before
 		for time.Now().Before(locDeadline) {
 			time.Sleep(500 * time.Millisecond)
+			_ = hub.Snapshot()
 			ns := hub.Static()
 			if ns == nil {
 				continue

@@ -157,6 +157,14 @@ func (s *Static) PlaceableItems() []PlaceableItem {
 	if s == nil {
 		return nil
 	}
+	if s.cache != nil {
+		s.cache.placeablesOnce.Do(func() { s.cache.placeables = s.placeableItems() })
+		return s.cache.placeables
+	}
+	return s.placeableItems()
+}
+
+func (s *Static) placeableItems() []PlaceableItem {
 	items := make([]PlaceableItem, 0, len(s.Placeables))
 	for id, name := range s.Placeables {
 		if name == "" || (!s.placeableFiltered(id) && !s.PlaceableCareState(id)) {

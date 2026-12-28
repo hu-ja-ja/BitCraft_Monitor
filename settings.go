@@ -106,19 +106,38 @@ func settingsRows(views []bitcraft.AccountView) []settingsAccount {
 }
 
 func (a *App) syncSettingsAccounts(views []bitcraft.AccountView) {
+	added := false
 	for _, v := range views {
-		a.accountSignalsFor(v.EntityID)
+		if _, ok := a.accountPrefs[v.EntityID]; !ok {
+			a.accountSignalsFor(v.EntityID)
+			added = true
+		}
 	}
-	a.refreshNotifyBadges()
+	if added {
+		a.refreshNotifyBadges()
+	}
 	// Rebuilding rows mid-drag would drop the drag source, its copy and its
 	// end callback; the next tick after the drag catches them up.
 	if a.accountDrag != nil && a.accountDrag.Peek().id != 0 {
 		return
 	}
-	rows := settingsRows(views)
-	if !slices.Equal(a.settingsAccounts.Peek(), rows) {
-		a.settingsAccounts.Set(rows)
+	rows := a.settingsAccounts.Peek()
+	if len(rows) == len(views) {
+		same := true
+		for i, v := range views {
+			r := rows[i]
+			if r.EntityID != v.EntityID || r.Username != v.Username ||
+				r.Region != v.Region || r.RegionName != v.RegionName ||
+				r.Online != v.Online || r.WindowKey != v.WindowKey {
+				same = false
+				break
+			}
+		}
+		if same {
+			return
+		}
 	}
+	a.settingsAccounts.Set(settingsRows(views))
 }
 
 func (a *App) settingsView() {

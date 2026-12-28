@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/hu-ja-ja/BitCraft_Monitor/internal/backend"
@@ -148,12 +149,14 @@ type Hub struct {
 
 	native backend.Backend
 
-	mu         sync.Mutex
-	persist    func([]Account)
-	notify     func([]Event)
-	static     *Static
-	catalogVer int64
-	closer     io.Closer
+	mu      sync.Mutex
+	persist func([]Account)
+	notify  func([]Event)
+	closer  io.Closer
+
+	static     atomic.Pointer[Static]
+	catalogVer atomic.Int64
+	catalogMu  sync.Mutex
 }
 
 // NewHub creates the backend wrapper.
@@ -179,6 +182,10 @@ func (h *Hub) SetNotify(fn func([]Event)) {
 
 // Start starts the backend with the saved accounts.
 func (h *Hub) Start(parent context.Context, accounts []Account) {
+	h.catalogMu.Lock()
+	h.static.Store(nil)
+	h.catalogVer.Store(0)
+	h.catalogMu.Unlock()
 	cfg := backend.Config{
 		CacheDir:  h.cacheDir,
 		UserAgent: "BitCraft_Monitor/0.1 (+https://github.com/hu-ja-ja/BitCraft_Monitor)",
@@ -347,27 +354,23 @@ func (h *Hub) Snapshot() Snapshot {
 }
 
 func (h *Hub) refreshCatalog(version int64) {
-	if version == 0 {
+	if version == 0 || version <= h.catalogVer.Load() {
 		return
 	}
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	if version == h.catalogVer {
+	h.catalogMu.Lock()
+	defer h.catalogMu.Unlock()
+	if version <= h.catalogVer.Load() {
 		return
 	}
 	cat := h.native.Catalog()
 	st := buildStatic(&cat)
-	h.static = st
-	h.catalogVer = version
+	h.static.Store(st)
+	h.catalogVer.Store(version)
 }
 
-// Static returns the current localized game-data view.
+// Static returns the localized game-data view most recently built by Snapshot.
 func (h *Hub) Static() *Static {
-	raw := h.native.Snapshot()
-	h.refreshCatalog(raw.CatalogVersion)
-	h.mu.Lock()
-	defer h.mu.Unlock()
-	return h.static
+	return h.static.Load()
 }
 
 // StaticStatus returns the loading state.
@@ -434,43 +437,55 @@ func fromBackendView(v backend.AccountView) AccountView {
 			Paused:     v.Current.Paused,
 		}
 	}
-	for _, pc := range v.Passive {
-		out.Passive = append(out.Passive, PassiveCraft{
-			RecipeID:  int(pc.RecipeID),
-			Name:      pc.Name,
-			Building:  pc.Building,
-			CityID:    pc.CityID,
-			City:      pc.City,
-			Region:    pc.Region,
-			Status:    int(pc.Status),
-			ETA:       unixMicros(pc.EtaMicros),
-			Remaining: time.Duration(pc.RemainingMs) * time.Millisecond,
-			Count:     int(pc.Count),
-		})
-	}
-	for _, pl := range v.Placeables {
-		out.Placeables = append(out.Placeables, Placeable{
-			PlaceableID: int(pl.PlaceableID),
-			Name:        pl.Name,
-			Remaining:   time.Duration(pl.RemainingMs) * time.Millisecond,
-			Count:       int(pl.Count),
-		})
-	}
-	for _, b := range v.Buffs {
-		ab := ActiveBuff{
-			ID:         int(b.ID),
-			Name:       b.Name,
-			Category:   BuffCategory(b.Category),
-			Family:     b.Family,
-			Icon:       rune(b.Icon),
-			Beneficial: b.Beneficial,
-			Remaining:  time.Duration(b.RemainingMs) * time.Millisecond,
-			Persistent: b.Persistent,
+	if n := len(v.Passive); n > 0 {
+		out.Passive = make([]PassiveCraft, n)
+		for i, pc := range v.Passive {
+			out.Passive[i] = PassiveCraft{
+				RecipeID:  int(pc.RecipeID),
+				Name:      pc.Name,
+				Building:  pc.Building,
+				CityID:    pc.CityID,
+				City:      pc.City,
+				Region:    pc.Region,
+				Status:    int(pc.Status),
+				ETA:       unixMicros(pc.EtaMicros),
+				Remaining: time.Duration(pc.RemainingMs) * time.Millisecond,
+				Count:     int(pc.Count),
+			}
 		}
-		for _, s := range b.Stats {
-			ab.Stats = append(ab.Stats, ActiveBuffStat{Name: s.Name, Value: s.Value, Percent: s.Percent})
+	}
+	if n := len(v.Placeables); n > 0 {
+		out.Placeables = make([]Placeable, n)
+		for i, pl := range v.Placeables {
+			out.Placeables[i] = Placeable{
+				PlaceableID: int(pl.PlaceableID),
+				Name:        pl.Name,
+				Remaining:   time.Duration(pl.RemainingMs) * time.Millisecond,
+				Count:       int(pl.Count),
+			}
 		}
-		out.Buffs = append(out.Buffs, ab)
+	}
+	if n := len(v.Buffs); n > 0 {
+		out.Buffs = make([]ActiveBuff, n)
+		for i, b := range v.Buffs {
+			ab := ActiveBuff{
+				ID:         int(b.ID),
+				Name:       b.Name,
+				Category:   BuffCategory(b.Category),
+				Family:     b.Family,
+				Icon:       rune(b.Icon),
+				Beneficial: b.Beneficial,
+				Remaining:  time.Duration(b.RemainingMs) * time.Millisecond,
+				Persistent: b.Persistent,
+			}
+			if sn := len(b.Stats); sn > 0 {
+				ab.Stats = make([]ActiveBuffStat, sn)
+				for j, s := range b.Stats {
+					ab.Stats[j] = ActiveBuffStat{Name: s.Name, Value: s.Value, Percent: s.Percent}
+				}
+			}
+			out.Buffs[i] = ab
+		}
 	}
 	if v.Travel != nil {
 		out.Travel = &Travel{Walking: v.Travel.Walking, EndsAt: unixMicros(v.Travel.EndsAtMicros)}
@@ -517,7 +532,27 @@ func unixMicros(us int64) time.Time {
 }
 
 func buildStatic(c *backend.Catalog) *Static {
-	s := newStatic()
+	s := &Static{Parts: map[string]time.Time{}, cache: &staticCache{}}
+	s.Recipes = make(map[int]Recipe, len(c.Recipes))
+	s.Items = make(map[int]string, len(c.Items))
+	s.Cargo = make(map[int]string, len(c.Cargo))
+	s.Buildings = make(map[int]string, len(c.Buildings))
+	s.Placeables = make(map[int]string, len(c.Placeables))
+	s.PlaceableTags = make(map[int]string, len(c.PlaceableTags))
+	s.PlaceableTiers = make(map[int]int, len(c.PlaceableTiers))
+	s.SpawnPlaceables = make(map[int]bool, len(c.SpawnPlaceables))
+	s.PlaceableGrowth = make(map[int]bool, len(c.PlaceableGrowth))
+	s.PlaceableFinal = make(map[int]bool, len(c.PlaceableFinal))
+	s.PlaceableCare = make(map[int]int, len(c.PlaceableCare))
+	s.Resources = make(map[int]Resource, len(c.Resources))
+	s.Buffs = make(map[int]Buff, len(c.Buffs))
+	s.BuffOrigins = make(map[int][]BuffOrigin, len(c.Buffs))
+	s.BuffGroupNames = make(map[string]string, len(c.BuffGroupNames))
+	s.StatNames = make(map[int]string, len(c.StatNames))
+	s.Constructions = make(map[int]Construction, len(c.Constructions))
+	s.Terraforms = make(map[int]int, len(c.Terraforms))
+	s.SpawnGroupLabels = make(map[string]string, len(c.SpawnGroupLabels))
+	s.PlaceableGroupLabels = make(map[string]string, len(c.PlaceableGroupLabels))
 	for _, r := range c.Recipes {
 		rec := Recipe{
 			ID:      int(r.ID),

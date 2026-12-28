@@ -521,20 +521,27 @@ func (a *App) syncPlayerShortcuts(accounts []bitcraft.AccountView) {
 		a.playerShortcuts = map[uint64]*ui.Signal[ui.KeyShortcut]{}
 	}
 	var cfgPlayers map[uint64]string
-	if a.cfg != nil {
-		cfgPlayers = a.cfg.Get().Shortcuts.Players
-	}
-	seen := make(map[uint64]bool, len(accounts))
+	cfgLoaded := false
 	for i, v := range accounts {
-		seen[v.EntityID] = true
 		if a.playerShortcuts[v.EntityID] != nil {
 			continue
+		}
+		if a.cfg != nil && !cfgLoaded {
+			cfgPlayers = a.cfg.Get().Shortcuts.Players
+			cfgLoaded = true
 		}
 		raw, ok := cfgPlayers[v.EntityID]
 		if !ok {
 			raw = defaultPlayerShortcut(i)
 		}
 		a.playerShortcuts[v.EntityID] = ui.NewSignal(shortcutFromConfig(raw))
+	}
+	if len(a.playerShortcuts) == len(accounts) {
+		return
+	}
+	seen := make(map[uint64]bool, len(accounts))
+	for _, v := range accounts {
+		seen[v.EntityID] = true
 	}
 	for id := range a.playerShortcuts {
 		if !seen[id] {
@@ -556,6 +563,18 @@ func playerAccountIDs(accounts []bitcraft.AccountView) []uint64 {
 		out[i] = v.EntityID
 	}
 	return out
+}
+
+func samePlayerAccountIDs(ids []uint64, accounts []bitcraft.AccountView) bool {
+	if len(ids) != len(accounts) {
+		return false
+	}
+	for i, v := range accounts {
+		if ids[i] != v.EntityID {
+			return false
+		}
+	}
+	return true
 }
 
 func (a *App) playerShortcutValues() map[uint64]string {

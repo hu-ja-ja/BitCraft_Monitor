@@ -8,6 +8,7 @@ func (s *Static) Localized(tr func(string) string) *Static {
 		return s
 	}
 	out := *s
+	out.cache = &staticCache{}
 	if s.SpawnGroupLabels != nil || s.SpawnPlaceables != nil {
 		out.SpawnGroupLabels = s.localizedSpawnLabels(tr)
 	}

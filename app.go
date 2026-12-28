@@ -211,8 +211,8 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 		ctx:                  ctx,
 		cancel:               cancel,
 		snap:                 ui.NewSignalFunc(initial, nil),
-		accounts:             ui.NewSignalFunc(initial.Accounts, nil),
-		visible:              ui.NewSignalFunc(visibleAccounts(initial.Accounts, c.Panel.HideOffline, c.DetachedAccounts), nil),
+		accounts:             ui.NewSignalFunc(initial.Accounts, equalAccountViews),
+		visible:              ui.NewSignalFunc(visibleAccounts(initial.Accounts, c.Panel.HideOffline, c.DetachedAccounts), equalAccountViews),
 		settingsAccounts:     ui.NewSignalFunc(settingsRows(initial.Accounts), nil),
 		settingsTab:          ui.NewSignal(0),
 		locked:               ui.NewSignal(c.Panel.Locked),
@@ -401,6 +401,10 @@ func (a *App) focusOverlay() {
 
 const overlayFrameInterval = 250 * time.Millisecond
 
+func equalAccountViews(a, b []bitcraft.AccountView) bool {
+	return slices.EqualFunc(a, b, func(x, y bitcraft.AccountView) bool { return x.Equal(y) })
+}
+
 func (a *App) loop() {
 	t := time.NewTicker(overlayFrameInterval)
 	defer t.Stop()
@@ -439,18 +443,27 @@ func (a *App) loop() {
 				a.notifyTravelDone(prev.Accounts, snap.Accounts, snap.Now)
 				a.notifyBuffsEnded(prev, snap)
 				a.notifyIdleAccounts(snap.Accounts, snap.Now)
-				a.notifyTick.Set(a.notifyTick.Peek() + 1)
 				visible := visibleAccounts(snap.Accounts, a.hideOffline.Peek(), a.cfg.Get().DetachedAccounts)
+				accountsChanged := !equalAccountViews(a.accounts.Peek(), snap.Accounts)
+				visibleChanged := !equalAccountViews(a.visible.Peek(), visible)
 				a.snap.Set(snap)
-				a.accounts.Set(snap.Accounts)
+				if accountsChanged {
+					a.accounts.Set(snap.Accounts)
+				}
 				a.syncPlayerShortcuts(snap.Accounts)
-				if !slices.Equal(a.hotkeyPlayerIDs, playerAccountIDs(snap.Accounts)) {
+				if !samePlayerAccountIDs(a.hotkeyPlayerIDs, snap.Accounts) {
 					a.applyHotkeys()
 				}
 				a.syncSettingsAccounts(snap.Accounts)
-				a.visible.Set(visible)
-				a.keepBuffTip(a.buffShownAccounts(visible, snap.Accounts))
-				a.scheduleRegion()
+				if visibleChanged {
+					a.visible.Set(visible)
+				}
+				if t := a.buffTip.Peek(); t.Name != "" {
+					a.keepBuffTip(a.buffShownAccounts(visible, snap.Accounts))
+				}
+				if accountsChanged || visibleChanged {
+					a.scheduleRegion()
+				}
 			})
 		}
 	}

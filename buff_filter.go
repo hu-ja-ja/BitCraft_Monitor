@@ -167,13 +167,22 @@ func (a *App) buffFilterItems() []bitcraft.BuffItem {
 	if st == nil {
 		st = a.staticData()
 	}
-	items := st.BuffItems()
-	for i := range items {
-		if label := buffFamilyLabelOverrides[items[i].Key()]; label != nil {
-			items[i].Name = label()
+	base := st.BuffItems()
+	var items []bitcraft.BuffItem
+	for i := range base {
+		label := buffFamilyLabelOverrides[base[i].Key()]
+		if label == nil {
+			continue
 		}
+		if items == nil {
+			items = slices.Clone(base)
+		}
+		items[i].Name = label()
 	}
-	return items
+	if items != nil {
+		return items
+	}
+	return base
 }
 
 func (a *App) buffSilencedPeek() []string {
@@ -345,10 +354,11 @@ func (a *App) buffFilterView() {
 			ui.Text(locales.BuffFilterHint()).Style(mutedStyle)
 		})
 		ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.Padding(12)).Children(func() {
-			ui.Show(func() bool { return len(a.buffFilterRows()) == 0 }, func() {
+			rows := ui.NewMemoFunc(a.buffFilterRows, nil)
+			ui.Show(func() bool { return len(rows.Get()) == 0 }, func() {
 				ui.Text(locales.BuffFilterEmpty()).Style(faintStyle)
 			})
-			ui.For(func() []buffFilterRow { return a.buffFilterRows() },
+			ui.For(rows,
 				func(r buffFilterRow) string { return r.key },
 				func(r buffFilterRow) { a.buffFilterRow(r) })
 		})

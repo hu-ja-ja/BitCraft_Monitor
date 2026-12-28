@@ -561,15 +561,17 @@ func (a *App) deferPlaceable(e bitcraft.Event, at time.Time) {
 // refreshed, and dispatches queued spawns and placeable events once their
 // metadata is available.
 func (a *App) flushDeferredSpawns() {
-	now := time.Now()
-	st := a.staticData()
-	spawnReady := st.SpawnDataReady()
-	placeableReady := st != nil
 	a.deferredMu.Lock()
 	if len(a.deferredSpawns) == 0 && len(a.deferredPlaceables) == 0 {
 		a.deferredMu.Unlock()
 		return
 	}
+	a.deferredMu.Unlock()
+	now := time.Now()
+	st := a.staticData()
+	spawnReady := st.SpawnDataReady()
+	placeableReady := st != nil
+	a.deferredMu.Lock()
 	keep := func(list []deferredSpawn, ready bool) (pending, run []deferredSpawn) {
 		for _, d := range list {
 			if now.Sub(d.at) > deferredSpawnTTL {
@@ -775,12 +777,24 @@ const travelNotifyGrace = 2 * time.Second
 // to stopped. The server has no arrival row, so the overlay loop is the only
 // place that sees the end of the last leg.
 func (a *App) notifyTravelDone(prev, next []bitcraft.AccountView, now time.Time) {
+	if len(a.travelPending) == 0 && !hasAnyTravel(prev) && !hasAnyTravel(next) {
+		return
+	}
 	cfg := a.cfg.Get()
 	for _, id := range travelDue(prev, next, now, a.travelPending, func(id uint64) int {
 		return cfg.accountNotificationPrefs(id).TravelMinDistance
 	}) {
 		a.onEvents([]bitcraft.Event{{Kind: bitcraft.EventTravelDone, AccountID: id}})
 	}
+}
+
+func hasAnyTravel(views []bitcraft.AccountView) bool {
+	for _, v := range views {
+		if v.Travel != nil {
+			return true
+		}
+	}
+	return false
 }
 
 const (
@@ -811,6 +825,18 @@ type idleNotification struct {
 func (a *App) notifyIdleAccounts(views []bitcraft.AccountView, now time.Time) {
 	if a.idleAlerted == nil {
 		a.idleAlerted = map[uint64]idleAlert{}
+	}
+	if len(a.idleAlerted) == 0 {
+		anyIdle := false
+		for _, v := range views {
+			if !v.IdleSince.IsZero() {
+				anyIdle = true
+				break
+			}
+		}
+		if !anyIdle {
+			return
+		}
 	}
 	cfg := a.cfg.Get()
 	due := idleDue(views, now, a.idleAlerted, func(id uint64) idlePrefs {
@@ -843,13 +869,11 @@ func (a *App) notifyIdleAccounts(views []bitcraft.AccountView, now time.Time) {
 // temporary disconnect keeps the state so reconnecting does not restart it.
 func idleDue(views []bitcraft.AccountView, now time.Time, alerts map[uint64]idleAlert, prefs func(uint64) idlePrefs) []idleNotification {
 	var due []idleNotification
-	idle := map[uint64]bool{}
 	for _, v := range views {
 		if !v.HasData || !v.Online || v.IdleSince.IsZero() {
 			delete(alerts, v.EntityID)
 			continue
 		}
-		idle[v.EntityID] = true
 		p := prefs(v.EntityID)
 		if !p.Enabled || p.Seconds <= 0 {
 			delete(alerts, v.EntityID)
@@ -908,11 +932,20 @@ func idleDue(views []bitcraft.AccountView, now time.Time, alerts map[uint64]idle
 		due = append(due, idleNotification{AccountID: v.EntityID, Repeat: true})
 	}
 	for id := range alerts {
-		if !idle[id] {
+		if _, ok := accountViewByID(views, id); !ok {
 			delete(alerts, id)
 		}
 	}
 	return due
+}
+
+func accountViewByID(views []bitcraft.AccountView, id uint64) (bitcraft.AccountView, bool) {
+	for _, v := range views {
+		if v.EntityID == id {
+			return v, true
+		}
+	}
+	return bitcraft.AccountView{}, false
 }
 
 type travelPoint struct {
@@ -949,22 +982,17 @@ func travelDistance(a, b travelPoint) (float64, bool) {
 // has passed and whose trip reached the minimum distance. An account that
 // walks again or goes offline before then cancels its pending notification.
 func travelDue(prev, next []bitcraft.AccountView, now time.Time, pending map[uint64]travelTrack, minDistance func(uint64) int) []uint64 {
-	prevByID := make(map[uint64]bitcraft.AccountView, len(prev))
-	for _, p := range prev {
-		prevByID[p.EntityID] = p
-	}
-	nextByID := make(map[uint64]bitcraft.AccountView, len(next))
 	for _, v := range next {
-		nextByID[v.EntityID] = v
 		if !v.Connected || !v.HasData || !v.Online {
 			delete(pending, v.EntityID)
 			continue
 		}
+		p, hasPrev := accountViewByID(prev, v.EntityID)
 		if v.Travel != nil && v.Travel.Walking {
 			t, ok := pending[v.EntityID]
 			if !ok {
 				from := travelPoint{}
-				if p, ok := prevByID[v.EntityID]; ok && (p.Travel == nil || !p.Travel.Walking) {
+				if hasPrev && (p.Travel == nil || !p.Travel.Walking) {
 					from = viewTravelPoint(p)
 				}
 				t = travelTrack{from: from}
@@ -974,7 +1002,7 @@ func travelDue(prev, next []bitcraft.AccountView, now time.Time, pending map[uin
 			continue
 		}
 		t, ok := pending[v.EntityID]
-		if p, ok := prevByID[v.EntityID]; ok && travelEnded(p.Travel, now) {
+		if hasPrev && travelEnded(p.Travel, now) {
 			if !ok {
 				t = travelTrack{}
 			}
@@ -990,7 +1018,7 @@ func travelDue(prev, next []bitcraft.AccountView, now time.Time, pending map[uin
 		}
 	}
 	for id := range pending {
-		if _, ok := nextByID[id]; !ok {
+		if _, ok := accountViewByID(next, id); !ok {
 			delete(pending, id)
 		}
 	}
@@ -1025,30 +1053,30 @@ type endedBuffs struct {
 // account, and buffs that only look gone because the game data is reloading
 // must not notify.
 func buffsEnded(prev, next []bitcraft.AccountView) []endedBuffs {
-	before := make(map[uint64]bitcraft.AccountView, len(prev))
+	hasBuffs := false
 	for _, v := range prev {
-		before[v.EntityID] = v
+		if len(v.Buffs) > 0 {
+			hasBuffs = true
+			break
+		}
+	}
+	if !hasBuffs {
+		return nil
 	}
 	var out []endedBuffs
 	for _, v := range next {
 		if !v.Connected || !v.HasData || !v.Online {
 			continue
 		}
-		p, ok := before[v.EntityID]
+		p, ok := accountViewByID(prev, v.EntityID)
 		if !ok || !p.Connected || !p.HasData || !p.Online {
 			continue
 		}
-		live := make(map[int]bool, len(v.Buffs))
-		for _, b := range v.Buffs {
-			live[b.ID] = true
-		}
-		seen := map[int]bool{}
 		var gone []bitcraft.ActiveBuff
 		for _, b := range p.Buffs {
-			if live[b.ID] || seen[b.ID] {
+			if hasBuff(v.Buffs, b.ID) || hasBuff(gone, b.ID) {
 				continue
 			}
-			seen[b.ID] = true
 			gone = append(gone, b)
 		}
 		if len(gone) > 0 {
@@ -1056,6 +1084,15 @@ func buffsEnded(prev, next []bitcraft.AccountView) []endedBuffs {
 		}
 	}
 	return out
+}
+
+func hasBuff(buffs []bitcraft.ActiveBuff, id int) bool {
+	for _, b := range buffs {
+		if b.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 type endedBuffNotice struct {
@@ -1105,6 +1142,9 @@ func buffNotifyID(accountID uint64, ids []int) string {
 
 // notifyBuffsEnded reports buffs that ended between two overlay snapshots.
 func (a *App) notifyBuffsEnded(prev, next bitcraft.Snapshot) {
+	if prev.Static != int(bitcraft.StaticReady) || next.Static != int(bitcraft.StaticReady) {
+		return
+	}
 	for _, e := range buffEndNotices(a.cfg.Get(), prev, next) {
 		name := e.Username
 		if name == "" {
