@@ -449,15 +449,16 @@ func (a *App) onEvents(events []bitcraft.Event) {
 
 func (a *App) dispatchEvents(events []bitcraft.Event, st *bitcraft.Static, now time.Time) {
 	cfg := a.cfg.Get()
-	names := make(map[uint64]string, len(cfg.Accounts))
-	for _, acc := range cfg.Accounts {
-		names[acc.EntityID] = acc.Username
+	accountName := func(id uint64) string {
+		for _, acc := range cfg.Accounts {
+			if acc.EntityID == id && acc.Username != "" {
+				return acc.Username
+			}
+		}
+		return strconv.FormatUint(id, 10)
 	}
 	for _, e := range events {
-		name := names[e.AccountID]
-		if name == "" {
-			name = strconv.FormatUint(e.AccountID, 10)
-		}
+		name := accountName(e.AccountID)
 		np := cfg.accountNotificationPrefs(e.AccountID)
 		switch e.Kind {
 		case bitcraft.EventStaminaFull:
