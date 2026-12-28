@@ -146,6 +146,7 @@ type PanelPrefs struct {
 	ShowPassive        bool    `json:"show_passive"`
 	ShowPlaceables     bool    `json:"show_placeables"`
 	ShowNotifyBadges   bool    `json:"show_notify_badges"`
+	ShowGameFocus      bool    `json:"show_game_focus"`
 	HistoryOpacity     float64 `json:"history_opacity"`
 	HistoryBottomUp    bool    `json:"history_bottom_up"`
 	HistoryOpenOnStart bool    `json:"history_open_on_start"`
@@ -311,7 +312,7 @@ func defaultConfig() Config {
 		Panel: PanelPrefs{
 			Opacity: 0.8, AlwaysOnTop: true, Satiation: true,
 			ShowCurrent: true, ShowPassive: true, ShowPlaceables: true,
-			ShowNotifyBadges: true, HistoryOpacity: defaultHistoryOpacity,
+			ShowNotifyBadges: true, ShowGameFocus: true, HistoryOpacity: defaultHistoryOpacity,
 			HistoryBottomUp: true,
 		},
 		Shortcuts:  defaultShortcuts(),

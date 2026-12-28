@@ -3238,6 +3238,18 @@ func (msgs Messages) ShowNotifyBadges() string {
 	return Catalog.Format(msgs.locale, "showNotifyBadges", nil)
 }
 
+// ShowGameFocus says "Highlight the focused player's card"
+// in the language the app shows.
+func ShowGameFocus() string {
+	return Catalog.Say("showGameFocus", nil)
+}
+
+// ShowGameFocus says "Highlight the focused player's card"
+// in the language of msgs.
+func (msgs Messages) ShowGameFocus() string {
+	return Catalog.Format(msgs.locale, "showGameFocus", nil)
+}
+
 // DetachedBottomUp says "Anchor detached cards at the bottom"
 // in the language the app shows.
 func DetachedBottomUp() string {

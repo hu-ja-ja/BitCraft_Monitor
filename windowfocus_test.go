@@ -171,6 +171,83 @@ func TestTrackedGameWindowsAccountOrderAndDedup(t *testing.T) {
 	}
 }
 
+func TestAccountByPID(t *testing.T) {
+	a := bitcraft.Account{EntityID: 1, Username: "Alice", WindowKey: "owner"}
+	b := bitcraft.Account{EntityID: 2, Username: "Bob", WindowKey: "sandbox1"}
+	accounts := []bitcraft.Account{a, b}
+	views := []bitcraft.AccountView{{EntityID: 1, Online: true}, {EntityID: 2, Online: true}}
+	candidates := []gameWindowCandidate{cand(10, 7, "owner", ""), cand(20, 8, "sandbox1", "")}
+
+	if m := accountByPID(accounts, views, nil, candidates); m[7] != 1 || m[8] != 2 || len(m) != 2 {
+		t.Fatalf("accountByPID = %v, want map[7:1 8:2]", m)
+	}
+	// An account whose window resolution is ambiguous is not mapped.
+	unkeyed := bitcraft.Account{EntityID: 3, Username: "Cara"}
+	ambiguous := []gameWindowCandidate{cand(10, 7, "owner", ""), cand(20, 8, "owner", "")}
+	if m := accountByPID([]bitcraft.Account{unkeyed}, nil, nil, ambiguous); len(m) != 0 {
+		t.Fatalf("accountByPID ambiguous = %v, want empty", m)
+	}
+}
+
+func TestFocusWatcherToggleAndReresolve(t *testing.T) {
+	pid := uint32(7)
+	enabled := true
+	resolves := 0
+	var applied []uint64
+	w := &focusWatcher{
+		enabled:    func() bool { return enabled },
+		foreground: func() uint32 { return pid },
+		isGame:     func(p uint32) bool { return p == 7 },
+		resolve: func() map[uint32]uint64 {
+			resolves++
+			return map[uint32]uint64{7: 1}
+		},
+		apply: func(id uint64) { applied = append(applied, id) },
+	}
+
+	w.tick()
+	w.tick()
+	if resolves != 1 || len(applied) != 1 || applied[0] != 1 {
+		t.Fatalf("first focus: resolves=%d applied=%v, want 1 resolve and [1]", resolves, applied)
+	}
+
+	pid = 9
+	w.tick()
+	w.tick()
+	if resolves != 1 || len(applied) != 2 || applied[1] != 0 {
+		t.Fatalf("other app: resolves=%d applied=%v, want mark cleared without resolving", resolves, applied)
+	}
+
+	pid = 7
+	w.tick()
+	if len(applied) != 3 || applied[2] != 1 {
+		t.Fatalf("game focus again: applied=%v, want 1", applied)
+	}
+
+	enabled = false
+	before := resolves
+	w.tick()
+	w.tick()
+	if resolves != before || len(applied) != 4 || applied[3] != 0 {
+		t.Fatalf("disabled: resolves=%d before=%d applied=%v, want cleared without resolving", resolves, before, applied)
+	}
+
+	enabled = true
+	w.tick()
+	if resolves != before+1 || len(applied) != 5 || applied[4] != 1 {
+		t.Fatalf("re-enabled: resolves=%d before=%d applied=%v, want 1 resolve and [.. 1]", resolves, before, applied)
+	}
+
+	w.refresh(7)
+	if resolves != before+2 {
+		t.Fatalf("periodic refresh resolves=%d, want %d", resolves, before+2)
+	}
+	w.refresh(9)
+	if resolves != before+2 {
+		t.Fatalf("refresh for non-game resolved, resolves=%d", resolves)
+	}
+}
+
 func TestActivateWithHooks(t *testing.T) {
 	const target uintptr = 20
 	t.Run("nudge succeeds after refused foreground", func(t *testing.T) {

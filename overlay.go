@@ -213,6 +213,9 @@ func (a *App) accountCard(v bitcraft.AccountView) {
 func (a *App) playerCard(v bitcraft.AccountView, parent *mygo.Window) ui.Element {
 	card := ui.Row().Style(s.Dynamic(func() s.Attr {
 		st := s.Of(cardStyle, s.Background(cardBG(a.opacity.Get())))
+		if a.showGameFocus != nil && a.showGameFocus.Get() && a.focusedAccount != nil && a.focusedAccount.Get() == v.EntityID {
+			st = s.Of(st, s.BorderColor(cAccent))
+		}
 		if !v.Online && v.HasData {
 			st = s.Of(st, s.Opacity(0.72))
 		}

@@ -251,9 +251,15 @@ func entityMatches(raw string, id uint64) bool {
 	return raw == strconv.FormatUint(id, 10)
 }
 
-// trackedGameWindows resolves visible game windows in account-list order.
+// trackedWindow is one resolved game window and the account it belongs to.
+type trackedWindow struct {
+	accountID uint64
+	window    gameWindowCandidate
+}
+
+// trackedAccountWindows resolves visible game windows in account-list order.
 // Duplicate processes are omitted when more than one account maps to them.
-func trackedGameWindows(accounts []bitcraft.Account, views []bitcraft.AccountView, instances []previewInstance, candidates []gameWindowCandidate) []gameWindowCandidate {
+func trackedAccountWindows(accounts []bitcraft.Account, views []bitcraft.AccountView, instances []previewInstance, candidates []gameWindowCandidate) []trackedWindow {
 	onlineByID := make(map[uint64]bool, len(views))
 	onlineCount := 0
 	for _, v := range views {
@@ -263,14 +269,34 @@ func trackedGameWindows(accounts []bitcraft.Account, views []bitcraft.AccountVie
 		}
 	}
 	seenPID := make(map[uint32]bool, len(accounts))
-	out := make([]gameWindowCandidate, 0, len(accounts))
+	out := make([]trackedWindow, 0, len(accounts))
 	for _, acc := range accounts {
 		window, ok := pickGameWindow(acc, accounts, instances, candidates, onlineByID[acc.EntityID] && onlineCount == 1)
 		if !ok || seenPID[window.PID] {
 			continue
 		}
 		seenPID[window.PID] = true
-		out = append(out, window)
+		out = append(out, trackedWindow{accountID: acc.EntityID, window: window})
+	}
+	return out
+}
+
+// trackedGameWindows resolves visible game windows in account-list order.
+// Duplicate processes are omitted when more than one account maps to them.
+func trackedGameWindows(accounts []bitcraft.Account, views []bitcraft.AccountView, instances []previewInstance, candidates []gameWindowCandidate) []gameWindowCandidate {
+	resolved := trackedAccountWindows(accounts, views, instances, candidates)
+	out := make([]gameWindowCandidate, len(resolved))
+	for i, w := range resolved {
+		out[i] = w.window
+	}
+	return out
+}
+
+// accountByPID maps each tracked game window's process to its account.
+func accountByPID(accounts []bitcraft.Account, views []bitcraft.AccountView, instances []previewInstance, candidates []gameWindowCandidate) map[uint32]uint64 {
+	out := make(map[uint32]uint64, len(accounts))
+	for _, w := range trackedAccountWindows(accounts, views, instances, candidates) {
+		out[w.window.PID] = w.accountID
 	}
 	return out
 }

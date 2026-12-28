@@ -49,6 +49,7 @@ type App struct {
 	showPassive          *ui.Signal[bool]
 	showPlaceables       *ui.Signal[bool]
 	showNotifyBadges     *ui.Signal[bool]
+	showGameFocus        *ui.Signal[bool]
 	locale               *ui.Signal[string]
 	gameLocale           *ui.Signal[string]
 	shortcutOverlay      *ui.Signal[ui.KeyShortcut]
@@ -77,6 +78,7 @@ type App struct {
 	hotkeyUnregister     func(acc string)
 	focusGameFn          func(accountID uint64) bool
 	lastSwitchedGameHWND uintptr
+	focusedAccount       *ui.Signal[uint64]
 	cardPassiveButtons   map[uint64]ui.Element
 	buffTip              *ui.Signal[buffTip]
 	buffTipRect          ui.Rect
@@ -229,6 +231,7 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 		showPassive:          ui.NewSignal(c.Panel.ShowPassive),
 		showPlaceables:       ui.NewSignal(c.Panel.ShowPlaceables),
 		showNotifyBadges:     ui.NewSignal(c.Panel.ShowNotifyBadges),
+		showGameFocus:        ui.NewSignal(c.Panel.ShowGameFocus),
 		locale:               ui.NewSignal(c.Locale),
 		gameLocale:           ui.NewSignal(c.GameLocale),
 		shortcutOverlay:      ui.NewSignal(shortcutFromConfig(c.Shortcuts.Overlay)),
@@ -275,6 +278,7 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 		accountPrefs:         map[uint64]*accountSignals{},
 		accountDrag:          ui.NewSignal(accountDragState{}),
 		accountRowEls:        map[uint64]ui.Element{},
+		focusedAccount:       ui.NewSignal[uint64](0),
 
 		searchQuery:      ui.NewSignal(""),
 		searchResults:    ui.NewSignalFunc([]bitcraft.Player(nil), nil),
@@ -364,6 +368,7 @@ func (a *App) start() {
 	a.hub.SetGameLocale(a.gameLocale.Peek())
 	a.setPingInterval()
 	go a.loop()
+	go a.watchGameFocus()
 	a.applyHotkeys()
 	go a.pollHeldModifier()
 
@@ -447,6 +452,95 @@ func (a *App) loop() {
 				a.keepBuffTip(a.buffShownAccounts(visible, snap.Accounts))
 				a.scheduleRegion()
 			})
+		}
+	}
+}
+
+const (
+	focusPollInterval    = 50 * time.Millisecond
+	focusRefreshInterval = time.Second
+)
+
+// focusWatcher turns the foreground window into the marked account. It keeps
+// the pid-to-account map and marks only on change, so it is testable without
+// Win32 or a UI loop.
+type focusWatcher struct {
+	enabled    func() bool
+	foreground func() uint32
+	isGame     func(uint32) bool
+	resolve    func() map[uint32]uint64
+	apply      func(uint64)
+	pids       map[uint32]uint64
+	lastPID    uint32
+	lastPicked uint64
+}
+
+func (w *focusWatcher) mark(focused uint64) {
+	if focused == w.lastPicked {
+		return
+	}
+	w.lastPicked = focused
+	w.apply(focused)
+}
+
+func (w *focusWatcher) refresh(pid uint32) {
+	if pid != 0 && w.isGame(pid) {
+		w.pids = w.resolve()
+	}
+}
+
+func (w *focusWatcher) tick() {
+	if !w.enabled() {
+		w.lastPID = 0
+		w.mark(0)
+		return
+	}
+	pid := w.foreground()
+	if pid != w.lastPID {
+		w.lastPID = pid
+		// Resolve before marking so a newly focused game window is not
+		// briefly cleared while its pid is unknown.
+		w.refresh(pid)
+	}
+	w.mark(w.pids[pid])
+}
+
+// watchGameFocus marks the account whose game window is in the foreground.
+// It polls the foreground PID cheaply and enumerates game windows on a slower
+// ticker or when the foreground process changes, so the snapshot loop and
+// main thread are not held up by process enumeration.
+func (a *App) watchGameFocus() {
+	w := &focusWatcher{
+		enabled:    func() bool { return a.cfg.Get().Panel.ShowGameFocus },
+		foreground: foregroundWindowPID,
+		isGame:     isGamePID,
+		resolve: func() map[uint32]uint64 {
+			candidates := enumerateGameWindows()
+			instances := loadPreviewInstances()
+			var m map[uint32]uint64
+			mygo.RunOnMain(func() {
+				m = accountByPID(a.hub.Accounts(), a.snap.Peek().Accounts, instances, candidates)
+			})
+			return m
+		},
+		apply: func(focused uint64) {
+			mygo.RunOnMain(func() {
+				a.focusedAccount.Set(focused)
+			})
+		},
+	}
+	poll := time.NewTicker(focusPollInterval)
+	defer poll.Stop()
+	refresh := time.NewTicker(focusRefreshInterval)
+	defer refresh.Stop()
+	for {
+		select {
+		case <-a.ctx.Done():
+			return
+		case <-refresh.C:
+			w.refresh(w.lastPID)
+		case <-poll.C:
+			w.tick()
 		}
 	}
 }

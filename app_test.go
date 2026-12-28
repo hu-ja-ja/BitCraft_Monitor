@@ -114,6 +114,7 @@ func newSettingsTestApp(t *testing.T) *App {
 		showPassive:          ui.NewSignal(true),
 		showPlaceables:       ui.NewSignal(true),
 		showNotifyBadges:     ui.NewSignal(true),
+		showGameFocus:        ui.NewSignal(true),
 		detachedBottomUp:     ui.NewSignal(false),
 		notifyStamina:        ui.NewSignal(true),
 		notifyStaminaMinUse:  ui.NewSignal(0.0),

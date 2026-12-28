@@ -32,6 +32,7 @@ type prefs struct {
 	showPassive        bool
 	showPlaceables     bool
 	showNotifyBadges   bool
+	showGameFocus      bool
 	locale             string
 	gameLocale         string
 	stamina            bool
@@ -143,6 +144,7 @@ func (a *App) settingsView() {
 			showPassive:        a.showPassive.Get(),
 			showPlaceables:     a.showPlaceables.Get(),
 			showNotifyBadges:   a.showNotifyBadges.Get(),
+			showGameFocus:      a.showGameFocus.Get(),
 			locale:             a.locale.Get(),
 			gameLocale:         a.gameLocale.Get(),
 			stamina:            a.notifyStamina.Get(),
@@ -1006,6 +1008,7 @@ func (a *App) appearanceTab() {
 			})
 			switchRow(locales.AlwaysOnTop, a.alwaysOnTop)
 			switchRow(locales.ClickThrough, a.locked)
+			switchRow(locales.ShowGameFocus, a.showGameFocus)
 			ui.Row().Style(s.MinHeight(30), s.Align(s.Center), s.Justify(s.End)).Children(func() {
 				ui.Button(locales.ResetPositionAction).Style(textButtonStyle).OnClick(func() {
 					if a.overlay != nil {

@@ -6,6 +6,7 @@ import (
 	"path"
 	"runtime"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -26,16 +27,25 @@ var (
 	procKeybdEvent           = user32.NewProc("keybd_event")
 )
 
-// enumerateGameWindows lists visible BitCraft.exe windows with the process
-// owner and Sandboxie name needed to tell instances apart. bitcraft-preview
-// finds the same windows the same way for its DWM thumbnails.
-func enumerateGameWindows() []gameWindowCandidate {
-	var out []gameWindowCandidate
-	procInfo := map[uint32]bool{} // pid -> is BitCraft.exe
-	owners := map[uint32]string{}
+// enumWindowsState is the per-call state of enumWindowsCallback. The callback
+// slot is allocated once per process: syscall.NewCallback has a fixed budget
+// and calling it on every poll crashes with "too many callback functions".
+type enumWindowsCall struct {
+	out      []gameWindowCandidate
+	procInfo map[uint32]bool // pid -> is BitCraft.exe
+	owners   map[uint32]string
+}
 
-	cb := syscall.NewCallback(func(hwnd uintptr, _ uintptr) uintptr {
+var (
+	enumWindowsMu  sync.Mutex
+	enumWindowsCur *enumWindowsCall
+
+	enumWindowsCallback = syscall.NewCallback(func(hwnd uintptr, _ uintptr) uintptr {
 		defer func() { _ = recover() }()
+		st := enumWindowsCur
+		if st == nil {
+			return 1
+		}
 		h := windows.HWND(hwnd)
 		if !windows.IsWindowVisible(h) {
 			return 1
@@ -45,12 +55,12 @@ func enumerateGameWindows() []gameWindowCandidate {
 		if pid == 0 {
 			return 1
 		}
-		isGame, known := procInfo[pid]
+		isGame, known := st.procInfo[pid]
 		if !known {
 			isGame = processIsBitCraft(pid)
-			procInfo[pid] = isGame
+			st.procInfo[pid] = isGame
 			if isGame {
-				owners[pid] = processOwner(pid)
+				st.owners[pid] = processOwner(pid)
 			}
 		}
 		if !isGame {
@@ -60,16 +70,31 @@ func enumerateGameWindows() []gameWindowCandidate {
 		if strings.Contains(strings.ToLower(title), "melonloader") {
 			return 1 // Mod loader console, not the game window.
 		}
-		out = append(out, gameWindowCandidate{
+		st.out = append(st.out, gameWindowCandidate{
 			HWND:    hwnd,
 			PID:     pid,
-			Owner:   owners[pid],
+			Owner:   st.owners[pid],
 			Sandbox: parseSandboxName(title),
 		})
 		return 1
 	})
-	_ = windows.EnumWindows(cb, nil)
-	return out
+)
+
+// enumerateGameWindows lists visible BitCraft.exe windows with the process
+// owner and Sandboxie name needed to tell instances apart. bitcraft-preview
+// finds the same windows the same way for its DWM thumbnails.
+func enumerateGameWindows() []gameWindowCandidate {
+	enumWindowsMu.Lock()
+	defer enumWindowsMu.Unlock()
+
+	st := &enumWindowsCall{
+		procInfo: map[uint32]bool{},
+		owners:   map[uint32]string{},
+	}
+	enumWindowsCur = st
+	defer func() { enumWindowsCur = nil }()
+	_ = windows.EnumWindows(enumWindowsCallback, nil)
+	return st.out
 }
 
 // foregroundGameWindow returns the active BitCraft window, or zero when
@@ -85,6 +110,23 @@ func foregroundGameWindow() uintptr {
 		return 0
 	}
 	return uintptr(hwnd)
+}
+
+// foregroundWindowPID returns the process of the foreground window, or zero
+// when there is none. It does not check what the process is, so polling it is
+// cheap from the focus watcher.
+func foregroundWindowPID() uint32 {
+	hwnd := windows.GetForegroundWindow()
+	if hwnd == 0 {
+		return 0
+	}
+	var pid uint32
+	windows.GetWindowThreadProcessId(hwnd, &pid)
+	return pid
+}
+
+func isGamePID(pid uint32) bool {
+	return pid != 0 && processIsBitCraft(pid)
 }
 
 func processIsBitCraft(pid uint32) bool {
