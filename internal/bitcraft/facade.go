@@ -601,19 +601,24 @@ func buildStatic(c *backend.Catalog) *Static {
 			Beneficial: b.Beneficial,
 			Icon:       rune(b.Icon),
 		}
-		for _, st := range b.Stats {
-			bf.Stats = append(bf.Stats, BuffStat{Type: int(st.Type), Value: st.Value, Percent: st.Percent})
+		if n := len(b.Stats); n > 0 {
+			bf.Stats = make([]BuffStat, n)
+			for i, st := range b.Stats {
+				bf.Stats[i] = BuffStat{Type: int(st.Type), Value: st.Value, Percent: st.Percent}
+			}
 		}
 		s.Buffs[id] = bf
-		if len(b.Origins) > 0 {
-			for _, o := range b.Origins {
-				s.BuffOrigins[id] = append(s.BuffOrigins[id], BuffOrigin{
+		if n := len(b.Origins); n > 0 {
+			origins := make([]BuffOrigin, n)
+			for i, o := range b.Origins {
+				origins[i] = BuffOrigin{
 					Kind:   BuffOriginKind(o.Kind),
 					ID:     int(o.ID),
 					Name:   o.Name,
 					Chance: o.Chance,
-				})
+				}
 			}
+			s.BuffOrigins[id] = origins
 		}
 	}
 	for _, e := range c.StatNames {

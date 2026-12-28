@@ -338,8 +338,20 @@ func (a *App) rememberNotify(accountID uint64, kind notifyKind, now time.Time) {
 func (a *App) notifyBadgesFor(accountID uint64, now time.Time) []recentNotify {
 	a.notifyMu.Lock()
 	defer a.notifyMu.Unlock()
+	list := a.recentNotify[accountID]
+	all := len(list) > 0
+	for _, n := range list {
+		if n.kind == notifyTest || !now.Before(n.until) {
+			all = false
+			break
+		}
+	}
+	if all {
+		// Published badge slices are replaced, never edited in place.
+		return list
+	}
 	var out []recentNotify
-	for _, n := range a.recentNotify[accountID] {
+	for _, n := range list {
 		if n.kind != notifyTest && now.Before(n.until) {
 			out = append(out, n)
 		}
@@ -391,12 +403,26 @@ func (a *App) badgeTickDue(now time.Time) bool {
 	defer a.notifyMu.Unlock()
 	due := false
 	for accountID, list := range a.recentNotify {
-		kept := list[:0]
+		if len(list) == 0 {
+			delete(a.recentNotify, accountID)
+			continue
+		}
+		due = true
+		changed := false
+		for _, n := range list {
+			if !now.Before(n.until) {
+				changed = true
+				break
+			}
+		}
+		if !changed {
+			continue
+		}
+		kept := make([]recentNotify, 0, len(list))
 		for _, n := range list {
 			if now.Before(n.until) {
 				kept = append(kept, n)
 			}
-			due = true
 		}
 		if len(kept) == 0 {
 			delete(a.recentNotify, accountID)
