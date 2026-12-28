@@ -22,7 +22,7 @@ func (a *App) buffBadges(owner uint64, buffs []bitcraft.ActiveBuff, live func() 
 	if len(buffs) == 0 {
 		return
 	}
-	row := ui.Row().Style(s.Gap(0), s.Align(s.Center), s.NoShrink(true))
+	row := ui.Row().Style(s.Gap(0), s.Align(s.Center), s.NoShrink(true)).DragWindow()
 	row.OnHover(func(in bool) {
 		if in {
 			a.buffHideSeq++
@@ -57,6 +57,15 @@ func (a *App) buffBadges(owner uint64, buffs []bitcraft.ActiveBuff, live func() 
 			)
 			more.Label(strings.Join(rest, "\n"))
 		}
+		// While the card gesture's modifiers are held, the press feeds the
+		// gesture instead of dragging; hover still reaches the row around
+		// this catcher.
+		ui.Show(func() bool {
+			return a.cardLayerHeldGet()
+		}, func() {
+			ui.Box().Style(s.Position(s.Absolute), s.Insets(0)).
+				Role(ui.RoleNone).OnClick(func() {})
+		})
 	})
 }
 

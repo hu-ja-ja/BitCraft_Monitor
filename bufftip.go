@@ -1,6 +1,7 @@
 package main
 
 import (
+	"math"
 	"slices"
 	"time"
 
@@ -105,6 +106,7 @@ func (a *App) showBuffTip(owner uint64, parent *mygo.Window, ids []int, name str
 	})
 	if !w.IsVisible() {
 		a.buffTipAlpha = 0
+		a.buffFadeTo = 0
 		w.SetOpacity(0)
 		w.ShowInactive()
 	}
@@ -119,22 +121,29 @@ const (
 // fadeBuffTip ramps the tip to alpha: shown, it rises to 1, hidden, it falls
 // to 0 before the window goes. The newest fade outranks the rest.
 func (a *App) fadeBuffTip(w buffTipWindow, to float64) {
+	from := a.buffTipAlpha
+	// Pointer moves over the same badge repeat this fade; keep the one running.
+	if from != to && a.buffFadeTo == to {
+		return
+	}
 	a.buffFadeSeq++
 	seq := a.buffFadeSeq
-	from := a.buffTipAlpha
 	if a.overlayCtx == nil || from == to {
+		a.buffFadeTo = to
 		a.buffTipAlpha = to
 		w.SetOpacity(to)
 		a.finishBuffFade(w, to, seq)
 		return
 	}
+	a.buffFadeTo = to
 	start := time.Now()
+	dur := time.Duration(float64(buffTipFade) * math.Abs(to-from))
 	var step func()
 	step = func() {
 		if a.buffFadeSeq != seq {
 			return
 		}
-		p := min(float64(time.Since(start))/float64(buffTipFade), 1)
+		p := min(float64(time.Since(start))/float64(dur), 1)
 		a.buffTipAlpha = from + (to-from)*p
 		w.SetOpacity(a.buffTipAlpha)
 		if p >= 1 {

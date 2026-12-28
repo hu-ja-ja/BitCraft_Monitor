@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/i18n"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -1089,5 +1090,96 @@ func TestCtrlClickCardFocusesGameAndKeepsButtonAndDrag(t *testing.T) {
 	tt.ClickAt(ui.Point{X: r.X + r.W - 10, Y: r.Y + 10})
 	if tt.WindowDrags() == 0 {
 		t.Fatal("plain click on the card stopped dragging the window")
+	}
+}
+
+func TestLockedOverlayRegionOnlyUnlockButton(t *testing.T) {
+	if got, want := lockedOverlayRegion(ui.Rect{}), []mygo.Rectangle{{X: overlayWidth - 38, Y: 4, Width: 32, Height: 28}}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("fallback locked region = %+v, want %+v", got, want)
+	}
+	got := lockedOverlayRegion(ui.Rect{X: 260, Y: 4, W: 32, H: 28})
+	want := []mygo.Rectangle{{X: 258, Y: 2, Width: 36, Height: 32}}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("locked region = %+v, want unlock button %+v", got, want)
+	}
+}
+
+func TestBuffHoverAndDragMatrix(t *testing.T) {
+	cases := []struct {
+		name      string
+		locked    bool
+		ctrl      bool
+		wantDrag  bool
+		wantFocus bool
+	}{
+		{"unlocked", false, false, true, false},
+		{"unlocked with Ctrl", false, true, false, true},
+		{"locked with Ctrl", true, true, false, true},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			a := newOverlayTestApp(t)
+			card := bitcraft.AccountView{
+				EntityID: 7, Username: "Alice", HasData: true, Online: true, Connected: true,
+				Stamina: 10, MaxStamina: 10,
+				Buffs: []bitcraft.ActiveBuff{{
+					ID: 5, Name: "Haste", Beneficial: true,
+					Stats: []bitcraft.ActiveBuffStat{{Name: "Speed", Value: 0.1, Percent: true}},
+				}},
+			}
+			a.visible.Set([]bitcraft.AccountView{card})
+			a.accounts = ui.NewSignalFunc([]bitcraft.AccountView{card}, nil)
+			a.buffTip = ui.NewSignalFunc(buffTip{}, nil)
+			var made []*fakeBuffTipWindow
+			a.buffTipWindowFactory = func(opts mygo.FlyoutOptions) buffTipWindow {
+				w := &fakeBuffTipWindow{opts: opts}
+				made = append(made, w)
+				return w
+			}
+			a.locked.Set(tc.locked)
+			a.ctrlHeld.Set(tc.ctrl)
+			a.cardLayerHeld.Set(tc.ctrl)
+			var focused uint64
+			a.focusGameFn = func(id uint64) bool { focused = id; return true }
+			parent := &mygo.Window{}
+			tt := ui.NewTester(func() {
+				ui.Current().SetTheme(appTheme())
+				root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill))
+				a.overlayMenu(root)
+				root.Children(func() {
+					a.cardEls[7] = a.playerCard(card, parent)
+				})
+			}, overlayWidth, 400)
+			t.Cleanup(tt.Close)
+			tt.SetLocale("ja")
+			tt.Frame()
+			tt.Frame()
+			buff, ok := tt.Find("Haste")
+			if !ok {
+				t.Fatal("buff badge missing")
+			}
+			if tc.ctrl {
+				tt.HoldModifiers(ui.Ctrl)
+			}
+			tt.MoveTo(buff.Center())
+			tt.Advance(400 * time.Millisecond)
+			tt.Frame()
+			got := a.buffTip.Peek()
+			if got.Name != "Haste" || len(got.Stats) != 1 || got.Stats[0].Name != "Speed" {
+				t.Fatalf("buff tip = %+v, want Haste with Speed effect", got)
+			}
+			if len(made) != 1 || !made[0].visible {
+				t.Fatalf("buff tip window made=%d visible=%v, want one shown", len(made), len(made) == 1 && made[0].visible)
+			}
+			tt.PressButton(buff.Center(), 0, 1)
+			dragged := tt.WindowDrags() > 0
+			tt.ReleaseButton(buff.Center(), 0)
+			if dragged != tc.wantDrag {
+				t.Fatalf("dragged = %v, want %v", dragged, tc.wantDrag)
+			}
+			if tc.wantFocus != (focused == 7) {
+				t.Fatalf("focused = %d, want focus %v", focused, tc.wantFocus)
+			}
+		})
 	}
 }

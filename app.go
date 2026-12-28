@@ -97,6 +97,7 @@ type App struct {
 	buffSeq              int
 	buffPending          *buffTarget
 	buffFadeSeq          int
+	buffFadeTo           float64
 	buffTipAlpha         float64
 
 	notifyStamina        *ui.Signal[bool]

@@ -1535,6 +1535,21 @@ func TestKeepBuffTip(t *testing.T) {
 	}
 }
 
+func TestBuffTipFadeDoesNotRestartForSameTarget(t *testing.T) {
+	a := newOverlayTestApp(t)
+	tt := ui.NewTester(func() { a.overlayCtx = ui.Current() }, 10, 10)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+	w := &fakeBuffTipWindow{visible: true}
+	a.buffTipWin = w
+	a.fadeBuffTip(w, 1)
+	seq := a.buffFadeSeq
+	a.fadeBuffTip(w, 1)
+	if a.buffFadeSeq != seq {
+		t.Fatalf("same-target fade restarted: seq %d -> %d", seq, a.buffFadeSeq)
+	}
+}
+
 func TestBuffTipStatsFollowSignal(t *testing.T) {
 	a := &App{buffTip: ui.NewSignalFunc(buffTip{
 		Name: "A", Stats: []bitcraft.ActiveBuffStat{{Name: "Speed", Value: 0.1, Percent: true}},

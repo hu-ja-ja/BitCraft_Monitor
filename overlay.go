@@ -303,8 +303,13 @@ func (a *App) playerCard(v bitcraft.AccountView, parent *mygo.Window) ui.Element
 		}
 		return st
 	}), s.Align(s.Stretch))
-	card.DragWindow()
 	card.Children(func() {
+		// The drag surface sits behind the content so interactive parts such
+		// as buff badges keep the pointer, and yields while a card gesture's
+		// modifiers are held so that gesture can run instead of a drag.
+		ui.Box().Style(
+			s.Position(s.Absolute), s.Insets(0),
+		).DragWindow().PassThrough(func() bool { return a.cardLayerHeldGet() })
 		ui.Box().Style(s.Width(3), s.Height(s.Fill), s.Background(cardStripe(v)))
 		ui.Column().Style(s.Grow(1), s.MinWidth(0), s.Padding(8), s.Gap(6)).Children(func() {
 			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
@@ -408,16 +413,6 @@ func (a *App) playerCard(v bitcraft.AccountView, parent *mygo.Window) ui.Element
 					}
 				})
 			})
-		})
-		// While a left-button card gesture's modifiers are held, this sheet
-		// takes the press instead of the drag handle so the gesture can run.
-		// Controls inside the card keep their own clicks.
-		ui.Show(func() bool { return a.cardLayerHeldGet() }, func() {
-			ui.Box().Style(
-				s.Position(s.Absolute), s.Insets(0),
-			).HitTest(func(x, y float32, r ui.Rect) bool {
-				return !a.cardControlAt(v.EntityID, ui.Point{X: x, Y: y})
-			}).Role(ui.RoleNone).OnClick(func() {})
 		})
 	})
 	return card

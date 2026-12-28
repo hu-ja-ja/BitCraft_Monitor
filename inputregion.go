@@ -16,12 +16,7 @@ func (a *App) applyLock(locked bool) {
 	if a.overlay != nil {
 		if locked {
 			a.hideBuffTipNow()
-			a.setOverlayInputRegion([]mygo.Rectangle{{
-				X:      overlayWidth - 38,
-				Y:      4,
-				Width:  32,
-				Height: 28,
-			}})
+			a.setOverlayInputRegion(lockedOverlayRegion(ui.Rect{}))
 		} else {
 			// Apply at once for a held unlock modifier, then again once the
 			// newly unlocked controls have laid out.
@@ -104,24 +99,11 @@ func (a *App) updateRegion() {
 		return
 	}
 	if a.effectiveLockedPeek() {
+		var unlock ui.Rect
 		if a.unlockEl.Valid() {
-			r := a.unlockEl.Bounds()
-			if r.W > 0 && r.H > 0 {
-				a.setOverlayInputRegion([]mygo.Rectangle{{
-					X:      int(r.X) - 2,
-					Y:      int(r.Y) - 2,
-					Width:  int(r.W) + 4,
-					Height: int(r.H) + 4,
-				}})
-				return
-			}
+			unlock = a.unlockEl.Bounds()
 		}
-		a.setOverlayInputRegion([]mygo.Rectangle{{
-			X:      overlayWidth - 38,
-			Y:      4,
-			Width:  32,
-			Height: 28,
-		}})
+		a.setOverlayInputRegion(lockedOverlayRegion(unlock))
 		return
 	}
 	rects := make([]mygo.Rectangle, 0, len(a.cardEls)+4)
@@ -169,6 +151,25 @@ func (a *App) updateRegion() {
 		return cmp.Compare(a.Height, b.Height)
 	})
 	a.setOverlayInputRegion(rects)
+}
+
+// lockedOverlayRegion is the overlay part that takes clicks while locked:
+// the unlock button, or its fixed corner until it has laid out.
+func lockedOverlayRegion(unlock ui.Rect) []mygo.Rectangle {
+	if unlock.W > 0 && unlock.H > 0 {
+		return []mygo.Rectangle{{
+			X:      int(unlock.X) - 2,
+			Y:      int(unlock.Y) - 2,
+			Width:  int(unlock.W) + 4,
+			Height: int(unlock.H) + 4,
+		}}
+	}
+	return []mygo.Rectangle{{
+		X:      overlayWidth - 38,
+		Y:      4,
+		Width:  32,
+		Height: 28,
+	}}
 }
 
 func (a *App) accountExistsPeek(id uint64) bool {
