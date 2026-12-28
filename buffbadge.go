@@ -18,7 +18,7 @@ const (
 	buffBadgeWidth = 32
 )
 
-func (a *App) buffBadges(owner uint64, buffs []bitcraft.ActiveBuff, parent *mygo.Window) {
+func (a *App) buffBadges(owner uint64, buffs []bitcraft.ActiveBuff, live func() bitcraft.AccountView, parent *mygo.Window) {
 	if len(buffs) == 0 {
 		return
 	}
@@ -31,14 +31,21 @@ func (a *App) buffBadges(owner uint64, buffs []bitcraft.ActiveBuff, parent *mygo
 		}
 	})
 	row.OnPointerMove(func(x, _ float32) {
-		a.hoverBuffTip(owner, buffs, x, row.Bounds(), parent)
+		a.hoverBuffTip(owner, live().Buffs, x, row.Bounds(), parent)
 	})
 	row.Children(func() {
 		for i, b := range buffs {
 			if i >= maxBuffBadges {
 				break
 			}
-			a.buffBadge(b)
+			idx := i
+			a.buffBadge(b, func() time.Duration {
+				current := live().Buffs
+				if idx < len(current) && current[idx].ID == b.ID {
+					return current[idx].Remaining
+				}
+				return b.Remaining
+			})
 		}
 		if len(buffs) > maxBuffBadges {
 			rest := make([]string, 0, len(buffs)-maxBuffBadges)
@@ -87,14 +94,14 @@ func (a *App) hoverBuffTip(owner uint64, buffs []bitcraft.ActiveBuff, x float32,
 	})
 }
 
-func (a *App) buffBadge(b bitcraft.ActiveBuff) {
+func (a *App) buffBadge(b bitcraft.ActiveBuff, remaining func() time.Duration) {
 	col := ui.Column().Style(s.Width(buffBadgeWidth), s.Padding(0, 2), s.Align(s.Center), s.NoShrink(true))
 	col.Label(b.Name)
 	col.Children(func() {
 		if b.Persistent {
 			ui.Box().Style(s.Height(10))
 		} else {
-			ui.Text(buffTime(b.Remaining)).Style(
+			ui.Text(func() string { return buffTime(remaining()) }).Style(
 				s.Font(fontMono), s.FontSize(8), s.TextColor(cMuted), s.NoWrap(true),
 			)
 		}

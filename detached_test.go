@@ -2,7 +2,9 @@ package main
 
 import (
 	"path/filepath"
+	"slices"
 	"testing"
+	"time"
 
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/i18n"
@@ -332,6 +334,57 @@ func TestDetachedWindowShowsSameCardWithoutHeader(t *testing.T) {
 	}
 	if (*made)[0].height <= 0 || (*made)[0].width != detachedCardWidth {
 		t.Fatalf("detached height did not follow content: %dx%d", (*made)[0].width, (*made)[0].height)
+	}
+}
+
+func TestDetachedWindowTimerTickKeepsCardRow(t *testing.T) {
+	i18n.SetLocaleFunc(func() string { return "ja" })
+	t.Cleanup(func() { i18n.SetLocaleFunc(nil) })
+	now := time.Now()
+	base := bitcraft.AccountView{
+		EntityID: 7, Username: "Alice", HasData: true, Online: true, Connected: true,
+		Stamina: 80, MaxStamina: 100, Health: 90, MaxHealth: 100,
+		Passive: []bitcraft.PassiveCraft{{
+			RecipeID: 1, Name: "Cloth", CityID: 7, City: "Akira",
+			Status: bitcraft.PassiveProcessing, ETA: now.Add(15 * time.Second), Remaining: 15 * time.Second,
+		}},
+	}
+	a := newDetachedTestApp(t, base)
+	made := newFakeDetachedWindows(a)
+	a.setDetached(7, true)
+	tt := ui.NewTester(func() {
+		ui.Current().SetTheme(appTheme())
+		a.detachedWindowView(7)
+	}, detachedCardWidth, 500)
+	t.Cleanup(tt.Close)
+	tt.Frame()
+	tt.Frame()
+	if !tt.HasText("00:15") {
+		t.Fatalf("detached card missing timer: %q", tt.Texts())
+	}
+
+	next := base
+	next.Health = 70
+	next.Stamina = 60
+	next.Passive = slices.Clone(base.Passive)
+	next.Passive[0].Remaining = 14 * time.Second
+	snap := a.snap.Peek()
+	snap.Now = now.Add(time.Second)
+	snap.Accounts = []bitcraft.AccountView{next}
+	nodes := tt.Stats().Made
+	a.snap.Set(snap)
+	a.accounts.Set(snap.Accounts)
+	tt.Frame()
+	if got := tt.Stats().Made; got != nodes {
+		t.Fatalf("timer tick rebuilt %d detached card nodes", got-nodes)
+	}
+	for _, want := range []string{"70 / 100", "60 / 100", "00:14"} {
+		if !tt.HasText(want) {
+			t.Fatalf("updated detached card missing %q: %q", want, tt.Texts())
+		}
+	}
+	if len(*made) != 1 {
+		t.Fatalf("detached windows = %d, want 1", len(*made))
 	}
 }
 

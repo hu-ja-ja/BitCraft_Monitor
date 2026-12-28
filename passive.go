@@ -122,6 +122,10 @@ func passiveCityHeading(name string) {
 }
 
 func (a *App) passiveSection(v bitcraft.AccountView) {
+	a.passiveSectionLive(v, func() bitcraft.AccountView { return v })
+}
+
+func (a *App) passiveSectionLive(v bitcraft.AccountView, live func() bitcraft.AccountView) {
 	ui.Row().Style(s.Width(s.Fill), s.Gap(6), s.Align(s.Center)).Children(func() {
 		ui.Text(locales.PassiveLabel).Style(labelStyle)
 		ui.Spacer()
@@ -130,16 +134,38 @@ func (a *App) passiveSection(v bitcraft.AccountView) {
 		})
 		a.rememberCardPassiveButton(v.EntityID, btn)
 	})
+	// Preview order and count stay tied to the built structure; values in each
+	// row follow the live merged winner.
 	preview := mergePassiveCrafts(v.Passive)
 	for i, c := range preview {
 		if i >= passivePreviewCount {
 			break
 		}
-		passiveCraft(c, true)
+		c := c
+		passiveCraftLive(c, true, func() bitcraft.PassiveCraft {
+			return passiveWinner(live().Passive, c.CityID, c.RecipeID, c)
+		})
 	}
 	if len(preview) > passivePreviewCount {
 		ui.Text(locales.MoreItems(len(preview) - passivePreviewCount)).Style(faintStyle)
 	}
+}
+
+// passiveWinner picks the craft mergePassiveCrafts keeps for a recipe in a
+// city: the first of the longest running ones.
+func passiveWinner(crafts []bitcraft.PassiveCraft, cityID uint64, recipeID int, fallback bitcraft.PassiveCraft) bitcraft.PassiveCraft {
+	best := fallback
+	found := false
+	for _, c := range crafts {
+		if c.CityID != cityID || c.RecipeID != recipeID {
+			continue
+		}
+		if !found || c.Remaining > best.Remaining {
+			best = c
+			found = true
+		}
+	}
+	return best
 }
 
 type passiveWindowHandle interface {

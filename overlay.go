@@ -38,9 +38,11 @@ func (a *App) overlayView() {
 					})
 				})
 			})
-			ui.For(accounts, func(v bitcraft.AccountView) uint64 { return v.EntityID }, func(v bitcraft.AccountView) {
-				a.accountCard(v)
-			})
+			ui.For(
+				func() []cardRow { return cardRows(accounts.Get()) },
+				func(r cardRow) uint64 { return r.view.EntityID },
+				func(r cardRow) { a.accountCard(r.view) },
+			)
 			a.overlayFooter()
 		})
 	})
@@ -203,6 +205,85 @@ func (a *App) notifyBadges(accountID uint64) {
 	})
 }
 
+// cardRow keeps the full view for a new row while comparing only the fields
+// that decide the card's structure. Timer and progress changes leave the row
+// standing so its bindings update the shown values in place.
+type cardRow struct {
+	view      bitcraft.AccountView
+	structure bitcraft.AccountView
+}
+
+func (r cardRow) Equal(o cardRow) bool { return r.structure.Equal(o.structure) }
+
+func cardRows(accs []bitcraft.AccountView) []cardRow {
+	rows := make([]cardRow, len(accs))
+	for i, v := range accs {
+		rows[i] = cardRow{view: v, structure: cardStructure(v)}
+	}
+	return rows
+}
+
+// cardStructure blanks the values that change on a tick or progress step and
+// are read live inside a card, leaving what decides which elements the card
+// holds.
+func cardStructure(v bitcraft.AccountView) bitcraft.AccountView {
+	v.Stamina, v.MaxStamina = 0, 0
+	v.Satiation, v.MaxSatiation = 0, 0
+	v.Health, v.MaxHealth = 0, 0
+	if v.Current != nil {
+		c := *v.Current
+		c.Value, c.Max = 0, 0
+		v.Current = &c
+	}
+	if v.Travel != nil {
+		t := *v.Travel
+		t.EndsAt = time.Time{}
+		v.Travel = &t
+	}
+	v.Position = nil
+	if len(v.Passive) > 0 {
+		list := make([]bitcraft.PassiveCraft, len(v.Passive))
+		for i, c := range v.Passive {
+			c.ETA = time.Time{}
+			c.Remaining = 0
+			list[i] = c
+		}
+		v.Passive = list
+	}
+	if len(v.Placeables) > 0 {
+		list := make([]bitcraft.Placeable, len(v.Placeables))
+		for i, p := range v.Placeables {
+			p.Remaining = 0
+			list[i] = p
+		}
+		v.Placeables = list
+	}
+	if len(v.Buffs) > 0 {
+		list := make([]bitcraft.ActiveBuff, len(v.Buffs))
+		for i, b := range v.Buffs {
+			b.Remaining = 0
+			list[i] = b
+		}
+		v.Buffs = list
+	}
+	return v
+}
+
+// cardAccount reads id's newest view from the snapshot so bindings in an
+// already built card follow timers and progress in place. The built view is
+// the fallback while the snapshot does not carry the account.
+func (a *App) cardAccount(id uint64, built bitcraft.AccountView) bitcraft.AccountView {
+	if a.snap == nil {
+		return built
+	}
+	for _, v := range a.snap.Get().Accounts {
+		if v.EntityID == id {
+			return v
+		}
+	}
+	return built
+}
+
 func (a *App) accountCard(v bitcraft.AccountView) {
 	card := a.playerCard(v, a.overlay)
 	a.cardEls[v.EntityID] = card
@@ -211,6 +292,7 @@ func (a *App) accountCard(v bitcraft.AccountView) {
 // playerCard builds one account card shared by the overlay and its detached
 // window. The window drag and buff tooltip follow the window showing it.
 func (a *App) playerCard(v bitcraft.AccountView, parent *mygo.Window) ui.Element {
+	live := func() bitcraft.AccountView { return a.cardAccount(v.EntityID, v) }
 	card := ui.Row().Style(s.Dynamic(func() s.Attr {
 		st := s.Of(cardStyle, s.Background(cardBG(a.opacity.Get())))
 		if a.showGameFocus != nil && a.showGameFocus.Get() && a.focusedAccount != nil && a.focusedAccount.Get() == v.EntityID {
@@ -234,7 +316,7 @@ func (a *App) playerCard(v bitcraft.AccountView, parent *mygo.Window) ui.Element
 					a.notifyBadges(v.EntityID)
 					ui.Spacer()
 				})
-				a.buffBadges(v.EntityID, v.Buffs, parent)
+				a.buffBadges(v.EntityID, v.Buffs, live, parent)
 				ui.Text(regionText(v.Region, v.RegionName)).Style(mutedStyle, s.NoWrap(true))
 			})
 
@@ -247,26 +329,46 @@ func (a *App) playerCard(v bitcraft.AccountView, parent *mygo.Window) ui.Element
 			ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
 				ui.Show(func() bool { return display().Health }, func() {
 					ui.Text(locales.HealthLabel).Style(labelStyle)
-					ui.Text(fmtNum(v.Health) + " / " + fmtNum(v.MaxHealth)).Style(monoStyle)
+					ui.Text(func() string {
+						x := live()
+						return fmtNum(x.Health) + " / " + fmtNum(x.MaxHealth)
+					}).Style(monoStyle)
 				})
 				ui.Spacer()
 				ui.Text(locales.StaminaLabel).Style(labelStyle)
-				ui.Text(fmtNum(v.Stamina) + " / " + fmtNum(v.MaxStamina)).Style(monoStyle)
+				ui.Text(func() string {
+					x := live()
+					return fmtNum(x.Stamina) + " / " + fmtNum(x.MaxStamina)
+				}).Style(monoStyle)
 			})
 			ui.Show(func() bool { return display().Satiation }, func() {
-				progressBarHeight(v.Satiation, v.MaxSatiation, cSatiation, 2)
+				progressBarLive(func() (float64, float64) {
+					x := live()
+					return x.Satiation, x.MaxSatiation
+				}, func() s.Color { return cSatiation }, 2)
 			})
-			progressBar(v.Stamina, v.MaxStamina, cAccent)
+			progressBarLive(func() (float64, float64) {
+				x := live()
+				return x.Stamina, x.MaxStamina
+			}, func() s.Color { return cAccent }, 5)
 			ui.Show(func() bool { return display().Health }, func() {
-				progressBar(v.Health, v.MaxHealth, healthColor(v))
+				progressBarLive(func() (float64, float64) {
+					x := live()
+					return x.Health, x.MaxHealth
+				}, func() s.Color { return healthColor(live()) }, 5)
 			})
 
 			ui.Show(func() bool { return display().Current && v.Current != nil }, func() {
-				currentActionView(v.Current)
+				currentActionLiveView(v.Current, func() *bitcraft.CurrentAction {
+					if c := live().Current; c != nil {
+						return c
+					}
+					return v.Current
+				})
 			})
 
 			ui.Show(func() bool { return display().Passive && len(v.Passive) > 0 }, func() {
-				a.passiveSection(v)
+				a.passiveSectionLive(v, live)
 			})
 
 			ui.Show(func() bool { return display().Placeables && len(v.Placeables) > 0 }, func() {
@@ -275,7 +377,9 @@ func (a *App) playerCard(v bitcraft.AccountView, parent *mygo.Window) ui.Element
 					if i >= 2 {
 						break
 					}
-					placeableRow(p)
+					placeableRow(p, func() time.Duration {
+						return placeableRemaining(live().Placeables, p.PlaceableID, p.Remaining)
+					})
 				}
 				if len(v.Placeables) > 2 {
 					ui.Text(locales.MoreItems(len(v.Placeables) - 2)).Style(faintStyle)
@@ -299,7 +403,7 @@ func (a *App) playerCard(v bitcraft.AccountView, parent *mygo.Window) ui.Element
 					default:
 						ui.Text(func() string {
 							seconds := a.cfg.Get().accountNotificationPrefs(v.EntityID).IdleSeconds
-							return idleStatusLabel(v, seconds, a.nowGet())
+							return idleStatusLabel(live(), seconds, a.nowGet())
 						}).Style(faintStyle)
 					}
 				})

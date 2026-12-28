@@ -571,7 +571,10 @@ window behavior, locale, fetch narrowing, ping cadence, notification badge
 state, and persistence. Slider-like writes are coalesced for 300 ms and
 flushed on quit. Settings account rows use a stable projection rather than the
 per-second `AccountView`, so timers do not rebuild a row while the user types
-or drags it.
+or drags it. Player card rows likewise compare only structural `AccountView`
+fields and read changing values such as timers, progress, health, and stamina
+live from the snapshot, so a card field shown in the UI must belong to one
+side or the other.
 
 The ping display uses a five-second interval; the normal interval is 30
 seconds. Health and satiation alert state is cleared when both display and

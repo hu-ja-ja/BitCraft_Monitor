@@ -330,15 +330,15 @@ func (a *App) detachedWindowView(accountID uint64) {
 	})
 	root.Children(func() {
 		ui.For(
-			func() []bitcraft.AccountView {
+			func() []cardRow {
 				if v, ok := a.detachedWindowAccount(accountID); ok {
-					return []bitcraft.AccountView{v}
+					return []cardRow{{view: v, structure: cardStructure(v)}}
 				}
 				return nil
 			},
-			func(v bitcraft.AccountView) uint64 { return v.EntityID },
-			func(v bitcraft.AccountView) {
-				a.playerCard(v, a.detachedWindowParent(accountID))
+			func(r cardRow) uint64 { return r.view.EntityID },
+			func(r cardRow) {
+				a.playerCard(r.view, a.detachedWindowParent(accountID))
 			},
 		)
 	})

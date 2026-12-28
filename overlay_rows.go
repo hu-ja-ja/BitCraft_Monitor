@@ -2,6 +2,7 @@ package main
 
 import (
 	"strconv"
+	"time"
 
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
@@ -10,6 +11,10 @@ import (
 )
 
 func currentActionView(c *bitcraft.CurrentAction) {
+	currentActionLiveView(c, func() *bitcraft.CurrentAction { return c })
+}
+
+func currentActionLiveView(c *bitcraft.CurrentAction, live func() *bitcraft.CurrentAction) {
 	ui.Text(locales.CurrentActionLabel).Style(labelStyle)
 	ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 		ui.Text(actionLabel(c.ActionType)).Style(s.FontWeight(s.Bold), s.NoWrap(true))
@@ -21,15 +26,18 @@ func currentActionView(c *bitcraft.CurrentAction) {
 		} else {
 			ui.Spacer()
 		}
-		if text := progressValue(c); text != "" {
-			ui.Text(text).Style(monoStyle)
-		}
+		ui.Show(func() bool { return progressValue(live()) != "" }, func() {
+			ui.Text(func() string { return progressValue(live()) }).Style(monoStyle)
+		})
 	})
 	color := cInfo
 	if c.Paused {
 		color = cPaused
 	}
-	progressBar(c.Value, c.Max, color)
+	progressBarLive(func() (float64, float64) {
+		x := live()
+		return x.Value, x.Max
+	}, func() s.Color { return color }, 5)
 }
 
 func progressValue(c *bitcraft.CurrentAction) string {
@@ -71,21 +79,34 @@ func actionLabel(t int) string {
 }
 
 func passiveCraft(c bitcraft.PassiveCraft, showCity bool) {
+	passiveCraftLive(c, showCity, func() bitcraft.PassiveCraft { return c })
+}
+
+func passiveCraftLive(c bitcraft.PassiveCraft, showCity bool, live func() bitcraft.PassiveCraft) {
 	ui.Column().Style(s.Gap(2)).Children(func() {
 		ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
-			ui.Text(recipeNameOr(c.Name, c.RecipeID)).Style(s.Grow(1), s.SingleLine(true))
+			ui.Text(func() string {
+				x := live()
+				return recipeNameOr(x.Name, x.RecipeID)
+			}).Style(s.Grow(1), s.SingleLine(true))
 			if c.Count > 1 {
 				ui.Text("×"+strconv.Itoa(c.Count)).Style(faintStyle, s.NoWrap(true))
 			}
-			ui.Text(passiveStatus(c)).Style(s.Dynamic(func() s.Attr {
-				switch c.Status {
-				case bitcraft.PassiveComplete:
-					return s.Of(monoStyle, s.TextColor(cSuccess))
-				case bitcraft.PassiveProcessing:
-					return s.Of(monoStyle, s.TextColor(cAccent))
-				}
-				return s.Of(monoStyle, s.TextColor(cMuted))
-			}))
+			ui.Text(func() string {
+				x := live()
+				return passiveStatus(x, x.Remaining)
+			}).Style(
+				monoStyle,
+				s.TextColor(func() s.Color {
+					switch live().Status {
+					case bitcraft.PassiveComplete:
+						return cSuccess
+					case bitcraft.PassiveProcessing:
+						return cAccent
+					}
+					return cMuted
+				}),
+			)
 		})
 		city := ""
 		if showCity {
@@ -96,37 +117,62 @@ func passiveCraft(c bitcraft.PassiveCraft, showCity bool) {
 		}
 		ui.Row().Style(s.Gap(4), s.Align(s.Center)).Children(func() {
 			if city != "" {
-				label := city
-				if c.Building != "" {
-					label += " ·"
-				}
-				ui.Text(label).Style(s.FontSize(9), s.TextColor(cFaint), s.NoWrap(true))
+				ui.Text(func() string {
+					x := live()
+					label := passiveCityText(x.CityID, x.City, x.Region)
+					if x.Building != "" {
+						label += " ·"
+					}
+					return label
+				}).Style(s.FontSize(9), s.TextColor(cFaint), s.NoWrap(true))
 			}
 			if c.Building != "" {
-				ui.Text(c.Building).Style(faintStyle, s.SingleLine(true), s.Grow(1))
+				ui.Text(func() string { return live().Building }).
+					Style(faintStyle, s.SingleLine(true), s.Grow(1))
 			}
 		})
 	})
 }
 
-func placeableRow(p bitcraft.Placeable) {
+func placeableRow(p bitcraft.Placeable, remaining func() time.Duration) {
 	ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
 		ui.Text(placeableNameOr(p.Name, p.PlaceableID)).Style(s.Grow(1), s.SingleLine(true))
 		if p.Count > 1 {
 			ui.Text("×"+strconv.Itoa(p.Count)).Style(faintStyle, s.NoWrap(true))
 		}
-		ui.Text(placeableStatus(p)).Style(s.Dynamic(func() s.Attr {
-			if p.Remaining > 0 {
-				return s.Of(monoStyle, s.TextColor(cAccent))
-			}
-			return s.Of(monoStyle, s.TextColor(cSuccess))
-		}))
+		ui.Text(func() string { return placeableStatus(p, remaining()) }).Style(
+			monoStyle,
+			s.TextColor(func() s.Color {
+				if remaining() > 0 {
+					return cAccent
+				}
+				return cSuccess
+			}),
+		)
 	})
 }
 
-func placeableStatus(p bitcraft.Placeable) string {
-	if p.Remaining > 0 {
-		return shortDuration(p.Remaining)
+func placeableRemaining(items []bitcraft.Placeable, id int, fallback time.Duration) time.Duration {
+	var max time.Duration
+	found := false
+	for _, p := range items {
+		if p.PlaceableID != id {
+			continue
+		}
+		if !found || p.Remaining > max {
+			max = p.Remaining
+			found = true
+		}
+	}
+	if found {
+		return max
+	}
+	return fallback
+}
+
+func placeableStatus(p bitcraft.Placeable, remaining time.Duration) string {
+	if remaining > 0 {
+		return shortDuration(remaining)
 	}
 	return locales.Ready()
 }
@@ -169,11 +215,20 @@ func iconButton(icon *ui.SVG, label string, click func()) ui.Element {
 	return btn
 }
 
-func progressBar(value, max float64, color s.Color) {
-	progressBarHeight(value, max, color, 5)
+func progressBarLive(valueMax func() (float64, float64), color func() s.Color, height float32) {
+	ui.Box().Style(s.Width(s.Fill), s.Height(height), s.Background(cTrack), s.Align(s.Start)).Children(func() {
+		ui.Box().Style(
+			s.Height(height),
+			s.Width(func() s.Length {
+				value, max := valueMax()
+				return s.Percent(barPercent(value, max))
+			}),
+			s.Background(func() s.Color { return color() }),
+		)
+	})
 }
 
-func progressBarHeight(value, max float64, color s.Color, height float32) {
+func barPercent(value, max float64) float32 {
 	pct := 0.0
 	if max > 0 {
 		pct = value / max * 100
@@ -187,9 +242,7 @@ func progressBarHeight(value, max float64, color s.Color, height float32) {
 	if pct > 0 && pct < 1.5 {
 		pct = 1.5
 	}
-	ui.Box().Style(s.Width(s.Fill), s.Height(height), s.Background(cTrack), s.Align(s.Start)).Children(func() {
-		ui.Box().Style(s.Width(s.Percent(float32(pct))), s.Height(height), s.Background(color))
-	})
+	return float32(pct)
 }
 
 func healthColor(v bitcraft.AccountView) s.Color {
@@ -212,13 +265,13 @@ func cardStripe(v bitcraft.AccountView) s.Color {
 	}
 }
 
-func passiveStatus(c bitcraft.PassiveCraft) string {
+func passiveStatus(c bitcraft.PassiveCraft, remaining time.Duration) string {
 	switch c.Status {
 	case bitcraft.PassiveComplete:
 		return locales.Ready()
 	case bitcraft.PassiveProcessing:
-		if c.Remaining > 0 {
-			return shortDuration(c.Remaining)
+		if remaining > 0 {
+			return shortDuration(remaining)
 		}
 		return locales.Processing()
 	default:

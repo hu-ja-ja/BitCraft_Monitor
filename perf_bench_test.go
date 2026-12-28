@@ -42,6 +42,19 @@ func BenchmarkVisibleAccounts(b *testing.B) {
 	})
 }
 
+func BenchmarkCardRows(b *testing.B) {
+	views := benchmarkViews(8)
+	prev := cardRows(views)
+	for b.Loop() {
+		rows := cardRows(views)
+		for i := range prev {
+			if !prev[i].Equal(rows[i]) {
+				b.Fatal("unchanged card row compared different")
+			}
+		}
+	}
+}
+
 func BenchmarkEqualAccountViews(b *testing.B) {
 	views := benchmarkViews(8)
 	b.Run("same", func(b *testing.B) {
