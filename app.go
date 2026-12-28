@@ -481,9 +481,13 @@ func (a *App) loop() {
 				a.notifyTravelDone(prev.Accounts, snap.Accounts, snap.Now)
 				a.notifyBuffsEnded(prev, snap)
 				a.notifyIdleAccounts(snap.Accounts, snap.Now)
-				visible := visibleAccounts(snap.Accounts, a.hideOffline.Peek(), a.cfg.Get().DetachedAccounts)
 				accountsChanged := !equalAccountViews(a.accounts.Peek(), snap.Accounts)
-				visibleChanged := !equalAccountViews(a.visible.Peek(), visible)
+				visible := a.visible.Peek()
+				visibleChanged := false
+				if accountsChanged {
+					visible = visibleAccounts(snap.Accounts, a.hideOffline.Peek(), a.cfg.Get().DetachedAccounts)
+					visibleChanged = !equalAccountViews(a.visible.Peek(), visible)
+				}
 				a.now.Set(snap.Now)
 				a.relayState.Set(snap.Relay)
 				a.relayPing.Set(snap.RelayPingMs)
@@ -513,7 +517,7 @@ func (a *App) loop() {
 
 const (
 	focusPollInterval    = 50 * time.Millisecond
-	focusRefreshInterval = time.Second
+	focusRefreshInterval = 5 * time.Second
 )
 
 // focusWatcher turns the foreground window into the marked account. It keeps
@@ -574,7 +578,7 @@ func (a *App) watchGameFocus() {
 			instances := loadPreviewInstances()
 			var m map[uint32]uint64
 			mygo.RunOnMain(func() {
-				m = accountByPID(a.hub.Accounts(), a.snap.Peek().Accounts, instances, candidates)
+				m = accountByPID(a.cfg.Get().Accounts, a.snap.Peek().Accounts, instances, candidates)
 			})
 			return m
 		},

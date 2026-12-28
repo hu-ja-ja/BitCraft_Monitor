@@ -423,11 +423,9 @@ func (a *App) onEvents(events []bitcraft.Event) {
 
 func (a *App) dispatchEvents(events []bitcraft.Event, st *bitcraft.Static, now time.Time) {
 	cfg := a.cfg.Get()
-	names := map[uint64]string{}
-	if a.hub != nil {
-		for _, acc := range a.hub.Accounts() {
-			names[acc.EntityID] = acc.Username
-		}
+	names := make(map[uint64]string, len(cfg.Accounts))
+	for _, acc := range cfg.Accounts {
+		names[acc.EntityID] = acc.Username
 	}
 	for _, e := range events {
 		name := names[e.AccountID]
