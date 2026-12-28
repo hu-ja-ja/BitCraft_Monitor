@@ -274,36 +274,87 @@ func buffFilterMatch(item bitcraft.BuffItem, groupName, query string) bool {
 	return false
 }
 
-func (a *App) buffFilterRows() []buffFilterRow {
-	items := a.buffFilterItems()
-	if len(items) == 0 {
-		return nil
+type buffFilterEntry struct {
+	item      bitcraft.BuffItem
+	group     string
+	groupName string
+	name      string
+	aliases   []string
+}
+
+func buffFilterEntries(items []bitcraft.BuffItem) []buffFilterEntry {
+	entries := make([]buffFilterEntry, len(items))
+	for i, item := range items {
+		group := item.Group()
+		groupName := buffCategoryLabel(bitcraft.BuffCategory(group))()
+		aliases := make([]string, len(item.Aliases))
+		for j, alias := range item.Aliases {
+			aliases[j] = strings.ToLower(alias)
+		}
+		entries[i] = buffFilterEntry{
+			item:      item,
+			group:     group,
+			groupName: strings.ToLower(groupName),
+			name:      strings.ToLower(item.Name),
+			aliases:   aliases,
+		}
 	}
+	return entries
+}
+
+func buffFilterMatchLower(entry buffFilterEntry, query string) bool {
+	if query == "" {
+		return true
+	}
+	if strings.Contains(entry.name, query) || strings.Contains(entry.groupName, query) {
+		return true
+	}
+	for _, alias := range entry.aliases {
+		if strings.Contains(alias, query) {
+			return true
+		}
+	}
+	return false
+}
+
+func (a *App) buffFilterRows() []buffFilterRow {
 	if a.locale != nil {
 		a.locale.Get()
+	}
+	return a.buffFilterRowsFrom(buffFilterEntries(a.buffFilterItems()))
+}
+
+func (a *App) buffFilterRowsFrom(entries []buffFilterEntry) []buffFilterRow {
+	if len(entries) == 0 {
+		return nil
 	}
 	list := a.buffSilenced.Get()
 	query := strings.ToLower(strings.TrimSpace(a.buffFilterQuery.Get()))
 	var rows []buffFilterRow
-	for i := 0; i < len(items); {
-		group := items[i].Group()
+	for i := 0; i < len(entries); {
+		group := entries[i].group
 		j := i
-		for j < len(items) && items[j].Group() == group {
+		for j < len(entries) && entries[j].group == group {
 			j++
 		}
-		groupItems := items[i:j]
+		groupEntries := entries[i:j]
 		groupName := buffCategoryLabel(bitcraft.BuffCategory(group))()
-		alerting, total := buffFilterCounts(list, groupItems)
+		alerting, total := 0, len(groupEntries)
+		for _, entry := range groupEntries {
+			if !buffFilterSilenced(list, entry.item.Ref) {
+				alerting++
+			}
+		}
 		var matched []buffFilterRow
-		for _, item := range groupItems {
-			if !buffFilterMatch(item, groupName, query) {
+		for _, entry := range groupEntries {
+			if !buffFilterMatchLower(entry, query) {
 				continue
 			}
 			matched = append(matched, buffFilterRow{
-				key:      item.Key(),
+				key:      entry.item.Key(),
 				group:    group,
-				item:     item,
-				silenced: buffFilterSilenced(list, item.Ref),
+				item:     entry.item,
+				silenced: buffFilterSilenced(list, entry.item.Ref),
 			})
 		}
 		if len(matched) > 0 {
@@ -354,7 +405,15 @@ func (a *App) buffFilterView() {
 			ui.Text(locales.BuffFilterHint()).Style(mutedStyle)
 		})
 		ui.ScrollView().Style(s.Grow(1), s.Width(s.Fill), s.Padding(12)).Children(func() {
-			rows := ui.NewMemoFunc(a.buffFilterRows, nil)
+			entries := ui.NewMemoFunc(func() []buffFilterEntry {
+				if a.locale != nil {
+					a.locale.Get()
+				}
+				return buffFilterEntries(a.buffFilterItems())
+			}, nil)
+			rows := ui.NewMemoFunc(func() []buffFilterRow {
+				return a.buffFilterRowsFrom(entries.Get())
+			}, nil)
 			ui.Show(func() bool { return len(rows.Get()) == 0 }, func() {
 				ui.Text(locales.BuffFilterEmpty()).Style(faintStyle)
 			})

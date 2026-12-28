@@ -165,9 +165,15 @@ func (a *App) historyRows() []historyRow {
 	}
 	st := a.currentHistoryStatic()
 	today := a.historyToday.Get()
+	shows := make(map[uint64]bool, len(a.accountPrefs))
 	rows := make([]historyRow, 0, len(records))
 	for _, r := range records {
-		if !a.accountShowsHistory(r.accountID) {
+		show, ok := shows[r.accountID]
+		if !ok {
+			show = a.accountShowsHistory(r.accountID)
+			shows[r.accountID] = show
+		}
+		if !show {
 			continue
 		}
 		account, message := r.notice.logParts(r.kind, st)
