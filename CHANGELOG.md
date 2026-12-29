@@ -1,5 +1,40 @@
 # Changelog
 
+## 1.1.0
+
+### Added
+
+- Add a Shortcuts tab to the settings screen.
+- Add global shortcuts, enabled by default: toggle the overlay (`Ctrl+Alt+O`),
+  open settings (`Ctrl+Alt+S`) or notification history (`Ctrl+Alt+H`), toggle
+  the lock (`Ctrl+Alt+L`), and switch BitCraft windows in account order
+  (`Mouse5` while BitCraft is in the foreground). All can be changed or cleared
+  in the Shortcuts tab.
+- Add per-player shortcuts to focus each player's game window; the first nine
+  accounts default to `Ctrl+Alt+1` through `Ctrl+Alt+9`.
+- Hold the temporary unlock key (default `Ctrl`) to temporarily operate the
+  overlay, notification history, passive list and detached cards while locked,
+  without changing the saved lock state. The key can be changed or disabled in
+  the Shortcuts tab.
+- While holding the temporary unlock key, click a card to focus its game
+  window, or middle-click to move the card between the overlay and its own
+  window.
+- Highlight the card of the player whose game window is focused. This is on by
+  default and can be turned off in Settings > Display.
+- Add focus game window and open passive list actions to the player card menu.
+- Optionally start Monitor together with BitCraft when BitCraft is launched
+  from Steam (experimental; enable in Settings > Info).
+
+### Improved
+
+- Reduced unnecessary UI updates and calculations to improve responsiveness and
+  lower resource usage.
+
+### Fixed
+
+- Fixed the placeable and spawn notification filters not refreshing their rows
+  when toggled.
+
 ## 1.0.0
 
 ### Added
