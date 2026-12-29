@@ -14,14 +14,15 @@ For what appears on screen, read [Display and Window Reference](display.mdx).
 - Right-click the tray icon and choose "Settings...".
 - When no accounts are tracked yet, Settings opens automatically on startup.
 
-Settings has four tabs:
+Settings has five tabs:
 
 | Tab | Contents |
 | --- | --- |
 | Accounts | Add, remove, and reorder players; window key; per-account settings |
 | Notifications | Notification kinds and thresholds, filters, suppression, click action |
 | Appearance | Overlay and history appearance, card contents, language |
-| About | Connection status, version, updates, licenses |
+| Shortcuts | Global shortcuts, temporary unlock key, card actions, player focus shortcuts |
+| About | Connection status, Steam launch integration, version, updates, licenses |
 
 ## Common Tasks
 
@@ -38,6 +39,9 @@ Settings has four tabs:
 | Translate game names | Appearance → Language → Game data language |
 | Give one account different settings | Accounts → that account's "Notifications & display" → "Use custom settings for this account" |
 | Show a player card in its own window | Accounts → "Show in separate window", or right-click the card |
+| Change keyboard or mouse shortcuts | Shortcuts |
+| Temporarily unlock while locked | Hold the temporary unlock key (default `Ctrl`) |
+| Highlight the card of the focused game window | Appearance → Overlay → "Highlight the focused player's card" |
 | Reset everything | See [Resetting settings](#reset) |
 
 ## Accounts Tab
@@ -68,9 +72,10 @@ Settings has four tabs:
 The window key helps the app find the right game window when you click a
 notification. Usually you can leave it empty.
 
-- You can enter a Windows username (for example `Owner`), a bitcraft-preview
-  native instance name (for example `bitcraft1`), or a Sandboxie sandbox name
-  (for example `MyBox`).
+- You can enter a Windows username (for example `Owner`, or `bitcraft1` when a
+  bitcraft-preview native instance uses that Windows user), or a Sandboxie
+  sandbox name (for example `MyBox`). Automatic matching also uses the
+  bitcraft-preview entity ID and overlay nickname.
 - Press Enter to save. Empty means automatic matching.
 - Use it when multiple game windows run under the same Windows user or automatic
   matching picks the wrong window.
@@ -141,8 +146,9 @@ and placeables stay silent. See
 | Setting | Default | Meaning |
 | --- | --- | --- |
 | Panel opacity | 80% | Range 35–100% |
-| Always on top | On | Applies to overlay, history, and passive-craft windows |
+| Always on top | On | Applies to overlay, history, passive-craft, and detached player-card windows |
 | Click-through lock | Off | Locked: clicks pass to the game except the unlock button |
+| Highlight the focused player's card | On | Outlines the card whose game window is in the foreground |
 | Reset position | — | Moves the overlay back to the top-right starting position |
 
 ### Notification History
@@ -181,6 +187,51 @@ These are the defaults for accounts without custom settings.
   buffs, and similar game content. Default English. This does not change UI
   button text.
 
+## Shortcuts Tab
+
+Click a shortcut field, then press the key or mouse button to assign it. The
+overlay, Settings, history, lock, and player focus fields accept keyboard
+shortcuts; window switch and card actions also accept mouse buttons. Escape
+cancels recording. Backspace, Delete, or the clear button clears the field. A
+combination already used by another shortcut is rejected. If Windows or another
+app refuses to register a global shortcut, the error appears under that field.
+
+### Global Shortcuts
+
+| Setting | Default | Meaning |
+| --- | --- | --- |
+| Show/hide overlay | `Ctrl+Alt+O` | Shows or hides the overlay |
+| Open Settings | `Ctrl+Alt+S` | Opens the Settings window |
+| Open notification history | `Ctrl+Alt+H` | Opens the notification history window |
+| Toggle lock | `Ctrl+Alt+L` | Toggles click-through lock |
+| Switch BitCraft window | `Mouse5` | While a BitCraft window is in the foreground, cycles through the game windows of tracked accounts in account order. Each press advances from the last switched window. Left, right, and middle mouse buttons require a modifier; side buttons can be used alone. Clear the field to disable. |
+
+### Overlay Actions
+
+- **Temporary unlock key (hold):** a modifier combination or None. Default
+  `Ctrl`. While held, locked overlay, history, passive-craft, and detached
+  player-card windows temporarily accept input without changing the saved lock.
+- **Focus player under cursor:** a key or mouse input used together with the
+  temporary unlock key. Default Click, which combines with the default unlock
+  key as `Ctrl` + click. Focuses the game window of the card under the cursor.
+- **Separate window / return:** a key or mouse input used together with the
+  temporary unlock key. Default Middle, which combines as `Ctrl` + middle click.
+  Moves the card under the cursor to its own window or back to the overlay.
+- These two actions apply only to the topmost app window under the cursor.
+  Controls inside a card keep their ordinary clicks. Choosing None for the
+  temporary unlock key disables both actions; clearing a field disables that
+  action.
+
+### Player Focus
+
+- One shortcut per tracked account focuses that account's game window. The
+  first nine accounts start with `Ctrl+Alt+1` through `Ctrl+Alt+9` in account
+  order; later accounts start unassigned.
+- Clear a field to disable that player's shortcut.
+
+When any shortcut differs from its default, **Restore defaults** appears at the
+bottom of the tab and restores all of the shortcuts above.
+
 ## About Tab
 
 - Relay connection state (Connected / Connecting / Disconnected).
@@ -188,8 +239,11 @@ These are the defaults for accounts without custom settings.
 - Steam launch integration (experimental): enable or disable launching Monitor together with
   BitCraft from Steam. Close Steam and BitCraft completely before changing it. Only the
   normal Steam installation on this PC is supported; BitCraft Preview and Sandboxie
-  setups are not covered. Existing launch options are preserved, a backup is kept beside each Steam
-  account's config, and disabling restores the previous options.
+  setups are not covered. Existing launch options are preserved, except that launch options
+  already containing another app's `%command%` wrapper are left unchanged and enable is
+  refused. A one-time backup is kept beside each changed Steam account's config, and
+  disabling restores the previous options. The status can show Enabled, Disabled, Enabled for
+  some accounts only, or Unknown; changing it asks for confirmation first.
 - App version, Check for Updates, and Licenses.
 
 ## Per-Account Settings
@@ -254,8 +308,6 @@ The full mapping:
 
 ## Advanced Details
 
-<a id="reset"></a>
-
 ### Settings File Locations
 
 - Settings: `%APPDATA%\BitCraft Monitor\config.json`
@@ -266,6 +318,8 @@ Settings are stored as JSON. Writes go to a temporary file first and then replac
 the real file, so a crash during writing is less likely to corrupt it.
 
 ### Resetting Settings
+
+<a id="reset"></a>
 
 <Aside type="caution" title="Reset everything">
 To reset accounts and all settings, quit the app and delete
@@ -285,13 +339,14 @@ Top-level fields:
 
 | Field | Meaning | Default |
 | --- | --- | --- |
-| `version` | Config format version | `8` |
+| `version` | Config format version | `9` |
 | `accounts` | Tracked account list | empty |
 | `notifications` | Global notification settings and shared filters | below |
 | `panel` | Overlay, card, and history settings | below |
 | `account_prefs` | Per-account settings (only accounts using them) | absent |
 | `disabled_account_prefs` | Saved per-account settings while custom settings are off | absent |
 | `detached_accounts` | Account IDs whose player cards use separate windows | absent |
+| `shortcuts` | Global shortcuts, temporary unlock key, card actions, and player shortcuts | below |
 | `locale` | UI language; empty means System | `""` |
 | `game_locale` | Game data language | `"en"` |
 
@@ -341,10 +396,30 @@ Fields in `panel`:
 | `show_passive` | Show passive crafts | `true` |
 | `show_placeables` | Show placeables | `true` |
 | `show_notify_badges` | Show notification badges on player cards | `true` |
+| `show_game_focus` | Highlight the focused player's card | `true` |
 | `history_opacity` | History window opacity | `0.8` |
 | `history_bottom_up` | Stack from bottom | `true` |
 | `history_open_on_start` | Open on startup | `false` |
 | `detached_bottom_up` | Anchor detached cards at the bottom | `false` |
+
+Fields in `shortcuts`:
+
+| JSON | UI label | Default |
+| --- | --- | --- |
+| `overlay` | Show/hide overlay | `Ctrl+Alt+O` |
+| `settings` | Open Settings | `Ctrl+Alt+S` |
+| `history` | Open notification history | `Ctrl+Alt+H` |
+| `lock` | Toggle lock | `Ctrl+Alt+L` |
+| `switch_window` | Switch BitCraft window | `Mouse5` |
+| `unlock_mods` | Temporary unlock key (hold) | `Ctrl` |
+| `card_focus_click` | Focus player under cursor | `Click` |
+| `card_detach_click` | Separate window / return | `Middle` |
+| `players` | Per-player focus shortcut | auto-filled `{"<entity_id>":"<shortcut>"}` for tracked accounts |
+
+An empty string in a shortcut field disables that shortcut or action. `players`
+is a map from account entity ID to shortcut; accounts without an entry use the
+first-nine-account defaults (`Ctrl+Alt+1` through `Ctrl+Alt+9`) in account
+order and later accounts stay unassigned.
 
 Each account in `account_prefs` has `notifications` (same fields as global except
 suppression, filters, and click action), `display` (including
@@ -377,11 +452,14 @@ When loading config:
    - satiation threshold, stamina minimum use, HP minimum loss → rounded to
      0–100%;
    - idle time → 1–86400 seconds;
-   - suppression time → 0–86400 seconds.
-3. Older config versions receive one-time fills (current version is 8):
+   - suppression time → 0–86400 seconds;
+   - invalid shortcut values → their defaults (an empty value still disables);
+   - player shortcuts are dropped for accounts no longer tracked.
+3. Older config versions receive one-time fills (current version is 9):
    - default fills for history opacity, history order, and suppression time;
    - placeable notifications reset to off (the old default used to be on);
    - old per-account settings receive satiation, idle time, and history
      visibility defaults.
    - travel notifications receive the default minimum distance of 32 tiles.
+   - version 9 fills the switch-window shortcut with its default `Mouse5`.
 4. The config is saved with the current version number.

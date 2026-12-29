@@ -38,7 +38,9 @@ settings, read [Settings, Filters, and Persistence](settings.mdx).
 - While locked, only the unlock button is shown.
 - Drag empty space in the header to move the panel. Its position is remembered
   next time.
-- Clicking the tray icon shows or hides the overlay.
+- Clicking the tray icon shows or hides the overlay. Right-clicking the tray icon
+  opens a menu to show or hide the overlay, toggle the lock, open notification
+  history or Settings, and quit.
 
 ### Player Cards
 
@@ -54,6 +56,13 @@ Each tracked account has one card. From top to bottom:
 HP display is off by default. To show it, turn on Settings → Appearance → "Show
 HP".
 
+When "Highlight the focused player's card" is on (on by default), the card
+whose game window is in the foreground gets an accent-colored border.
+
+Right-click a card to focus its game window, open its passive-craft list when
+passive crafts are shown and the account has crafts, or move the card between
+the overlay and its own window.
+
 ### Separate Card Window
 
 Each player's card can be shown in its own window.
@@ -68,7 +77,8 @@ Each player's card can be shown in its own window.
   detached cards at the bottom" in Settings → Appearance → Player card (or the
   account's custom settings) to keep the bottom edge fixed and grow upward.
 - To return it, right-click the card and choose "Return to overlay", turn off
-  the Settings switch, or press Escape while unlocked.
+  the Settings switch, press the configured separate-window card gesture while
+  holding the temporary unlock key, or press Escape while unlocked.
 - Always on top and opacity follow the global settings.
 - "Hide offline players" does not close a separate window.
 - Removing the account closes its separate window.
@@ -261,6 +271,16 @@ Click-through lock keeps the overlay visible while allowing clicks to reach the 
   button.
 - Detached player cards have no header, so the whole window passes clicks through
   while locked. Unlock from the overlay's unlock button or the tray menu.
+- While the configured temporary unlock key is held (default `Ctrl`), locked
+  overlay, history, passive-craft, and detached player-card windows temporarily
+  accept input without changing the saved lock. Releasing the key returns them
+  to the locked state.
+- While holding the temporary unlock key, pressing the configured card action
+  (default `Ctrl` + click) focuses the game window of the card under the cursor;
+  the separate-window action (default `Ctrl` + middle click) moves that card to
+  its own window or back to the overlay. See
+  [Settings § Shortcuts Tab](settings.mdx#shortcuts-tab) to change the key or
+  disable these actions.
 - Settings and filter windows are not affected by the lock.
 - When unlocked, only the header, cards, and other visible controls accept
   clicks; transparent gaps pass through to the game.

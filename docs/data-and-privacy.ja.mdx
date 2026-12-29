@@ -56,7 +56,7 @@ BitCraft Monitor は BitCraftSync コミュニティリレーの公開データ�
 
 | ファイル | 内容 | 削除するとどうなるか |
 | --- | --- | --- |
-| `%APPDATA%\BitCraft Monitor\config.json` | アカウント、通知・表示設定、フィルタ、言語など | アカウントと全設定が初期状態に戻る |
+| `%APPDATA%\BitCraft Monitor\config.json` | アカウント、通知・表示設定、フィルタ、ショートカット、言語など | アカウントと全設定が初期状態に戻る |
 | `%APPDATA%\BitCraft Monitor\config.json.bak` | 読み込めなかった設定のバックアップ | 消しても問題ない（自動では読まれない） |
 | `%APPDATA%\BitCraft Monitor\logs\monitor.log` | 動作記録（ログ） | 消しても問題ない。次回起動時に作り直される |
 | `%LOCALAPPDATA%\BitCraft Monitor\static.json` | アイテム、レシピ、建物などのゲームデータ | 再取得される（約11 MB） |
@@ -65,13 +65,15 @@ BitCraft Monitor は BitCraftSync コミュニティリレーの公開データ�
 | `%LOCALAPPDATA%\BitCraft Monitor\static-attempt` | ゲームデータ取得の失敗時刻（再試行の間隔調整用） | 問題ない。次回取得をすぐ試す |
 | `%LOCALAPPDATA%\BitCraft Monitor\notification-icon.png` | 通知に使うアイコン | 次回起動時に作り直される |
 | `%LOCALAPPDATA%\BitCraftPreview\config.json` | 別アプリ `bitcraft-preview` の設定（読み取り専用） | BitCraft Monitor からは消さない |
-| `<Steam>\userdata\<account>\config\localconfig.vdf` | Steam のアカウント別設定。自動起動の有効・無効を切り替えるときだけ BitCraft の `LaunchOptions` を書き換える | 消しても問題ない。Monitor は自分のフックだけを外し、ほかの起動オプションは保持する |
+| `<Steam>\userdata\<account>\config\localconfig.vdf` | Steam のアカウント別設定。自動起動の有効・無効を切り替えるときだけ BitCraft の `LaunchOptions` を書き換える | 手動で消さない（Steam 自身のファイル）。Monitor は自動起動を無効にするときに自分のフックだけを外し、ほかの起動オプションは保持する |
 | `<Steam>\userdata\<account>\config\localconfig.vdf.bitcraft-monitor.bak` | 最初の変更前のコピー | 消しても問題ない（自動では読まれない） |
 
 補足:
 
 - `localconfig.vdf` を書き換えるのは、設定画面の Steam 連携からだけで、Steam と
   BitCraft が起動していないときのみ行います。それ以外の部分は Steam が書いた内容のままです。
+  BitCraft の起動オプションにすでに Monitor のフック以外の `%command%` が含まれて
+  いる場合は、自動起動を有効にしようとしてもファイルを変更せず、エラーを表示します。
 - `bitcraft-preview` の設定は、通知クリック時にゲームウィンドウを見つけるためだけに
   読みます。使うのは `native_mode.instances` の `instance_id`、`local_username`、
   `overlay_nickname`、`entity_id` の4項目だけで、ほかの内容（暗号化されたパスワードを

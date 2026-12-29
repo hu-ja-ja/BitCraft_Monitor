@@ -316,8 +316,10 @@ one account its own notification and display settings.
 - **Shared by all accounts:** notification filters (buffs, spawns, placeables),
   suppression time, and the notification click action.
 
-Turning custom settings on copies the current global values. Turning it off
-returns the account to the global settings.
+Turning custom settings on for the first time copies the current global values.
+Turning it off returns the account to the global settings but keeps the saved
+custom values; turning it on again restores those saved values. Use "Reset
+account settings" to delete them and start from the current global values again.
 
 ### Suppression Time
 
@@ -375,8 +377,9 @@ app holds it instead of dropping it, then decides once data is loaded.
 
 #### Notification history
 
-- The history window keeps up to 500 entries, newest first, for the current app
-  session only.
+- The history window keeps up to 500 entries for the current app session only.
+  By default the newest entry is shown at the bottom; the order follows the
+  "Stack from bottom" setting in Appearance.
 - History re-renders in the current UI language and game-data language.
 - Removing an account removes its history entries.
 - Records for accounts hidden from history are still kept internally and count

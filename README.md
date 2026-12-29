@@ -65,8 +65,16 @@ the data is available, the overlay displays IDs instead of names.
 ### Overlay
 
 - Lock the panel so that only the unlock button responds to clicks, keeping
-  the game playable underneath.
+  the game playable underneath. Holding the temporary unlock key (Ctrl by
+  default) temporarily unlocks locked windows.
 - Show any player card in a separate window without a header.
+- Use global shortcuts for the overlay, Settings, notification history, lock,
+  player focus, and switching between tracked BitCraft game windows. While
+  holding the temporary unlock key, card gestures focus the game window under
+  the cursor or move the card to a separate window and back.
+- Highlight the card whose game window is in the foreground.
+- Optionally start Monitor together with BitCraft from Steam (experimental;
+  normal Steam installations only).
 
 ### Notifications
 
