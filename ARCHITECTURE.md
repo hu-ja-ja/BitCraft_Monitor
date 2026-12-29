@@ -30,8 +30,8 @@ check it against `go.mod`, `mise.toml`, `mygo.json`, and
 
 | Item | Value |
 | --- | --- |
-| Code state | Working copy based on commit [`6df6c746`](https://github.com/hu-ja-ja/BitCraft_Monitor/commit/6df6c746), 2026-12-30; includes uncommitted changes |
-| Application version | `0.4.0`, from `mygo.json` |
+| Code state | Working copy based on commit [`76d6f650`](https://github.com/hu-ja-ja/BitCraft_Monitor/commit/76d6f650), 2026-12-30; includes uncommitted changes |
+| Application version | `1.0.0`, from `mygo.json` |
 | UI and process | Go `1.27.5`, MyGo `v1.0.0-beta.19` |
 | Backend | Rust `1.100.1`, `cdylib` crate `backend`, tokio 1 |
 | Relay protocol | SpacetimeDB v2 BSATN, `v2.bsatn.spacetimedb`, `compression=None`; schema query `version=9` |
@@ -498,10 +498,12 @@ Steam launch options without opening any window.
    normalizes `config.json`, creates account signals, and constructs the
    native backend facade.
 3. `main` registers the updater plugin. `App.start` applies the locale and
-   sets up toast registration, the overlay, tray, and optional history window;
-   then it starts the backend with the saved accounts.
-4. Initial fetch flags, game locale, and ping interval are applied, and the
-   overlay loop starts. With no accounts, Settings opens automatically.
+   sets up toast registration, the overlay, detached player cards, and the
+   tray; it starts the backend with the saved accounts, applies initial fetch
+   flags, game locale, and ping interval, and starts the overlay loop, focus
+   watcher, shortcuts, and modifier polling.
+4. `App.start` opens the notification history when history-open-on-start is
+   enabled. With no accounts, Settings opens automatically.
 5. Quit persists pending preferences, cancels the app context, stops the
    native hub, and closes the log. Hub and region stop signals end their tasks
    and close connections.
@@ -730,8 +732,8 @@ runs in this order:
 3. A preview instance whose overlay nickname matches the player name,
    followed by its configured Windows username.
 4. A Sandboxie name equal to the player name.
-5. Elimination: the one window not uniquely claimed by another tracked
-   account.
+5. Elimination, when more than one candidate window is open: the one window
+   not uniquely claimed by another tracked account.
 6. The only open game window, when this is the only tracked online account.
 
 Preview configuration is read fresh from
@@ -781,7 +783,7 @@ All paths are per-user. Config and logs use `%APPDATA%`; regenerable caches use
 | `%LOCALAPPDATA%\BitCraft Monitor\static-attempt` | Timestamp of the last failed static refresh attempt. | Regenerable; ten-minute failure throttle. |
 | `%LOCALAPPDATA%\BitCraft Monitor\notification-icon.png` | Embedded application icon used by Windows notifications. | Rewritten only when its bytes differ. |
 | `%LOCALAPPDATA%\BitCraftPreview\config.json` | Another application's native instance mapping. | Read-only, at toast-click time; only four non-secret fields are decoded. Never written by BitCraft Monitor. |
-| `<Steam>\userdata\<account>\config\localconfig.vdf` | Optional BitCraft auto-launch hook in the `LaunchOptions` value of app `3454650`. | Steam owns this file. Monitor edits only that one value in place, only while Steam is not running, preserves existing options, writes a temp file plus rename, and keeps a one-time `.bitcraft-monitor.bak` beside it. |
+| `<Steam>\userdata\<account>\config\localconfig.vdf` | Optional BitCraft auto-launch hook in the `LaunchOptions` value of app `3454650`. | Steam owns this file. Monitor edits only that one value in place, only while neither Steam nor BitCraft is running, preserves existing options, writes a temp file plus rename, and keeps a one-time `.bitcraft-monitor.bak` beside it. |
 
 MyGo separately owns its window-state and UI-locale storage through `StateKey`
 and `SetLocale`; those files are not application data formats documented here.
@@ -868,6 +870,11 @@ Development and release tasks live in `mise.toml`:
 | `mise run generate` | Regenerate MyGo bindings and locale catalog. |
 | `mise run release:tag` | Validate the release, bump `mygo.json`, commit, move `main`, tag, and push. |
 | `mise run release` | CI-only build and upload of the draft release, using the signing keys and signed-in `gh`. |
+| `mise run docs:install` | Install the docs site dependencies. |
+| `mise run docs:sync` | Generate docs site content from `docs/`. |
+| `mise run docs:dev` | Run the docs site locally. |
+| `mise run docs:build` | Build the docs site. |
+| `mise run docs:preview` | Preview the built docs site. |
 
 The release script requires an empty working copy on `main`, a semantic
 version, an unused tag, and a matching `CHANGELOG.md` section. It updates
@@ -878,7 +885,8 @@ draft GitHub release. Publishing the draft is a manual final step.
 
 CI runs on Windows for tests, release-script tests, lint, and a production
 build. A separate job verifies the action lockfile and runs the repository's
-action-policy checks. The installer is not Authenticode-signed; SmartScreen
+action-policy checks. The Docs workflow builds the docs site on Ubuntu and
+deploys it from `main` to GitHub Pages. The installer is not Authenticode-signed; SmartScreen
 can therefore warn on first launch even though installed-build updates are
 signed.
 
@@ -900,7 +908,8 @@ signed.
   grouping and per-account window lifecycle, detached player-card windows,
   filter semantics, account overrides, config migration and persistence, toast
   XML/launch arguments, shortcut configuration/registration and configured
-  card-gesture handling, and the complete window-matching ladder.
+  card-gesture handling, Steam launch-option planning/VDF editing and uninstall
+  cleanup, and the complete window-matching ladder.
 - `internal/bitcraft` tests verify native-to-UI time/type conversion and
   catalog-to-`Static` construction independently of a live relay.
 - `scripts/release.test.ps1` checks release-script validation without pushing
@@ -1004,7 +1013,8 @@ Links are relative to the repository root.
 | --- | --- |
 | Entry point, single instance, directories, logging | [main.go](main.go) |
 | Process-wide signals, windows, overlay loop, tray | [app.go](app.go) |
-| Overlay composition and account cards | [overlay.go](overlay.go), [overlay_rows.go](overlay_rows.go), [controls.go](controls.go), [theme.go](theme.go) |
+| Overlay composition, account cards, and display formatting | [overlay.go](overlay.go), [overlay_rows.go](overlay_rows.go), [controls.go](controls.go), [theme.go](theme.go), [format.go](format.go) |
+| Global shortcuts, unlock modifier, and card/window-switch input | [shortcuts.go](shortcuts.go), [modifier_windows.go](modifier_windows.go), [modifier_other.go](modifier_other.go) |
 | Passive-craft card preview and per-account list windows | [passive.go](passive.go), [windows.go](windows.go) |
 | Detached per-player card windows | [detached.go](detached.go), [windows.go](windows.go) |
 | Click-through input regions and window sizing | [inputregion.go](inputregion.go), [resize_knob.go](resize_knob.go) |
@@ -1036,7 +1046,7 @@ Links are relative to the repository root.
 | App-level tests | [app_test.go](app_test.go), [config_test.go](config_test.go), [notify_test.go](notify_test.go), [history_test.go](history_test.go), [passive_test.go](passive_test.go), [detached_test.go](detached_test.go), [windowfocus_test.go](windowfocus_test.go) |
 | UI automation build seam | [e2e_automation.go](e2e_automation.go) |
 | Build, packaging, updates | [mygo.json](mygo.json), [mise.toml](mise.toml), [installer.nsh](installer.nsh) |
-| Release scripts and workflows | [release.ps1](scripts/release.ps1), [release-lib.ps1](scripts/release-lib.ps1), [ci.yml](.github/workflows/ci.yml), [release.yml](.github/workflows/release.yml) |
+| Release scripts and workflows | [release.ps1](scripts/release.ps1), [release-lib.ps1](scripts/release-lib.ps1), [ci.yml](.github/workflows/ci.yml), [release.yml](.github/workflows/release.yml), [docs.yml](.github/workflows/docs.yml) |
 
 ## Related Documents
 
