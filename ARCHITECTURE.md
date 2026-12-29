@@ -30,7 +30,7 @@ check it against `go.mod`, `mise.toml`, `mygo.json`, and
 
 | Item | Value |
 | --- | --- |
-| Code state | Working copy based on commit [`1a93097e`](https://github.com/hu-ja-ja/BitCraft_Monitor/commit/1a93097e), 2026-12-29; includes uncommitted changes |
+| Code state | Working copy based on commit [`6df6c746`](https://github.com/hu-ja-ja/BitCraft_Monitor/commit/6df6c746), 2026-12-30; includes uncommitted changes |
 | Application version | `0.4.0`, from `mygo.json` |
 | UI and process | Go `1.27.5`, MyGo `v1.0.0-beta.16` |
 | Backend | Rust `1.100.1`, `cdylib` crate `backend`, tokio 1 |
@@ -124,7 +124,7 @@ application-update path; it is not a relay client.
 
 | Component | Role | Main dependencies |
 | --- | --- | --- |
-| Root package `main` | Process lifecycle, MyGo views and signals, overlay and auxiliary windows, settings, notification policy and history, toast COM activation, game-window matching, and application logging. | MyGo, `internal/bitcraft`, `golang.org/x/sys`, `go-toast` |
+| Root package `main` | Process lifecycle, MyGo views and signals, overlay and auxiliary windows, settings, notification policy and history, toast COM activation, game-window matching, Steam launch-option integration, and application logging. | MyGo, `internal/bitcraft`, `golang.org/x/sys`, `go-toast` |
 | `internal/bitcraft` | UI-facing `Hub` facade. Converts native values into Go types, converts Unix microseconds and milliseconds into `time.Time`/`time.Duration`, rebuilds the `Static` catalog when its version changes, and contains display-only catalog helpers. | `internal/backend`, standard library |
 | `internal/backend` | The native-module contract: `Backend`, its argument/result types, and `//mygo:native`. `backend_native.go` is generated and loads the platform implementation. | MyGo native runtime |
 | `internal/backend/rust` | One tokio runtime and the `Hub`: account/region supervision, relay HTTP and WebSocket clients, schema-driven BSATN decoding, subscription reconciliation, row stores, derived views and events, static data, translation, and cache files. | tokio, reqwest, tokio-tungstenite, native-tls, serde, csv |
@@ -485,6 +485,13 @@ applies to search results, history insertion, and toast clicks.
 
 ### Process Lifecycle
 
+Two headless startup modes are handled before the single-instance lock.
+`--launch-game <game> [args...]` is BitCraft's Steam launch command: a
+windowless Monitor process starts BitCraft as its child, starts the normal
+Monitor process, and waits for the game so Steam's running state and playtime
+match the game. `--remove-steam-launch`, used by the uninstaller, restores the
+Steam launch options without opening any window.
+
 1. `main` takes the single-instance lock before creating any overlay, tray, or
    notification stream. A second launch focuses the existing overlay.
 2. It resolves the per-user config/cache directories, opens the log, loads and
@@ -774,6 +781,7 @@ All paths are per-user. Config and logs use `%APPDATA%`; regenerable caches use
 | `%LOCALAPPDATA%\BitCraft Monitor\static-attempt` | Timestamp of the last failed static refresh attempt. | Regenerable; ten-minute failure throttle. |
 | `%LOCALAPPDATA%\BitCraft Monitor\notification-icon.png` | Embedded application icon used by Windows notifications. | Rewritten only when its bytes differ. |
 | `%LOCALAPPDATA%\BitCraftPreview\config.json` | Another application's native instance mapping. | Read-only, at toast-click time; only four non-secret fields are decoded. Never written by BitCraft Monitor. |
+| `<Steam>\userdata\<account>\config\localconfig.vdf` | Optional BitCraft auto-launch hook in the `LaunchOptions` value of app `3454650`. | Steam owns this file. Monitor edits only that one value in place, only while Steam is not running, preserves existing options, writes a temp file plus rename, and keeps a one-time `.bitcraft-monitor.bak` beside it. |
 
 MyGo separately owns its window-state and UI-locale storage through `StateKey`
 and `SetLocale`; those files are not application data formats documented here.
@@ -813,6 +821,12 @@ irreversible actions.
 - Window activation uses fresh enumeration and a PID/executable recheck. An
   uncertain match shows the overlay instead of deliberately focusing a random
   window.
+- Steam launch integration edits only BitCraft's `LaunchOptions` value in
+  each account's `localconfig.vdf` in the current Windows user's normal Steam
+  installation (BitCraft Preview's per-user Steam stores and Sandboxie are out of scope),
+  refuses to write while Steam or BitCraft is running, rejects existing `%command%` wrappers instead of rewriting them, verifies
+  the edited value by re-parsing, and removes only its own hook. The uninstaller
+  asks the app to remove the hook before deleting its executable.
 - Updates for installed builds use MyGo's signature verification with the
   Ed25519 and ML-DSA-65 public keys embedded in `mygo.json`. Private signing
   keys are kept outside the repository and supplied to release CI as secrets.
@@ -1002,6 +1016,7 @@ Links are relative to the repository root.
 | Notification history | [history.go](history.go) |
 | Spawn, buff, and placeable filters | [spawn_filter.go](spawn_filter.go), [buff_filter.go](buff_filter.go), [placeable_filter.go](placeable_filter.go), [filter_window.go](filter_window.go) |
 | Game-window matching, activation, and window switching | [windowfocus.go](windowfocus.go), [windowfocus_windows.go](windowfocus_windows.go), [windowfocus_other.go](windowfocus_other.go) |
+| Steam launch command, launch options, and uninstall cleanup | [steam_launch.go](steam_launch.go), [steam_launch_windows.go](steam_launch_windows.go), [steam_launch_other.go](steam_launch_other.go), [steam_launch_test.go](steam_launch_test.go) |
 | Embedded resources, app version, licenses | [embed.go](embed.go), [icons.go](icons.go), [licenses.go](licenses.go), [resources](resources/), [licenses](licenses/) |
 | Go native facade and UI types | [facade.go](internal/bitcraft/facade.go), [snapshot.go](internal/bitcraft/snapshot.go), [events.go](internal/bitcraft/events.go), [guard.go](internal/bitcraft/guard.go) |
 | Go static catalog and classification | [static.go](internal/bitcraft/static.go), [static_localize.go](internal/bitcraft/static_localize.go), [buffs.go](internal/bitcraft/buffs.go), [placeables.go](internal/bitcraft/placeables.go), [spawns.go](internal/bitcraft/spawns.go) |

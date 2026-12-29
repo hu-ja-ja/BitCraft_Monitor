@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"io"
 	"log/slog"
 	"os"
@@ -11,6 +12,26 @@ import (
 )
 
 func main() {
+	// Steam starts the app with this flag as BitCraft's launch command. It is
+	// a windowless launcher that starts the game and the normal app, not the
+	// single-instance overlay process itself.
+	if game, ok := steamLaunchMode(os.Args[1:]); ok {
+		log, closeLog := newLogger(filepath.Join(appDataDir(), "logs"))
+		if err := runSteamGame(game, log); err != nil {
+			log.Error("Steam game launch failed", "err", err)
+			showSteamLaunchError(err, true)
+		}
+		closeLog()
+		return
+	}
+	// The uninstaller runs this before removing the app so BitCraft's launch
+	// option never points at a missing executable.
+	if len(os.Args) > 1 && os.Args[1] == steamLaunchRemoveFlag {
+		if _, err := setSteamBitcraftLaunchHook(false); err != nil && !errors.Is(err, errSteamNotFound) {
+			os.Exit(1)
+		}
+		return
+	}
 	// A second launch would add a second overlay, tray and notification
 	// stream, and both would write the same config.
 	if !mygo.App.RequestSingleInstanceLock() {

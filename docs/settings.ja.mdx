@@ -180,6 +180,11 @@ import { Aside } from '@astrojs/starlight/components';
 
 - リレーとの接続状態（接続済み／接続中／切断）。
 - ゲームデータの状態（準備完了／読み込み中／利用不可）。
+- Steam連携（実験的）: BitCraftをSteamから起動したときにMonitorも一緒に起動する設定の
+  有効／無効。通常のSteam環境のみが対象で、BitCraft PreviewやSandboxieは対象外です。
+  変更する前にSteamとBitCraftを完全に終了してください。既存の起動オプションは
+  保持され、各Steamアカウントの設定ファイルの横にバックアップを残し、無効にすると
+  元の起動オプションへ戻します。
 - アプリのバージョン、更新の確認、ライセンス画面。
 
 ## アカウントごとの個別設定

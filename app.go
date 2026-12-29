@@ -136,12 +136,14 @@ type App struct {
 	accountGrab   uint64
 	accountRowEls map[uint64]ui.Element
 
-	searchQuery   *ui.Signal[string]
-	searchResults *ui.Signal[[]bitcraft.Player]
-	searchError   *ui.Signal[string]
-	searching     *ui.Signal[bool]
-	searched      *ui.Signal[bool]
-	searchSeq     atomic.Int64
+	searchQuery    *ui.Signal[string]
+	searchResults  *ui.Signal[[]bitcraft.Player]
+	searchError    *ui.Signal[string]
+	searching      *ui.Signal[bool]
+	searched       *ui.Signal[bool]
+	searchSeq      atomic.Int64
+	steamHookMsg   *ui.Signal[string]
+	steamHookState *ui.Signal[string]
 
 	overlay               *mygo.Window
 	settingsWin           *mygo.Window
@@ -312,6 +314,8 @@ func newApp(cfgPath, cacheDir string, log *slog.Logger) *App {
 		searchError:      ui.NewSignal(""),
 		searching:        ui.NewSignal(false),
 		searched:         ui.NewSignal(false),
+		steamHookMsg:     ui.NewSignal(""),
+		steamHookState:   ui.NewSignal(""),
 		cardEls:          map[uint64]ui.Element{},
 		travelPending:    map[uint64]travelTrack{},
 		idleAlerted:      map[uint64]idleAlert{},
@@ -620,6 +624,7 @@ func (a *App) watchGameFocus() {
 
 func (a *App) openSettings() {
 	a.hideBuffTipNow()
+	a.refreshSteamHookState()
 	if a.settingsWin != nil {
 		a.settingsWin.Show()
 		a.settingsWin.Focus()

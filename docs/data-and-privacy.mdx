@@ -67,9 +67,14 @@ and logs live in `%APPDATA%`; regenerable caches live in `%LOCALAPPDATA%`.
 | `%LOCALAPPDATA%\BitCraft Monitor\static-attempt` | Last failed static fetch time (retry throttling) | Safe; retries immediately |
 | `%LOCALAPPDATA%\BitCraft Monitor\notification-icon.png` | Icon for Windows notifications | Recreated on next start |
 | `%LOCALAPPDATA%\BitCraftPreview\config.json` | Another app's config (`bitcraft-preview`), read-only here | Do not delete from BitCraft Monitor |
+| `<Steam>\userdata\<account>\config\localconfig.vdf` | Steam's per-account settings; Monitor changes only BitCraft's `LaunchOptions` value when auto-launch is enabled or disabled | Safe; Monitor removes its hook and keeps other options |
+| `<Steam>\userdata\<account>\config\localconfig.vdf.bitcraft-monitor.bak` | Copy of that file from before the first change | Safe; never read automatically |
 
 Notes:
 
+- `localconfig.vdf` is edited only from the Steam launch integration in
+  Settings and only while Steam and BitCraft are not running. Every other byte
+  of the file stays as Steam wrote it.
 - The `bitcraft-preview` config is read only when a notification is clicked, to
   help find the game window. Only four fields from `native_mode.instances` are
   used: `instance_id`, `local_username`, `overlay_nickname`, and `entity_id`.

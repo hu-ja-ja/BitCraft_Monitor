@@ -153,6 +153,8 @@ func newSettingsTestApp(t *testing.T) *App {
 		cardLayerHeld:        ui.NewSignal(false),
 		cardPassiveButtons:   map[uint64]ui.Element{},
 		recentNotify:         map[uint64][]recentNotify{},
+		steamHookMsg:         ui.NewSignal(""),
+		steamHookState:       ui.NewSignal(""),
 	}
 }
 

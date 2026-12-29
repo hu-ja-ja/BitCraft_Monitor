@@ -1254,6 +1254,27 @@ func (a *App) infoTab() {
 			})
 		})
 
+		ui.Column().Style(groupStyle, s.BorderColor(cAccent)).Children(func() {
+			ui.Row().Style(s.Gap(6), s.Align(s.Center)).Children(func() {
+				ui.Icon(iconExperiment).Style(s.Width(14), s.Height(14), s.TextColor(cAccent))
+				ui.Text(locales.SteamLinkSection()).Style(settingsGroupTitleStyle)
+			})
+			statusRow(locales.SteamHookStateLabel, func() string { return steamHookStateText(a.steamHookState.Get()) })
+			ui.Text(locales.SteamLinkHint()).Style(mutedStyle)
+			ui.Row().Style(s.MinHeight(30), s.Gap(6), s.Align(s.Center), s.Justify(s.End)).Children(func() {
+				ui.Button(locales.SteamHookAddAction()).Style(textButtonStyle).OnClick(func() {
+					a.setSteamAutoLaunch(true)
+				})
+				ui.Button(locales.SteamHookRemoveAction()).Style(textButtonStyle).OnClick(func() {
+					a.setSteamAutoLaunch(false)
+				})
+			})
+			msg := a.steamHookMsg
+			ui.Show(func() bool { return msg.Get() != "" }, func() {
+				ui.Text(func() string { return msg.Get() }).Style(mutedStyle)
+			})
+		})
+
 		settingsGroup(locales.AboutSection(), func() {
 			statusRow(locales.VersionLabel, func() string { return "v" + appVersion })
 			ui.Row().Style(s.MinHeight(30), s.Gap(6), s.Align(s.Center), s.Justify(s.End)).Children(func() {

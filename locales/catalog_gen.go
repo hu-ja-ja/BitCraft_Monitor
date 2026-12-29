@@ -3430,6 +3430,306 @@ func (msgs Messages) ConnectionSection() string {
 	return Catalog.Format(msgs.locale, "connectionSection", nil)
 }
 
+// SteamLinkSection says "Steam launch"
+// in the language the app shows.
+func SteamLinkSection() string {
+	return Catalog.Say("steamLinkSection", nil)
+}
+
+// SteamLinkSection says "Steam launch"
+// in the language of msgs.
+func (msgs Messages) SteamLinkSection() string {
+	return Catalog.Format(msgs.locale, "steamLinkSection", nil)
+}
+
+// SteamLinkHint says "Experimental Steam integration: Monitor also starts when you launch BitCraft through Steam (BitCraft Preview and Sand…"
+// in the language the app shows.
+func SteamLinkHint() string {
+	return Catalog.Say("steamLinkHint", nil)
+}
+
+// SteamLinkHint says "Experimental Steam integration: Monitor also starts when you launch BitCraft through Steam (BitCraft Preview and Sand…"
+// in the language of msgs.
+func (msgs Messages) SteamLinkHint() string {
+	return Catalog.Format(msgs.locale, "steamLinkHint", nil)
+}
+
+// SteamHookStateLabel says "Auto-launch"
+// in the language the app shows.
+func SteamHookStateLabel() string {
+	return Catalog.Say("steamHookStateLabel", nil)
+}
+
+// SteamHookStateLabel says "Auto-launch"
+// in the language of msgs.
+func (msgs Messages) SteamHookStateLabel() string {
+	return Catalog.Format(msgs.locale, "steamHookStateLabel", nil)
+}
+
+// SteamHookStateOn says "Enabled"
+// in the language the app shows.
+func SteamHookStateOn() string {
+	return Catalog.Say("steamHookStateOn", nil)
+}
+
+// SteamHookStateOn says "Enabled"
+// in the language of msgs.
+func (msgs Messages) SteamHookStateOn() string {
+	return Catalog.Format(msgs.locale, "steamHookStateOn", nil)
+}
+
+// SteamHookStateOff says "Disabled"
+// in the language the app shows.
+func SteamHookStateOff() string {
+	return Catalog.Say("steamHookStateOff", nil)
+}
+
+// SteamHookStateOff says "Disabled"
+// in the language of msgs.
+func (msgs Messages) SteamHookStateOff() string {
+	return Catalog.Format(msgs.locale, "steamHookStateOff", nil)
+}
+
+// SteamHookStatePartial says "Enabled for some accounts only"
+// in the language the app shows.
+func SteamHookStatePartial() string {
+	return Catalog.Say("steamHookStatePartial", nil)
+}
+
+// SteamHookStatePartial says "Enabled for some accounts only"
+// in the language of msgs.
+func (msgs Messages) SteamHookStatePartial() string {
+	return Catalog.Format(msgs.locale, "steamHookStatePartial", nil)
+}
+
+// SteamHookStateUnknown says "Unknown"
+// in the language the app shows.
+func SteamHookStateUnknown() string {
+	return Catalog.Say("steamHookStateUnknown", nil)
+}
+
+// SteamHookStateUnknown says "Unknown"
+// in the language of msgs.
+func (msgs Messages) SteamHookStateUnknown() string {
+	return Catalog.Format(msgs.locale, "steamHookStateUnknown", nil)
+}
+
+// SteamHookErrorTitle says "Steam launch error"
+// in the language the app shows.
+func SteamHookErrorTitle() string {
+	return Catalog.Say("steamHookErrorTitle", nil)
+}
+
+// SteamHookErrorTitle says "Steam launch error"
+// in the language of msgs.
+func (msgs Messages) SteamHookErrorTitle() string {
+	return Catalog.Format(msgs.locale, "steamHookErrorTitle", nil)
+}
+
+// SteamHookConfirmEnableTitle says "Enable auto-launch"
+// in the language the app shows.
+func SteamHookConfirmEnableTitle() string {
+	return Catalog.Say("steamHookConfirmEnableTitle", nil)
+}
+
+// SteamHookConfirmEnableTitle says "Enable auto-launch"
+// in the language of msgs.
+func (msgs Messages) SteamHookConfirmEnableTitle() string {
+	return Catalog.Format(msgs.locale, "steamHookConfirmEnableTitle", nil)
+}
+
+// SteamHookConfirmEnableMessage says "This is an experimental feature. It will change BitCraft's launch options for every account in this PC's normal Steam…"
+// in the language the app shows.
+func SteamHookConfirmEnableMessage() string {
+	return Catalog.Say("steamHookConfirmEnableMessage", nil)
+}
+
+// SteamHookConfirmEnableMessage says "This is an experimental feature. It will change BitCraft's launch options for every account in this PC's normal Steam…"
+// in the language of msgs.
+func (msgs Messages) SteamHookConfirmEnableMessage() string {
+	return Catalog.Format(msgs.locale, "steamHookConfirmEnableMessage", nil)
+}
+
+// SteamHookConfirmDisableTitle says "Disable auto-launch"
+// in the language the app shows.
+func SteamHookConfirmDisableTitle() string {
+	return Catalog.Say("steamHookConfirmDisableTitle", nil)
+}
+
+// SteamHookConfirmDisableTitle says "Disable auto-launch"
+// in the language of msgs.
+func (msgs Messages) SteamHookConfirmDisableTitle() string {
+	return Catalog.Format(msgs.locale, "steamHookConfirmDisableTitle", nil)
+}
+
+// SteamHookConfirmDisableMessage says "This is an experimental feature. It will restore BitCraft's launch options for every account in this PC's normal Stea…"
+// in the language the app shows.
+func SteamHookConfirmDisableMessage() string {
+	return Catalog.Say("steamHookConfirmDisableMessage", nil)
+}
+
+// SteamHookConfirmDisableMessage says "This is an experimental feature. It will restore BitCraft's launch options for every account in this PC's normal Stea…"
+// in the language of msgs.
+func (msgs Messages) SteamHookConfirmDisableMessage() string {
+	return Catalog.Format(msgs.locale, "steamHookConfirmDisableMessage", nil)
+}
+
+// SteamHookAddAction says "Enable auto-launch"
+// in the language the app shows.
+func SteamHookAddAction() string {
+	return Catalog.Say("steamHookAddAction", nil)
+}
+
+// SteamHookAddAction says "Enable auto-launch"
+// in the language of msgs.
+func (msgs Messages) SteamHookAddAction() string {
+	return Catalog.Format(msgs.locale, "steamHookAddAction", nil)
+}
+
+// SteamHookRemoveAction says "Disable auto-launch"
+// in the language the app shows.
+func SteamHookRemoveAction() string {
+	return Catalog.Say("steamHookRemoveAction", nil)
+}
+
+// SteamHookRemoveAction says "Disable auto-launch"
+// in the language of msgs.
+func (msgs Messages) SteamHookRemoveAction() string {
+	return Catalog.Format(msgs.locale, "steamHookRemoveAction", nil)
+}
+
+// SteamHookAdded says "Auto-launch enabled. It takes effect the next time BitCraft starts from Steam."
+// in the language the app shows.
+func SteamHookAdded() string {
+	return Catalog.Say("steamHookAdded", nil)
+}
+
+// SteamHookAdded says "Auto-launch enabled. It takes effect the next time BitCraft starts from Steam."
+// in the language of msgs.
+func (msgs Messages) SteamHookAdded() string {
+	return Catalog.Format(msgs.locale, "steamHookAdded", nil)
+}
+
+// SteamHookRemoved says "Auto-launch disabled. Steam's launch options were restored."
+// in the language the app shows.
+func SteamHookRemoved() string {
+	return Catalog.Say("steamHookRemoved", nil)
+}
+
+// SteamHookRemoved says "Auto-launch disabled. Steam's launch options were restored."
+// in the language of msgs.
+func (msgs Messages) SteamHookRemoved() string {
+	return Catalog.Format(msgs.locale, "steamHookRemoved", nil)
+}
+
+// SteamHookNotSet says "Auto-launch is not enabled."
+// in the language the app shows.
+func SteamHookNotSet() string {
+	return Catalog.Say("steamHookNotSet", nil)
+}
+
+// SteamHookNotSet says "Auto-launch is not enabled."
+// in the language of msgs.
+func (msgs Messages) SteamHookNotSet() string {
+	return Catalog.Format(msgs.locale, "steamHookNotSet", nil)
+}
+
+// SteamHookSteamRunning says "Close Steam and BitCraft completely, then try again."
+// in the language the app shows.
+func SteamHookSteamRunning() string {
+	return Catalog.Say("steamHookSteamRunning", nil)
+}
+
+// SteamHookSteamRunning says "Close Steam and BitCraft completely, then try again."
+// in the language of msgs.
+func (msgs Messages) SteamHookSteamRunning() string {
+	return Catalog.Format(msgs.locale, "steamHookSteamRunning", nil)
+}
+
+// SteamHookNotFound says "Steam or its account configuration was not found."
+// in the language the app shows.
+func SteamHookNotFound() string {
+	return Catalog.Say("steamHookNotFound", nil)
+}
+
+// SteamHookNotFound says "Steam or its account configuration was not found."
+// in the language of msgs.
+func (msgs Messages) SteamHookNotFound() string {
+	return Catalog.Format(msgs.locale, "steamHookNotFound", nil)
+}
+
+// SteamHookCustomOptions says "BitCraft's launch options already contain %command%, so they were left unchanged. Edit them manually in Steam."
+// in the language the app shows.
+func SteamHookCustomOptions() string {
+	return Catalog.Say("steamHookCustomOptions", nil)
+}
+
+// SteamHookCustomOptions says "BitCraft's launch options already contain %command%, so they were left unchanged. Edit them manually in Steam."
+// in the language of msgs.
+func (msgs Messages) SteamHookCustomOptions() string {
+	return Catalog.Format(msgs.locale, "steamHookCustomOptions", nil)
+}
+
+// SteamHookDevBuild says "Auto-launch cannot be enabled from a development build. Use the installed release build."
+// in the language the app shows.
+func SteamHookDevBuild() string {
+	return Catalog.Say("steamHookDevBuild", nil)
+}
+
+// SteamHookDevBuild says "Auto-launch cannot be enabled from a development build. Use the installed release build."
+// in the language of msgs.
+func (msgs Messages) SteamHookDevBuild() string {
+	return Catalog.Format(msgs.locale, "steamHookDevBuild", nil)
+}
+
+// SteamHookFailed says "Could not change Steam's launch options: {error}"
+// in the language the app shows.
+func SteamHookFailed(error string) string {
+	return Catalog.Say("steamHookFailed", map[string]any{"error": error})
+}
+
+// SteamHookFailed says "Could not change Steam's launch options: {error}"
+// in the language of msgs.
+func (msgs Messages) SteamHookFailed(error string) string {
+	return Catalog.Format(msgs.locale, "steamHookFailed", map[string]any{"error": error})
+}
+
+// SteamLaunchErrorTitle says "BitCraft launch error"
+// in the language the app shows.
+func SteamLaunchErrorTitle() string {
+	return Catalog.Say("steamLaunchErrorTitle", nil)
+}
+
+// SteamLaunchErrorTitle says "BitCraft launch error"
+// in the language of msgs.
+func (msgs Messages) SteamLaunchErrorTitle() string {
+	return Catalog.Format(msgs.locale, "steamLaunchErrorTitle", nil)
+}
+
+// SteamLaunchGameFailed says "Could not start BitCraft.\n\n{error}\n\nLog: {log}"
+// in the language the app shows.
+func SteamLaunchGameFailed(error string, log string) string {
+	return Catalog.Say("steamLaunchGameFailed", map[string]any{"error": error, "log": log})
+}
+
+// SteamLaunchGameFailed says "Could not start BitCraft.\n\n{error}\n\nLog: {log}"
+// in the language of msgs.
+func (msgs Messages) SteamLaunchGameFailed(error string, log string) string {
+	return Catalog.Format(msgs.locale, "steamLaunchGameFailed", map[string]any{"error": error, "log": log})
+}
+
+// SteamLaunchMonitorFailed says "BitCraft started, but Monitor could not start.\n\n{error}\n\nLog: {log}"
+// in the language the app shows.
+func SteamLaunchMonitorFailed(error string, log string) string {
+	return Catalog.Say("steamLaunchMonitorFailed", map[string]any{"error": error, "log": log})
+}
+
+// SteamLaunchMonitorFailed says "BitCraft started, but Monitor could not start.\n\n{error}\n\nLog: {log}"
+// in the language of msgs.
+func (msgs Messages) SteamLaunchMonitorFailed(error string, log string) string {
+	return Catalog.Format(msgs.locale, "steamLaunchMonitorFailed", map[string]any{"error": error, "log": log})
+}
+
 // AboutSection says "Application"
 // in the language the app shows.
 func AboutSection() string {

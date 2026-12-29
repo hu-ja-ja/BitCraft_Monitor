@@ -30,4 +30,5 @@ var (
 	iconChevronUp    = mustIcon("chevron-up")
 	iconGripVertical = mustIcon("grip-vertical")
 	iconInfo         = mustIcon("info")
+	iconExperiment   = mustIcon("flask")
 )
