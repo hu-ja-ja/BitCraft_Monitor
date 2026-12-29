@@ -236,11 +236,17 @@ func TestPlaceableFilterViewRenders(t *testing.T) {
 	if got := a.placeableSilenced.Peek(); !slices.Equal(got, []string{"placeable:2"}) {
 		t.Fatalf("clicked item filter = %v", got)
 	}
+	if texts = tt.Texts(); !slices.Contains(texts, "停止") {
+		t.Fatalf("clicked row did not redraw: %q", texts)
+	}
 	if err := tt.Click("すべて通知"); err != nil {
 		t.Fatalf("click alert all: %v", err)
 	}
 	tt.Frame()
 	if got := a.placeableSilenced.Peek(); len(got) != 0 {
 		t.Fatalf("alert all filter = %v", got)
+	}
+	if texts = tt.Texts(); slices.Contains(texts, "停止") {
+		t.Fatalf("alert all did not redraw: %q", texts)
 	}
 }

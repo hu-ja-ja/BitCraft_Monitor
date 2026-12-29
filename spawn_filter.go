@@ -63,6 +63,15 @@ func (a *App) spawnSilencedPeek() []string {
 	return a.spawnSilenced.Peek()
 }
 
+// spawnSilencedList reads the filter reactively so the rows redraw when it
+// changes.
+func (a *App) spawnSilencedList() []string {
+	if a.spawnSilenced == nil {
+		return nil
+	}
+	return a.spawnSilenced.Get()
+}
+
 func (a *App) setSpawnSilenced(next []string) {
 	next = append([]string(nil), next...)
 	if a.spawnSilenced != nil && slices.Equal(a.spawnSilenced.Peek(), next) {
@@ -109,7 +118,7 @@ func (a *App) spawnFilterModel() filterWindowModel[bitcraft.SpawnItem] {
 		groupCount:        locales.SpawnFilterGroupCount,
 		query:             a.spawnFilterQuery,
 		items:             a.spawnFilterItems,
-		silencedList:      a.spawnSilencedPeek,
+		silencedList:      a.spawnSilencedList,
 		setSilenced:       a.setSpawnSilenced,
 		itemName:          func(it bitcraft.SpawnItem) string { return it.Name },
 		itemGroupName:     func(it bitcraft.SpawnItem) string { return it.GroupName },

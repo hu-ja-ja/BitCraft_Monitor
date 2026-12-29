@@ -90,6 +90,15 @@ func (a *App) placeableSilencedPeek() []string {
 	return a.placeableSilenced.Peek()
 }
 
+// placeableSilencedList reads the filter reactively so the rows redraw when it
+// changes.
+func (a *App) placeableSilencedList() []string {
+	if a.placeableSilenced == nil {
+		return nil
+	}
+	return a.placeableSilenced.Get()
+}
+
 func (a *App) setPlaceableSilenced(next []string) {
 	next = append([]string(nil), next...)
 	if a.placeableSilenced != nil && slices.Equal(a.placeableSilenced.Peek(), next) {
@@ -136,7 +145,7 @@ func (a *App) placeableFilterModel() filterWindowModel[bitcraft.PlaceableItem] {
 		groupCount:        locales.PlaceableFilterGroupCount,
 		query:             a.placeableFilterQuery,
 		items:             a.placeableFilterItems,
-		silencedList:      a.placeableSilencedPeek,
+		silencedList:      a.placeableSilencedList,
 		setSilenced:       a.setPlaceableSilenced,
 		itemName:          func(it bitcraft.PlaceableItem) string { return it.Name },
 		itemGroupName:     func(it bitcraft.PlaceableItem) string { return it.GroupName },
