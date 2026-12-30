@@ -103,10 +103,15 @@ pub fn hex_be_from_le(bytes: &[u8]) -> String {
     s
 }
 
+#[cfg(test)]
 pub fn decode_row(schema: &Schema, table: &str, data: &[u8]) -> Result<Row, String> {
     let ty = schema
         .table_type(table)
         .ok_or_else(|| format!("unknown table {table}"))?;
+    decode_row_type(schema, ty, data)
+}
+
+pub fn decode_row_type(schema: &Schema, ty: &AlgType, data: &[u8]) -> Result<Row, String> {
     let mut r = Reader::new(data);
     decode_alg(schema, ty, &mut r).map(Arc::new)
 }

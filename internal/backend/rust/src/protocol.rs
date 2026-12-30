@@ -1,6 +1,6 @@
 //! Minimal SpacetimeDB v2 BSATN WebSocket protocol client.
 
-use crate::bsatn::{decode_row, hex_be_from_le, Reader};
+use crate::bsatn::{decode_row_type, hex_be_from_le, Reader};
 use crate::schema::Schema;
 use crate::value::Row;
 use futures_util::{SinkExt, StreamExt};
@@ -406,31 +406,25 @@ fn decode_query_rows(r: &mut Reader, schema: &Schema) -> Result<Vec<TableRows>, 
     Ok(out)
 }
 
-#[allow(clippy::needless_late_init)]
 fn decode_row_list(r: &mut Reader, schema: &Schema, table: &str) -> Result<Vec<Row>, String> {
-    if schema.table_type(table).is_none() {
+    let Some(ty) = schema.table_type(table) else {
         return Err(format!("unknown table {table}"));
-    }
-    let hint_tag = r.u8()?;
-    let mut ranges: Vec<(usize, usize)> = Vec::new();
-    let data: &[u8];
-    match hint_tag {
+    };
+    match r.u8()? {
         0 => {
             let size = r.u16()? as usize;
             if size == 0 {
                 return Err("row list fixed size 0".to_string());
             }
             let bytes = r.bytes()?;
-            let mut start = 0;
-            while start < bytes.len() {
-                let end = start + size;
-                if end > bytes.len() {
-                    return Err("row list fixed size overrun".to_string());
-                }
-                ranges.push((start, end));
-                start = end;
+            if bytes.len() % size != 0 {
+                return Err("row list fixed size overrun".to_string());
             }
-            data = bytes;
+            let mut out = Vec::with_capacity(bytes.len() / size);
+            for chunk in bytes.chunks_exact(size) {
+                out.push(decode_row_type(schema, ty, chunk)?);
+            }
+            Ok(out)
         }
         1 => {
             let n = r.u32()? as usize;
@@ -439,24 +433,23 @@ fn decode_row_list(r: &mut Reader, schema: &Schema, table: &str) -> Result<Vec<R
                 offsets.push(r.u64()? as usize);
             }
             let bytes = r.bytes()?;
-            let end = bytes.len();
+            let mut out = Vec::with_capacity(n);
             for i in 0..n {
                 let start = offsets[i];
-                let e = if i + 1 < n { offsets[i + 1] } else { end };
-                ranges.push((start, e));
+                let end = if i + 1 < n {
+                    offsets[i + 1]
+                } else {
+                    bytes.len()
+                };
+                if end > bytes.len() || start > end {
+                    return Err("row list offsets out of range".to_string());
+                }
+                out.push(decode_row_type(schema, ty, &bytes[start..end])?);
             }
-            data = bytes;
+            Ok(out)
         }
-        other => return Err(format!("unknown RowSizeHint tag {other}")),
+        other => Err(format!("unknown RowSizeHint tag {other}")),
     }
-    let mut out = Vec::with_capacity(ranges.len());
-    for (start, end) in ranges {
-        if end > data.len() || start > end {
-            return Err("row list offsets out of range".to_string());
-        }
-        out.push(decode_row(schema, table, &data[start..end])?);
-    }
-    Ok(out)
 }
 
 #[cfg(test)]
@@ -464,6 +457,73 @@ mod tests {
     use super::*;
     use crate::schema::load_schema;
     use std::path::Path;
+
+    #[test]
+    fn decodes_fixed_and_offset_row_lists() {
+        let schema = Schema {
+            types: vec![crate::schema::AlgType::Product(vec![(
+                std::sync::Arc::from("entity_id"),
+                crate::schema::AlgType::U64,
+            )])],
+            tables: std::collections::HashMap::from([(
+                "demo".to_string(),
+                crate::schema::TableSchema {
+                    name: "demo".to_string(),
+                    product_type_ref: 0,
+                    columns: vec![std::sync::Arc::from("entity_id")],
+                    pk: Some(0),
+                },
+            )]),
+        };
+        let mut rows = Vec::new();
+        rows.extend_from_slice(&7u64.to_le_bytes());
+        rows.extend_from_slice(&9u64.to_le_bytes());
+
+        let mut fixed = vec![0u8];
+        fixed.extend_from_slice(&8u16.to_le_bytes());
+        fixed.extend_from_slice(&(rows.len() as u32).to_le_bytes());
+        fixed.extend_from_slice(&rows);
+        let decoded = decode_row_list(&mut Reader::new(&fixed), &schema, "demo").unwrap();
+        assert_eq!(decoded.len(), 2);
+        assert_eq!(
+            decoded[0].get("entity_id"),
+            Some(&crate::value::Val::UInt(7))
+        );
+        assert_eq!(
+            decoded[1].get("entity_id"),
+            Some(&crate::value::Val::UInt(9))
+        );
+
+        let mut offsets = vec![1u8];
+        offsets.extend_from_slice(&2u32.to_le_bytes());
+        offsets.extend_from_slice(&0u64.to_le_bytes());
+        offsets.extend_from_slice(&8u64.to_le_bytes());
+        offsets.extend_from_slice(&(rows.len() as u32).to_le_bytes());
+        offsets.extend_from_slice(&rows);
+        let decoded = decode_row_list(&mut Reader::new(&offsets), &schema, "demo").unwrap();
+        assert_eq!(decoded.len(), 2);
+        assert_eq!(
+            decoded[0].get("entity_id"),
+            Some(&crate::value::Val::UInt(7))
+        );
+        assert_eq!(
+            decoded[1].get("entity_id"),
+            Some(&crate::value::Val::UInt(9))
+        );
+
+        let bad = [0u8, 8, 0, 9, 0, 0, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9];
+        let err = decode_row_list(&mut Reader::new(&bad), &schema, "demo").unwrap_err();
+        assert!(err.contains("fixed size overrun"), "{err}");
+
+        let mut bad_offsets = vec![1u8];
+        bad_offsets.extend_from_slice(&2u32.to_le_bytes());
+        bad_offsets.extend_from_slice(&0u64.to_le_bytes());
+        bad_offsets.extend_from_slice(&20u64.to_le_bytes());
+        bad_offsets.extend_from_slice(&(rows.len() as u32).to_le_bytes());
+        bad_offsets.extend_from_slice(&rows);
+        let err = decode_row_list(&mut Reader::new(&bad_offsets), &schema, "demo").unwrap_err();
+        assert!(err.contains("offsets out of range"), "{err}");
+    }
 
     #[test]
     fn encodes_subscribe_and_unsubscribe_frames() {

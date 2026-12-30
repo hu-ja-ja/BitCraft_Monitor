@@ -132,20 +132,60 @@ pub fn row_key(table: &str, row: &Val) -> Option<u64> {
     }
 }
 
-pub fn identity_string(v: Option<&Val>) -> Option<String> {
-    let s = match v? {
-        Val::Object(m) => m.get("__identity__")?.as_str()?.to_string(),
-        Val::Str(s) => s.clone(),
-        Val::Array(a) if a.len() == 1 => a.first()?.as_str()?.to_string(),
+pub fn identity_bytes(v: Option<&Val>) -> Option<[u8; 32]> {
+    let raw = match v? {
+        Val::Object(m) => m.get("__identity__")?.as_str()?,
+        Val::Str(s) => s.as_str(),
+        Val::Array(a) if a.len() == 1 => a.first()?.as_str()?,
         _ => return None,
     };
+    let s = raw.trim();
     let s = s
-        .trim()
-        .trim_start_matches("0x")
-        .trim_start_matches("0X")
-        .to_ascii_lowercase();
+        .strip_prefix("0x")
+        .or_else(|| s.strip_prefix("0X"))
+        .unwrap_or(s);
     if s.len() != 64 || !s.bytes().all(|b| b.is_ascii_hexdigit()) {
         return None;
     }
-    Some(format!("0x{s}"))
+    let mut out = [0u8; 32];
+    for (i, byte) in out.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(s.get(i * 2..i * 2 + 2)?, 16).ok()?;
+    }
+    Some(out)
+}
+
+pub fn identity_string(v: Option<&Val>) -> Option<String> {
+    let bytes = identity_bytes(v)?;
+    let mut s = String::with_capacity(66);
+    s.push_str("0x");
+    for b in bytes {
+        use std::fmt::Write;
+        let _ = write!(&mut s, "{b:02x}");
+    }
+    Some(s)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn identity_parses_hex_and_normalizes_text() {
+        let raw = format!(" {} ", "AB".repeat(32));
+        let value = Val::Str(raw);
+        assert_eq!(identity_bytes(Some(&value)), Some([0xab; 32]));
+        assert_eq!(
+            identity_string(Some(&value)).unwrap(),
+            format!("0x{}", "ab".repeat(32))
+        );
+        assert_eq!(identity_bytes(Some(&Val::Str("0x11".into()))), None);
+        assert_eq!(identity_bytes(Some(&Val::Str("zz".repeat(32)))), None);
+        let mut map = HashMap::new();
+        map.insert(
+            Arc::from("__identity__"),
+            Val::Str(format!("0x{}", "01".repeat(32))),
+        );
+        let wrapped = Val::Object(map);
+        assert_eq!(identity_bytes(Some(&wrapped)), Some([1u8; 32]));
+    }
 }

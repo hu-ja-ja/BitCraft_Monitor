@@ -7,7 +7,7 @@ use crate::protocol::{
 use crate::schema::Schema;
 use crate::store::TableUpdate;
 use crate::traffic::{OpRecord, SetRecord, TableRecord, Traffic};
-use crate::value::{identity_string, to_u64, Row};
+use crate::value::{identity_bytes, to_u64, Row};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::sync::Arc;
 
@@ -46,6 +46,14 @@ pub enum ClientEvent {
     Ping,
 }
 
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
+enum RowKey {
+    Number(u64),
+    Identity([u8; 32]),
+}
+
+type Affected = HashMap<String, HashSet<RowKey>>;
+
 #[derive(Clone)]
 struct OwnedRow {
     seq: u64,
@@ -56,7 +64,7 @@ struct OwnedRow {
 struct SetEntry {
     key: String,
     queries: Vec<String>,
-    rows: HashMap<String, HashMap<String, OwnedRow>>,
+    rows: HashMap<String, HashMap<RowKey, OwnedRow>>,
     applied: bool,
     active: bool,
     retiring: bool,
@@ -249,10 +257,10 @@ impl QueryState {
             .filter(|(id, entry)| **id != set_id && entry.key == key && entry.active)
             .map(|(id, _)| *id)
             .collect();
-        let mut affected: HashSet<(String, String)> = row_keys(&new_rows);
+        let mut affected = row_keys(&new_rows);
         for id in &old_ids {
             if let Some(entry) = self.sets.get(id) {
-                affected.extend(row_keys(&entry.rows));
+                extend_affected(&mut affected, &entry.rows);
             }
         }
         let before = self.capture_aggregate(&affected);
@@ -324,7 +332,7 @@ impl QueryState {
         let affected = if was_active {
             row_keys(&entry.rows)
         } else {
-            HashSet::new()
+            Affected::new()
         };
         let before = self.capture_aggregate(&affected);
         self.sets.remove(&set_id);
@@ -367,7 +375,7 @@ impl QueryState {
             })
             .map(|q| q.query_set_id)
             .collect();
-        let mut affected: HashSet<(String, String)> = HashSet::new();
+        let mut affected = Affected::new();
         let mut craft_events: Vec<Row> = Vec::new();
         for q in &query_sets {
             if !active_ids.contains(&q.query_set_id) {
@@ -382,9 +390,10 @@ impl QueryState {
                     }
                     continue;
                 }
+                let keys = affected.entry(t.table.clone()).or_default();
                 for row in t.deletes.iter().chain(t.inserts.iter()) {
-                    if let Some(key) = row_key_string(&t.table, row) {
-                        affected.insert((t.table.clone(), key));
+                    if let Some(key) = row_key(&t.table, row) {
+                        keys.insert(key);
                     }
                 }
             }
@@ -403,15 +412,19 @@ impl QueryState {
                     continue;
                 }
                 for row in &t.deletes {
-                    if let Some(key) = row_key_string(&t.table, row) {
+                    if let Some(key) = row_key(&t.table, row) {
                         if let Some(map) = entry.rows.get_mut(&t.table) {
                             map.remove(&key);
                         }
                     }
                 }
+                if t.inserts.is_empty() {
+                    continue;
+                }
+                let map = entry.rows.entry(t.table.clone()).or_default();
                 for row in &t.inserts {
-                    if let Some(key) = row_key_string(&t.table, row) {
-                        entry.rows.entry(t.table.clone()).or_default().insert(
+                    if let Some(key) = row_key(&t.table, row) {
+                        map.insert(
                             key,
                             OwnedRow {
                                 seq,
@@ -461,38 +474,42 @@ impl QueryState {
     }
 
     pub fn full_tables(&self) -> Vec<TableUpdate> {
-        let mut keys: BTreeSet<(String, String)> = BTreeSet::new();
+        let mut keys: BTreeMap<String, BTreeSet<RowKey>> = BTreeMap::new();
         for entry in self.sets.values().filter(|entry| entry.active) {
             for (table, rows) in &entry.rows {
+                let keys = keys.entry(table.clone()).or_default();
                 for key in rows.keys() {
-                    keys.insert((table.clone(), key.clone()));
+                    keys.insert(*key);
                 }
             }
         }
-        let mut by_table: BTreeMap<String, Vec<Row>> = BTreeMap::new();
-        for (table, key) in keys {
-            if let Some(row) = self.aggregate_row(&table, &key) {
-                by_table.entry(table).or_default().push(row);
+        let mut out = Vec::with_capacity(keys.len());
+        for (table, keys) in keys {
+            let mut rows = Vec::with_capacity(keys.len());
+            for key in keys {
+                if let Some(row) = self.aggregate_row(&table, key) {
+                    rows.push(row);
+                }
+            }
+            if !rows.is_empty() {
+                out.push(TableUpdate {
+                    table,
+                    inserts: rows,
+                    deletes: Vec::new(),
+                    events: Vec::new(),
+                });
             }
         }
-        by_table
-            .into_iter()
-            .map(|(table, rows)| TableUpdate {
-                table,
-                inserts: rows,
-                deletes: Vec::new(),
-                events: Vec::new(),
-            })
-            .collect()
+        out
     }
 
-    fn aggregate_row(&self, table: &str, key: &str) -> Option<Row> {
+    fn aggregate_row(&self, table: &str, key: RowKey) -> Option<Row> {
         let mut best: Option<(u64, u32, &Row)> = None;
         for (set_id, entry) in &self.sets {
             if !entry.active {
                 continue;
             }
-            let Some(owned) = entry.rows.get(table).and_then(|map| map.get(key)) else {
+            let Some(owned) = entry.rows.get(table).and_then(|map| map.get(&key)) else {
                 continue;
             };
             let better = match best {
@@ -506,48 +523,53 @@ impl QueryState {
         best.map(|(_, _, row)| row.clone())
     }
 
-    fn capture_aggregate(
-        &self,
-        keys: &HashSet<(String, String)>,
-    ) -> HashMap<(String, String), Option<Row>> {
+    fn capture_aggregate(&self, keys: &Affected) -> HashMap<String, HashMap<RowKey, Option<Row>>> {
         let mut out = HashMap::with_capacity(keys.len());
-        for (table, key) in keys {
-            out.insert((table.clone(), key.clone()), self.aggregate_row(table, key));
+        for (table, keys) in keys {
+            let mut rows = HashMap::with_capacity(keys.len());
+            for key in keys {
+                rows.insert(*key, self.aggregate_row(table, *key));
+            }
+            out.insert(table.clone(), rows);
         }
         out
     }
 
     fn diff_tables(
         &self,
-        keys: &HashSet<(String, String)>,
-        before: &HashMap<(String, String), Option<Row>>,
+        keys: &Affected,
+        before: &HashMap<String, HashMap<RowKey, Option<Row>>>,
     ) -> Vec<TableUpdate> {
+        #[derive(Default)]
         struct Diff {
-            inserts: Vec<(String, Row)>,
-            deletes: Vec<(String, Row)>,
+            inserts: Vec<(RowKey, Row)>,
+            deletes: Vec<(RowKey, Row)>,
         }
         let mut by_table: BTreeMap<String, Diff> = BTreeMap::new();
-        for (table, key) in keys {
-            let old = before.get(&(table.clone(), key.clone())).cloned().flatten();
-            let new = self.aggregate_row(table, key);
-            if old == new {
-                continue;
-            }
-            let diff = by_table.entry(table.clone()).or_insert(Diff {
-                inserts: Vec::new(),
-                deletes: Vec::new(),
-            });
-            if let Some(row) = &new {
-                diff.inserts.push((key.clone(), row.clone()));
-            } else if let Some(row) = &old {
-                diff.deletes.push((key.clone(), row.clone()));
+        for (table, keys) in keys {
+            for key in keys {
+                let old = before
+                    .get(table)
+                    .and_then(|rows| rows.get(key))
+                    .cloned()
+                    .flatten();
+                let new = self.aggregate_row(table, *key);
+                if old == new {
+                    continue;
+                }
+                let diff = by_table.entry(table.clone()).or_default();
+                if let Some(row) = &new {
+                    diff.inserts.push((*key, row.clone()));
+                } else if let Some(row) = &old {
+                    diff.deletes.push((*key, row.clone()));
+                }
             }
         }
         by_table
             .into_iter()
             .map(|(table, mut diff)| {
-                diff.inserts.sort_by(|a, b| a.0.cmp(&b.0));
-                diff.deletes.sort_by(|a, b| a.0.cmp(&b.0));
+                diff.inserts.sort_by_key(|a| a.0);
+                diff.deletes.sort_by_key(|a| a.0);
                 TableUpdate {
                     table,
                     inserts: diff.inserts.into_iter().map(|(_, row)| row).collect(),
@@ -559,27 +581,29 @@ impl QueryState {
     }
 }
 
-fn rows_to_maps(tables: Vec<TableRows>) -> HashMap<String, HashMap<String, Row>> {
-    let mut out: HashMap<String, HashMap<String, Row>> = HashMap::new();
+fn rows_to_maps(tables: Vec<TableRows>) -> HashMap<String, HashMap<RowKey, Row>> {
+    let mut out: HashMap<String, HashMap<RowKey, Row>> = HashMap::new();
     for table_rows in tables {
         if table_rows.table == "craft_event" {
             continue;
         }
+        let mut rows = HashMap::new();
         for row in table_rows.rows {
-            if let Some(key) = row_key_string(&table_rows.table, &row) {
-                out.entry(table_rows.table.clone())
-                    .or_default()
-                    .insert(key, row);
+            if let Some(key) = row_key(&table_rows.table, &row) {
+                rows.insert(key, row);
             }
+        }
+        if !rows.is_empty() {
+            out.entry(table_rows.table).or_default().extend(rows);
         }
     }
     out
 }
 
 fn version_rows(
-    rows: HashMap<String, HashMap<String, Row>>,
+    rows: HashMap<String, HashMap<RowKey, Row>>,
     seq: u64,
-) -> HashMap<String, HashMap<String, OwnedRow>> {
+) -> HashMap<String, HashMap<RowKey, OwnedRow>> {
     rows.into_iter()
         .map(|(table, map)| {
             let owned = map
@@ -591,25 +615,30 @@ fn version_rows(
         .collect()
 }
 
-fn row_keys(rows: &HashMap<String, HashMap<String, OwnedRow>>) -> HashSet<(String, String)> {
-    let mut out = HashSet::new();
-    for (table, map) in rows {
-        for key in map.keys() {
-            out.insert((table.clone(), key.clone()));
-        }
-    }
+fn row_keys(rows: &HashMap<String, HashMap<RowKey, OwnedRow>>) -> Affected {
+    let mut out = Affected::new();
+    extend_affected(&mut out, rows);
     out
 }
 
-fn row_key_string(table: &str, row: &Row) -> Option<String> {
+fn extend_affected(out: &mut Affected, rows: &HashMap<String, HashMap<RowKey, OwnedRow>>) {
+    for (table, map) in rows {
+        let keys = out.entry(table.clone()).or_default();
+        for key in map.keys() {
+            keys.insert(*key);
+        }
+    }
+}
+
+fn row_key(table: &str, row: &Row) -> Option<RowKey> {
     match table {
-        "user_region_state" => identity_string(row.get("identity")).map(|s| format!("s:{s}")),
-        "player_action_state" => to_u64(row.get("auto_id")).map(|id| format!("n:{id}")),
-        "placeable_growth_timer" => to_u64(row.get("scheduled_id")).map(|id| format!("n:{id}")),
+        "user_region_state" => identity_bytes(row.get("identity")).map(RowKey::Identity),
+        "player_action_state" => to_u64(row.get("auto_id")).map(RowKey::Number),
+        "placeable_growth_timer" => to_u64(row.get("scheduled_id")).map(RowKey::Number),
         _ => to_u64(row.get("entity_id"))
             .or_else(|| to_u64(row.get("id")))
-            .map(|id| format!("n:{id}"))
-            .or_else(|| identity_string(row.get("identity")).map(|s| format!("s:{s}"))),
+            .map(RowKey::Number)
+            .or_else(|| identity_bytes(row.get("identity")).map(RowKey::Identity)),
     }
 }
 
@@ -991,6 +1020,23 @@ mod tests {
 
     fn value_of(row: &Row) -> u64 {
         to_u64(row.get("v")).unwrap_or(0)
+    }
+
+    #[test]
+    fn subscribe_applied_merges_row_lists_for_same_table() {
+        let mut st = QueryState::new();
+        let ids_set = subscribe_ids(&st.reconcile(&desired(&[("a", "qa")])));
+        let (_, event) = st
+            .on_message(applied(
+                ids_set[0],
+                vec![("t", vec![row("t", 1, 10)]), ("t", vec![row("t", 2, 20)])],
+            ))
+            .unwrap();
+        let tables = match event {
+            Some(ClientEvent::Applied { tables, .. }) => tables,
+            other => panic!("unexpected event: {other:?}"),
+        };
+        assert_eq!(ids(&table(&tables, "t").unwrap().inserts), vec![1, 2]);
     }
 
     #[test]

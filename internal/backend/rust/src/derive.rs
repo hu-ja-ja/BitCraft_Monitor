@@ -232,55 +232,102 @@ fn passive_crafts(
     static_data: Option<&StaticData>,
     now: i64,
 ) -> Vec<PassiveCraft> {
-    let mut crafts: Vec<PassiveCraft> = Vec::new();
+    struct Raw<'a> {
+        store: &'a Store,
+        region: i64,
+        recipe_id: i64,
+        status: i64,
+        city_id: u64,
+        building_desc: Option<i64>,
+        eta_micros: i64,
+        remaining_ms: i64,
+        count: i64,
+    }
+    let mut crafts: Vec<Raw> = Vec::new();
+    let mut merged: HashMap<(u64, i64, i64), usize> = HashMap::new();
     for &(store, region) in stores {
         for row in store.iter_rows_where("passive_craft_state", "owner_entity_id", owner) {
             let recipe_id = row_i64(row, "recipe_id").unwrap_or(0);
             let status = enum_tag(row.get("status"));
-            let name = static_data
-                .map(|s| s.recipe_name(recipe_id))
-                .unwrap_or_default();
-            let (city_id, city) = craft_city(store, row);
-            let mut craft = PassiveCraft {
-                recipe_id,
-                name,
-                building: building_name(store, static_data, row),
-                city_id,
-                city,
-                region,
-                status,
-                eta_micros: 0,
-                remaining_ms: 0,
-                count: 1,
-            };
+            let building =
+                row_u64(row, "building_entity_id").and_then(|id| store.row("building_state", id));
+            let city_id = building
+                .and_then(|b| row_u64(b, "claim_entity_id"))
+                .unwrap_or(0);
+            let building_desc = building.and_then(|b| row_i64(b, "building_description_id"));
+            let (mut eta_micros, mut remaining_ms) = (0, 0);
             if status == PASSIVE_PROCESSING {
                 if let (Some(s), Some(micros)) = (
                     static_data.and_then(|s| s.recipe(recipe_id)),
                     timestamp_micros(row.get("timestamp")),
                 ) {
-                    let eta = micros + (s.time * 1_000_000.0) as i64;
-                    craft.eta_micros = eta;
-                    craft.remaining_ms = (eta - now) / 1000;
+                    eta_micros = micros + (s.time * 1_000_000.0) as i64;
+                    remaining_ms = (eta_micros - now) / 1000;
                 }
             }
-            crafts.push(craft);
-        }
-    }
-    let mut merged: HashMap<(u64, i64, i64), usize> = HashMap::new();
-    let mut out: Vec<PassiveCraft> = Vec::new();
-    for c in crafts {
-        if let Some(&i) = merged.get(&(c.city_id, c.recipe_id, c.status)) {
-            out[i].count += c.count;
-            if c.remaining_ms > out[i].remaining_ms {
-                let mut c = c;
-                c.count = out[i].count;
-                out[i] = c;
+            if let Some(&i) = merged.get(&(city_id, recipe_id, status)) {
+                let current = &mut crafts[i];
+                current.count += 1;
+                if remaining_ms > current.remaining_ms {
+                    let count = current.count;
+                    *current = Raw {
+                        store,
+                        region,
+                        recipe_id,
+                        status,
+                        city_id,
+                        building_desc,
+                        eta_micros,
+                        remaining_ms,
+                        count,
+                    };
+                }
+                continue;
             }
-            continue;
+            merged.insert((city_id, recipe_id, status), crafts.len());
+            crafts.push(Raw {
+                store,
+                region,
+                recipe_id,
+                status,
+                city_id,
+                building_desc,
+                eta_micros,
+                remaining_ms,
+                count: 1,
+            });
         }
-        merged.insert((c.city_id, c.recipe_id, c.status), out.len());
-        out.push(c);
     }
+    let mut out: Vec<PassiveCraft> = crafts
+        .into_iter()
+        .map(|raw| {
+            let city = if raw.city_id == 0 {
+                String::new()
+            } else {
+                raw.store
+                    .row("claim_state", raw.city_id)
+                    .map(|c| row_str(c, "name").unwrap_or("").to_string())
+                    .unwrap_or_default()
+            };
+            PassiveCraft {
+                recipe_id: raw.recipe_id,
+                name: static_data
+                    .map(|s| s.recipe_name(raw.recipe_id))
+                    .unwrap_or_default(),
+                building: raw
+                    .building_desc
+                    .and_then(|id| static_data.map(|s| s.building_name(id)))
+                    .unwrap_or_default(),
+                city_id: raw.city_id,
+                city,
+                region: raw.region,
+                status: raw.status,
+                eta_micros: raw.eta_micros,
+                remaining_ms: raw.remaining_ms,
+                count: raw.count,
+            }
+        })
+        .collect();
     out.sort_by(|a, b| {
         passive_city_rank(a)
             .cmp(&passive_city_rank(b))
@@ -366,39 +413,6 @@ fn placeables(
             .then_with(|| a.name.cmp(&b.name))
     });
     out
-}
-
-fn building_name(st: &Store, static_data: Option<&StaticData>, row: &Row) -> String {
-    let Some(building_id) = row_u64(row, "building_entity_id") else {
-        return String::new();
-    };
-    let Some(b) = st.row("building_state", building_id) else {
-        return String::new();
-    };
-    let Some(desc_id) = row_i64(b, "building_description_id") else {
-        return String::new();
-    };
-    static_data
-        .map(|s| s.building_name(desc_id))
-        .unwrap_or_default()
-}
-
-fn craft_city(st: &Store, row: &Row) -> (u64, String) {
-    let Some(building_id) = row_u64(row, "building_entity_id") else {
-        return (0, String::new());
-    };
-    let Some(b) = st.row("building_state", building_id) else {
-        return (0, String::new());
-    };
-    let claim_id = row_u64(b, "claim_entity_id").unwrap_or(0);
-    if claim_id == 0 {
-        return (0, String::new());
-    }
-    let name = st
-        .row("claim_state", claim_id)
-        .map(|c| row_str(c, "name").unwrap_or("").to_string())
-        .unwrap_or_default();
-    (claim_id, name)
 }
 
 // ---- actions ----

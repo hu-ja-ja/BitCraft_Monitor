@@ -4,7 +4,7 @@
 use crate::game::StaticData;
 use crate::model::*;
 use crate::value::{row_key, timestamp_micros, Row};
-use std::collections::{HashMap, HashSet};
+use std::collections::{hash_map, hash_set, HashMap, HashSet};
 
 pub const MOVE_TOLERANCE: f64 = 500.0;
 const MOBILE_MOTION_CHAIN_MICROS: i64 = 500_000;
@@ -58,9 +58,44 @@ pub struct StickyEntry {
     pub work: StickyWork,
 }
 
+pub enum Rows<'a> {
+    Empty,
+    Indexed {
+        rows: &'a HashMap<u64, Row>,
+        keys: hash_set::Iter<'a, u64>,
+    },
+    Scan {
+        rows: hash_map::Values<'a, u64, Row>,
+        field: &'a str,
+        id: u64,
+    },
+}
+
+impl<'a> Iterator for Rows<'a> {
+    type Item = &'a Row;
+
+    fn next(&mut self) -> Option<Self::Item> {
+        match self {
+            Rows::Empty => None,
+            Rows::Indexed { rows, keys } => {
+                let rows = *rows;
+                keys.by_ref().find_map(|key| rows.get(key))
+            }
+            Rows::Scan { rows, field, id } => {
+                let field = *field;
+                let id = *id;
+                rows.by_ref().find(|row| row_u64(row, field) == Some(id))
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 pub struct Store {
     tables: HashMap<String, HashMap<u64, Row>>,
+    action_by_entity: HashMap<u64, HashSet<u64>>,
+    passive_by_owner: HashMap<u64, HashSet<u64>>,
+    placeable_by_owner: HashMap<u64, HashSet<u64>>,
     pub craft_project: HashMap<u64, u64>,
     pub last_craft: HashMap<u64, CraftRef>,
     completed: HashMap<u64, i64>,
@@ -105,8 +140,45 @@ impl Store {
         self.apply_idle_snapshot_locked(&next, at, static_data);
         let old_projects = self.craft_project.clone();
         self.tables = next;
+        self.rebuild_indices();
         self.craft_project = HashMap::new();
         self.apply_sticky_snapshot_locked(&old_projects);
+    }
+
+    fn rebuild_indices(&mut self) {
+        self.action_by_entity = collect_index(&self.tables, "player_action_state", "entity_id");
+        self.passive_by_owner =
+            collect_index(&self.tables, "passive_craft_state", "owner_entity_id");
+        self.placeable_by_owner = collect_index(&self.tables, "placeable_state", "owner_entity_id");
+    }
+
+    fn update_indices(&mut self, changes: &[Change]) {
+        for ch in changes {
+            match ch.table.as_str() {
+                "player_action_state" => update_index(
+                    &mut self.action_by_entity,
+                    ch.key,
+                    "entity_id",
+                    ch.before.as_ref(),
+                    ch.after.as_ref(),
+                ),
+                "passive_craft_state" => update_index(
+                    &mut self.passive_by_owner,
+                    ch.key,
+                    "owner_entity_id",
+                    ch.before.as_ref(),
+                    ch.after.as_ref(),
+                ),
+                "placeable_state" => update_index(
+                    &mut self.placeable_by_owner,
+                    ch.key,
+                    "owner_entity_id",
+                    ch.before.as_ref(),
+                    ch.after.as_ref(),
+                ),
+                _ => {}
+            }
+        }
     }
 
     fn apply_idle_snapshot_locked(
@@ -235,6 +307,7 @@ impl Store {
             }
             changes.extend(table_changes);
         }
+        self.update_indices(&changes);
         self.note_craft_project(&changes);
         self.apply_sticky_changes_locked(&changes);
         self.note_idle_activity_locked(&changes, at, static_data);
@@ -381,24 +454,28 @@ impl Store {
         for id in moved {
             self.sticky.remove(&id);
         }
-        let rows = self
-            .tables
-            .get("player_action_state")
-            .cloned()
-            .unwrap_or_default();
-        let mobile = self
-            .tables
-            .get("mobile_entity_state")
-            .cloned()
-            .unwrap_or_default();
-        for id in action_accounts {
-            self.apply_sticky_rows_locked(id, &rows, &mobile, None);
+        let mut pending = Vec::new();
+        {
+            let rows = self.tables.get("player_action_state");
+            let mobile = self.tables.get("mobile_entity_state");
+            for id in action_accounts {
+                if let Some((work, project)) = self.sticky_work_row_locked(id, rows, mobile, None) {
+                    pending.push((id, work, project));
+                }
+            }
         }
+        self.insert_sticky_work_locked(pending);
         self.sync_sticky_projects_locked();
         let keys: Vec<u64> = self.sticky.keys().copied().collect();
         for id in keys {
-            let work = self.sticky.get(&id).cloned().unwrap();
-            if sticky_target_deleted(changes, &work) && !self.work_target_present_locked(&work) {
+            let remove = self
+                .sticky
+                .get(&id)
+                .map(|work| {
+                    sticky_target_deleted(changes, work) && !self.work_target_present_locked(work)
+                })
+                .unwrap_or(false);
+            if remove {
                 self.sticky.remove(&id);
             }
         }
@@ -408,16 +485,15 @@ impl Store {
     }
 
     fn sync_sticky_projects_locked(&mut self) {
-        let ids: Vec<u64> = self.sticky.keys().copied().collect();
-        for id in ids {
-            let mut work = self.sticky.get(&id).cloned().unwrap();
+        let mut updates = Vec::new();
+        for (&id, work) in &self.sticky {
             if action_type(&work.row) != Some(ACTION_CRAFT) {
                 continue;
             }
             let Some(&project) = self.craft_project.get(&id) else {
                 continue;
             };
-            if project == 0 {
+            if project == 0 || work.project == project {
                 continue;
             }
             let Some(row) = self
@@ -433,8 +509,12 @@ impl Store {
             if !project_matches(row, building, recipe) {
                 continue;
             }
-            work.project = project;
-            self.sticky.insert(id, work);
+            updates.push((id, project));
+        }
+        for (id, project) in updates {
+            if let Some(work) = self.sticky.get_mut(&id) {
+                work.project = project;
+            }
         }
     }
 
@@ -532,23 +612,18 @@ impl Store {
     }
 
     fn apply_sticky_snapshot_locked(&mut self, old_projects: &HashMap<u64, u64>) {
-        let new_mobile = self
-            .tables
-            .get("mobile_entity_state")
-            .cloned()
-            .unwrap_or_default();
         let mut moved = HashSet::new();
         let mut offline = HashSet::new();
-        let sticky_ids: Vec<u64> = self.sticky.keys().copied().collect();
-        for id in sticky_ids {
-            let mut work = self.sticky.get(&id).cloned().unwrap();
-            if let Some(after) = new_mobile.get(&id) {
+        if let Some(new_mobile) = self.tables.get("mobile_entity_state") {
+            for (&id, work) in self.sticky.iter_mut() {
+                let Some(after) = new_mobile.get(&id) else {
+                    continue;
+                };
                 let pos = mobile_position(after);
                 if work.pos.ok && pos.ok && moved_from(&work.pos, &pos) {
                     moved.insert(id);
                 } else if !work.pos.ok && pos.ok {
                     work.pos = pos;
-                    self.sticky.insert(id, work);
                 }
             }
         }
@@ -562,26 +637,31 @@ impl Store {
         for id in moved {
             self.sticky.remove(&id);
         }
-        let actions = self
-            .tables
-            .get("player_action_state")
-            .cloned()
-            .unwrap_or_default();
-        if !actions.is_empty() {
-            let mut entities = HashSet::new();
-            for row in actions.values() {
-                if let Some(id) = row_u64(row, "entity_id") {
-                    entities.insert(id);
+        let mut pending = Vec::new();
+        {
+            let actions = self.tables.get("player_action_state");
+            let mobile = self.tables.get("mobile_entity_state");
+            if let Some(actions) = actions {
+                let mut entities = HashSet::new();
+                for row in actions.values() {
+                    if let Some(id) = row_u64(row, "entity_id") {
+                        entities.insert(id);
+                    }
+                }
+                for id in entities {
+                    if let Some((work, project)) =
+                        self.sticky_work_row_locked(id, Some(actions), mobile, Some(old_projects))
+                    {
+                        pending.push((id, work, project));
+                    }
                 }
             }
-            for id in entities {
-                self.apply_sticky_rows_locked(id, &actions, &new_mobile, Some(old_projects));
-            }
         }
-        if let Some(projects) = self.tables.get("progressive_action_state").cloned() {
-            let ids: Vec<u64> = self.sticky.keys().copied().collect();
-            for id in ids {
-                let work = self.sticky.get(&id).cloned().unwrap();
+        self.insert_sticky_work_locked(pending);
+        if let Some(projects) = self.tables.get("progressive_action_state") {
+            let mut remove = Vec::new();
+            let mut upserts = Vec::new();
+            for (&id, work) in &self.sticky {
                 if action_type(&work.row) != Some(ACTION_CRAFT) || work.project == 0 {
                     continue;
                 }
@@ -593,11 +673,17 @@ impl Store {
                             .unwrap_or(false)
                     })
                     .unwrap_or(false);
-                if !exists {
-                    self.sticky.remove(&id);
-                    continue;
+                if exists {
+                    upserts.push((id, work.project));
+                } else {
+                    remove.push(id);
                 }
-                self.craft_project.insert(id, work.project);
+            }
+            for id in remove {
+                self.sticky.remove(&id);
+            }
+            for (id, project) in upserts {
+                self.craft_project.insert(id, project);
             }
         }
         for id in offline {
@@ -605,43 +691,47 @@ impl Store {
         }
     }
 
-    fn apply_sticky_rows_locked(
-        &mut self,
+    fn sticky_work_row_locked(
+        &self,
         id: u64,
-        rows: &HashMap<u64, Row>,
-        mobile: &HashMap<u64, Row>,
+        rows: Option<&HashMap<u64, Row>>,
+        mobile: Option<&HashMap<u64, Row>>,
         preferred: Option<&HashMap<u64, u64>>,
-    ) {
+    ) -> Option<(StickyWork, u64)> {
+        let rows = rows?;
         let own: Vec<&Row> = rows
             .values()
             .filter(|r| row_u64(r, "entity_id") == Some(id))
             .collect();
         if own.is_empty() {
-            return;
+            return None;
         }
-        let Some(row) = select_action_row(&own) else {
-            return;
+        let row = select_action_row(&own)?;
+        let atype = action_type(row)?;
+        if !(is_work_action(atype) && !work_row_paused(row)) {
+            return None;
+        }
+        let mut work = StickyWork {
+            row: row.clone(),
+            pos: MobilePos::default(),
+            project: 0,
         };
-        let Some(atype) = action_type(row) else {
-            return;
-        };
-        if is_work_action(atype) && !work_row_paused(row) {
-            let mut work = StickyWork {
-                row: row.clone(),
-                pos: MobilePos::default(),
-                project: 0,
-            };
-            if atype == ACTION_CRAFT {
-                if let Some((_, building, recipe)) = craft_row_target(Some(row)) {
-                    work.project =
-                        self.resolve_craft_project_locked(id, building, recipe, preferred);
-                    if work.project != 0 {
-                        self.craft_project.insert(id, work.project);
-                    }
-                }
+        if atype == ACTION_CRAFT {
+            if let Some((_, building, recipe)) = craft_row_target(Some(row)) {
+                work.project = self.resolve_craft_project_locked(id, building, recipe, preferred);
             }
-            if let Some(m) = mobile.get(&id) {
-                work.pos = mobile_position(m);
+        }
+        if let Some(m) = mobile.and_then(|m| m.get(&id)) {
+            work.pos = mobile_position(m);
+        }
+        let project = work.project;
+        Some((work, project))
+    }
+
+    fn insert_sticky_work_locked(&mut self, works: Vec<(u64, StickyWork, u64)>) {
+        for (id, work, project) in works {
+            if project != 0 {
+                self.craft_project.insert(id, project);
             }
             self.sticky.insert(id, work);
         }
@@ -742,17 +832,30 @@ impl Store {
         self.tables.get(table).into_iter().flat_map(|m| m.values())
     }
 
-    pub fn iter_rows_where<'a>(
-        &'a self,
-        table: &'a str,
-        field: &'a str,
-        id: u64,
-    ) -> impl Iterator<Item = &'a Row> + 'a {
-        self.tables
-            .get(table)
-            .into_iter()
-            .flat_map(|m| m.values())
-            .filter(move |r| row_u64(r, field) == Some(id))
+    pub fn iter_rows_where<'a>(&'a self, table: &'a str, field: &'a str, id: u64) -> Rows<'a> {
+        let index = match (table, field) {
+            ("player_action_state", "entity_id") => Some(&self.action_by_entity),
+            ("passive_craft_state", "owner_entity_id") => Some(&self.passive_by_owner),
+            ("placeable_state", "owner_entity_id") => Some(&self.placeable_by_owner),
+            _ => None,
+        };
+        if let Some(index) = index {
+            let (Some(ids), Some(rows)) = (index.get(&id), self.tables.get(table)) else {
+                return Rows::Empty;
+            };
+            return Rows::Indexed {
+                rows,
+                keys: ids.iter(),
+            };
+        }
+        let Some(rows) = self.tables.get(table) else {
+            return Rows::Empty;
+        };
+        Rows::Scan {
+            rows: rows.values(),
+            field,
+            id,
+        }
     }
 
     pub fn sticky_work_for(&self, account: u64) -> Option<StickyWork> {
@@ -887,6 +990,47 @@ impl Store {
 
     pub fn craft_project(&self, account: u64) -> Option<u64> {
         self.craft_project.get(&account).copied()
+    }
+}
+
+fn collect_index(
+    tables: &HashMap<String, HashMap<u64, Row>>,
+    table: &str,
+    field: &str,
+) -> HashMap<u64, HashSet<u64>> {
+    let mut index: HashMap<u64, HashSet<u64>> = HashMap::new();
+    if let Some(rows) = tables.get(table) {
+        for (key, row) in rows {
+            if let Some(value) = row_u64(row, field) {
+                index.entry(value).or_default().insert(*key);
+            }
+        }
+    }
+    index
+}
+
+fn update_index(
+    index: &mut HashMap<u64, HashSet<u64>>,
+    row_key: u64,
+    field: &str,
+    before: Option<&Row>,
+    after: Option<&Row>,
+) {
+    let old = before.and_then(|row| row_u64(row, field));
+    let new = after.and_then(|row| row_u64(row, field));
+    if old == new {
+        return;
+    }
+    if let Some(old) = old {
+        if let Some(keys) = index.get_mut(&old) {
+            keys.remove(&row_key);
+            if keys.is_empty() {
+                index.remove(&old);
+            }
+        }
+    }
+    if let Some(new) = new {
+        index.entry(new).or_default().insert(row_key);
     }
 }
 
@@ -1067,4 +1211,126 @@ pub fn now_micros() -> i64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_micros() as i64)
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::value::Val;
+    use std::sync::Arc;
+
+    fn row(pairs: &[(&str, Val)]) -> Row {
+        let mut map = HashMap::new();
+        for (key, value) in pairs {
+            map.insert(Arc::from(*key), value.clone());
+        }
+        Arc::new(Val::Object(map))
+    }
+
+    fn update(table: &str, inserts: Vec<Row>, deletes: Vec<Row>) -> TableUpdate {
+        TableUpdate {
+            table: table.to_string(),
+            inserts,
+            deletes,
+            events: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn secondary_indices_follow_replace_and_apply() {
+        let mut store = Store::new();
+        store.replace_with(
+            &Batch {
+                tables: vec![
+                    update(
+                        "passive_craft_state",
+                        vec![
+                            row(&[
+                                ("entity_id", Val::UInt(10)),
+                                ("owner_entity_id", Val::UInt(1)),
+                            ]),
+                            row(&[
+                                ("entity_id", Val::UInt(11)),
+                                ("owner_entity_id", Val::UInt(1)),
+                            ]),
+                        ],
+                        Vec::new(),
+                    ),
+                    update(
+                        "player_action_state",
+                        vec![row(&[
+                            ("auto_id", Val::UInt(100)),
+                            ("entity_id", Val::UInt(1)),
+                        ])],
+                        Vec::new(),
+                    ),
+                ],
+                at_micros: 1,
+            },
+            None,
+        );
+        assert_eq!(
+            store
+                .iter_rows_where("passive_craft_state", "owner_entity_id", 1)
+                .count(),
+            2
+        );
+        assert_eq!(
+            store
+                .iter_rows_where("player_action_state", "entity_id", 1)
+                .count(),
+            1
+        );
+
+        store.apply_with(
+            &Batch {
+                tables: vec![
+                    update(
+                        "passive_craft_state",
+                        vec![row(&[
+                            ("entity_id", Val::UInt(10)),
+                            ("owner_entity_id", Val::UInt(2)),
+                        ])],
+                        vec![row(&[
+                            ("entity_id", Val::UInt(11)),
+                            ("owner_entity_id", Val::UInt(1)),
+                        ])],
+                    ),
+                    update(
+                        "player_action_state",
+                        vec![row(&[
+                            ("auto_id", Val::UInt(100)),
+                            ("entity_id", Val::UInt(2)),
+                        ])],
+                        Vec::new(),
+                    ),
+                ],
+                at_micros: 2,
+            },
+            None,
+        );
+        assert_eq!(
+            store
+                .iter_rows_where("passive_craft_state", "owner_entity_id", 1)
+                .count(),
+            0
+        );
+        let moved: Vec<u64> = store
+            .iter_rows_where("passive_craft_state", "owner_entity_id", 2)
+            .filter_map(|r| row_u64(r, "entity_id"))
+            .collect();
+        assert_eq!(moved, vec![10]);
+        assert_eq!(
+            store
+                .iter_rows_where("player_action_state", "entity_id", 1)
+                .count(),
+            0
+        );
+        assert_eq!(
+            store
+                .iter_rows_where("player_action_state", "entity_id", 2)
+                .count(),
+            1
+        );
+    }
 }

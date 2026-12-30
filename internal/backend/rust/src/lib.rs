@@ -464,6 +464,17 @@ mod tests {
                     }
                 }
             }
+            let mut snapshot_us = Vec::with_capacity(100);
+            for _ in 0..100 {
+                let started = std::time::Instant::now();
+                std::hint::black_box(hub.snapshot());
+                snapshot_us.push(started.elapsed().as_micros());
+            }
+            snapshot_us.sort_unstable();
+            eprintln!(
+                "snapshot_us p50={} p95={} max={}",
+                snapshot_us[50], snapshot_us[95], snapshot_us[99]
+            );
             eprintln!("=== traffic setup (initial sync, before reset) ===");
             eprintln!("{}", hub.traffic.report());
             for name in &scenarios {
