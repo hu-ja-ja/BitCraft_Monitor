@@ -37,9 +37,14 @@ passive crafts/growable placeables). A `Store` keeps:
 
 Row keys are table-specific (`value.rs: row_key`): `player_action_state` uses
 `auto_id`, `placeable_growth_timer` uses `scheduled_id`, and other tables use
-`entity_id`. Query-level ownership uses string keys (`query.rs:
-row_key_string`) with special cases for `user_region_state` (identity),
-`player_action_state` (`auto_id`), and `placeable_growth_timer` (`scheduled_id`).
+`entity_id`. Query-level ownership uses `query.rs: RowKey` (`Number(u64)` or
+`Identity([u8; 32])`): `user_region_state` is keyed by identity, while
+`player_action_state` and `placeable_growth_timer` use their numeric keys.
+
+`Store` also keeps secondary indices from `entity_id` to row keys for
+`player_action_state`, `passive_craft_state`, and `placeable_state`. They are
+rebuilt by `replace_with` and updated incrementally by `apply_with`.
+`iter_rows_where` uses these indices and scans other tables.
 
 Both batch entry points stamp the batch with the **server-adjusted time** when
 the caller did not supply one (`now_micros` fallback):

@@ -51,10 +51,10 @@ output.
      settings); update `internal/backend/rust/src/lib.rs` live-test fetch
      initializers and tests.
 4. **Store memory if needed.** Tables are stored automatically by name/key.
-   Tables without `entity_id` need key handling in both
-   `query.rs::row_key_string` and `value.rs::row_key`; numeric store keys are
-   `u64`. Update `Store` fields and both `replace_with` and `apply_with` paths
-   when adding memory (see [State and Events](state-and-events.mdx)).
+   Tables without `entity_id` need key handling in both `query.rs::row_key`
+   (returning `RowKey`) and `value.rs::row_key`; numeric store keys are `u64`.
+   Update `Store` fields and both `replace_with` and `apply_with` paths when
+   adding memory (see [State and Events](state-and-events.mdx)).
 5. **Derive UI values** in `internal/backend/rust/src/derive.rs` and add the
    field to the matching ABI struct in `internal/backend/backend.go`
    (`AccountView`, `CurrentAction`, etc.). Use integer microseconds for

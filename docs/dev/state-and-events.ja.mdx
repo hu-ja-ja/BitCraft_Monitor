@@ -36,9 +36,14 @@ Go 側が残りのスナップショット由来の候補を導出する方法�
 
 行キーはテーブルごとに異なります（`value.rs: row_key`）:
 `player_action_state` は `auto_id`、`placeable_growth_timer` は `scheduled_id`、
-その他は `entity_id` です。クエリ層の所有権は文字列キー（`query.rs: row_key_string`）を
-使い、`user_region_state`（identity）、`player_action_state`（`auto_id`）、
-`placeable_growth_timer`（`scheduled_id`）に特別扱いがあります。
+その他は `entity_id` です。クエリ層の所有権は `query.rs: RowKey`（`Number(u64)` または
+`Identity([u8; 32])`）を使い、`user_region_state` は identity、`player_action_state` と
+`placeable_growth_timer` はそれぞれの数値キーを使います。
+
+`Store` は `player_action_state`、`passive_craft_state`、`placeable_state` について
+`entity_id` から行キーへの副次インデックスも保持します。`replace_with` で作り直し、
+`apply_with` で差分更新します。`iter_rows_where` はこれらのインデックスを使い、
+それ以外のテーブルは走査します。
 
 両方のバッチ適用入口は、呼び出し側が時刻を渡さなければ**サーバー調整済み時刻**で
 バッチを印付けします（`now_micros` フォールバック）:

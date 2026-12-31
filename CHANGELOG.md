@@ -1,5 +1,16 @@
 # Changelog
 
+## 1.1.1
+
+### Improved
+
+- Reduced unnecessary backend work to lower memory use and improve responsiveness.
+
+### Fixed
+
+- Fixed Steam continuing to count playtime after BitCraft closed while the
+  Monitor window opened by Steam auto-launch stayed open.
+
 ## 1.1.0
 
 ### Added

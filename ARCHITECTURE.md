@@ -30,8 +30,8 @@ check it against `go.mod`, `mise.toml`, `mygo.json`, and
 
 | Item | Value |
 | --- | --- |
-| Code state | Commit [`76d6f650`](https://github.com/hu-ja-ja/BitCraft_Monitor/commit/76d6f650), 2026-12-30 |
-| Application version | `1.0.0`, from `mygo.json` |
+| Code state | Commit [`ce008565`](https://github.com/hu-ja-ja/BitCraft_Monitor/commit/ce008565), 2026-12-31 |
+| Application version | `1.1.1`, from `mygo.json` |
 | UI and process | Go `1.27.5`, MyGo `v1.0.0-beta.19` |
 | Backend | Rust `1.100.1`, `cdylib` crate `backend`, tokio 1 |
 | Relay protocol | SpacetimeDB v2 BSATN, `v2.bsatn.spacetimedb`, `compression=None`; schema query `version=9` |

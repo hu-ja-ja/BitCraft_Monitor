@@ -48,9 +48,9 @@ import { Steps } from '@astrojs/starlight/components';
    - `prefs.go::fetchOptions` で計算する（全体設定＋個別設定を持つ全アカウント）。
    - `internal/backend/rust/src/lib.rs` のライブテストの Fetch 初期化子とテストを更新。
 4. **必要ならストアの記憶を追加する。** テーブルは名前／キーで自動保存されます。
-   `entity_id` を持たないテーブルは `query.rs::row_key_string` と `value.rs::row_key` の
-   両方でキー処理が必要です。ストアの数値キーは `u64` です。記憶を足すときは
-   `Store` の項目と `replace_with`、`apply_with` 両経路を更新します
+   `entity_id` を持たないテーブルは `query.rs::row_key`（`RowKey` を返す）と
+   `value.rs::row_key` の両方でキー処理が必要です。ストアの数値キーは `u64` です。記憶を
+   足すときは `Store` の項目と `replace_with`、`apply_with` 両経路を更新します
    （[状態とイベント](state-and-events.ja.mdx) 参照）。
 5. **表示値を導出する。** `internal/backend/rust/src/derive.rs` で計算し、
    `internal/backend/backend.go` の対応する ABI 構造体（`AccountView`、
