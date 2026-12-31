@@ -3,14 +3,20 @@
 package main
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"time"
 	"unsafe"
 
+	"github.com/go-ole/go-ole"
+	"github.com/go-ole/go-ole/oleutil"
 	"golang.org/x/sys/windows"
 	"golang.org/x/sys/windows/registry"
 )
+
+const wmiStartTimeout = 5 * time.Second
 
 func systemUILocale() string {
 	langs, err := windows.GetUserPreferredUILanguages(windows.MUI_LANGUAGE_NAME)
@@ -44,6 +50,91 @@ func steamConfirmBox(title, text string) bool {
 	}
 	ret, _ := windows.MessageBox(0, message, caption, windows.MB_YESNO|windows.MB_ICONWARNING|windows.MB_DEFBUTTON2|windows.MB_SETFOREGROUND)
 	return ret == messageBoxYes
+}
+
+// startSteamUIProcess starts the Monitor UI through the local WMI service
+// instead of as a child of the Steam-launched process. Steam tracks the game
+// launcher's process tree, so a direct child UI would keep playtime counting
+// and receive the game's overlay after BitCraft exits.
+func startSteamUIProcess(exe string, args []string, dir string) (func() error, error) {
+	commandLine := windows.EscapeArg(exe)
+	for _, arg := range args {
+		commandLine += " " + windows.EscapeArg(arg)
+	}
+	if dir == "" {
+		dir = filepath.Dir(exe)
+	}
+	done := make(chan error, 1)
+	go func() { done <- startProcessThroughWMI(commandLine, dir) }()
+	select {
+	case err := <-done:
+		if err != nil {
+			return nil, err
+		}
+		return func() error { return nil }, nil
+	case <-time.After(wmiStartTimeout):
+		return nil, fmt.Errorf("WMI process start timed out after %s", wmiStartTimeout)
+	}
+}
+
+func startProcessThroughWMI(commandLine, dir string) error {
+	initialized := true
+	if err := ole.CoInitializeEx(0, ole.COINIT_MULTITHREADED); err != nil {
+		oleErr, ok := err.(*ole.OleError)
+		if !ok || oleErr.Code() != 1 { // S_FALSE means COM is already initialized on this thread.
+			return err
+		}
+		initialized = false
+	}
+	if initialized {
+		defer ole.CoUninitialize()
+	}
+	unknown, err := oleutil.CreateObject("WbemScripting.SWbemLocator")
+	if err != nil {
+		return fmt.Errorf("WMI locator: %w", err)
+	}
+	defer unknown.Release()
+	locator, err := unknown.QueryInterface(ole.IID_IDispatch)
+	if err != nil {
+		return err
+	}
+	defer locator.Release()
+	services, err := oleutil.CallMethod(locator, "ConnectServer", ".", `root\cimv2`)
+	if err != nil {
+		return fmt.Errorf("WMI connect: %w", err)
+	}
+	defer services.Clear()
+	process, err := oleutil.CallMethod(services.ToIDispatch(), "Get", "Win32_Process")
+	if err != nil {
+		return fmt.Errorf("WMI process class: %w", err)
+	}
+	defer process.Clear()
+	result, err := oleutil.CallMethod(process.ToIDispatch(), "Create", commandLine, dir)
+	if err != nil {
+		return fmt.Errorf("WMI process create: %w", err)
+	}
+	defer result.Clear()
+	code, err := variantInt(result)
+	if err != nil {
+		return fmt.Errorf("WMI process result: %w", err)
+	}
+	if code != 0 {
+		return fmt.Errorf("WMI process create returned %d", code)
+	}
+	return nil
+}
+
+func variantInt(v *ole.VARIANT) (int64, error) {
+	switch n := v.Value().(type) {
+	case int32:
+		return int64(n), nil
+	case uint32:
+		return int64(n), nil
+	case int64:
+		return n, nil
+	default:
+		return 0, fmt.Errorf("unexpected value %v", v.Value())
+	}
 }
 
 func steamIsRunning() bool { return processRunning("steam.exe") }

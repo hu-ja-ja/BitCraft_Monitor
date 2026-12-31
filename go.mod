@@ -5,6 +5,7 @@ go 1.27.5
 require (
 	git.sr.ht/~jackmordaunt/go-toast/v2 v2.0.3
 	github.com/egoist/mygo v1.0.0-beta.19
+	github.com/go-ole/go-ole v1.3.0
 	golang.org/x/sys v0.51.0
 )
 
@@ -12,7 +13,6 @@ require (
 	github.com/ProtonMail/go-crypto v1.4.1 // indirect
 	github.com/cloudflare/circl v1.6.5 // indirect
 	github.com/ebitengine/purego v0.11.3 // indirect
-	github.com/go-ole/go-ole v1.3.0 // indirect
 	github.com/go-text/typesetting v0.3.5 // indirect
 	github.com/klauspost/compress v1.20.5 // indirect
 	github.com/ulikunitz/xz v0.5.15 // indirect

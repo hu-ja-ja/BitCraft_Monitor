@@ -439,7 +439,7 @@ func TestRunSteamGame(t *testing.T) {
 	err := runSteamGameWith(
 		[]string{`P:\Game\BitCraft.exe`, "-high"},
 		func() (string, error) { return `C:\Apps\BitCraft Monitor.exe`, nil },
-		start, nil,
+		start, start, nil,
 	)
 	if err != nil {
 		t.Fatal(err)
@@ -462,6 +462,7 @@ func TestRunSteamGame(t *testing.T) {
 		[]string{`P:\Game\BitCraft.exe`},
 		func() (string, error) { failed = true; return "", nil },
 		func(string, []string, string) (func() error, error) { return nil, errors.New("cannot start game") },
+		start,
 		nil,
 	)
 	if err == nil || failed {
@@ -474,10 +475,10 @@ func TestRunSteamGame(t *testing.T) {
 		[]string{`P:\Game\BitCraft.exe`},
 		func() (string, error) { return `C:\Apps\BitCraft Monitor.exe`, nil },
 		func(exe string, args []string, dir string) (func() error, error) {
-			if exe == `C:\Apps\BitCraft Monitor.exe` {
-				return nil, errors.New("cannot start monitor")
-			}
 			return func() error { gameWaited = true; return nil }, nil
+		},
+		func(exe string, args []string, dir string) (func() error, error) {
+			return nil, errors.New("cannot start monitor")
 		},
 		func(err error) { monitorErr = err },
 	)

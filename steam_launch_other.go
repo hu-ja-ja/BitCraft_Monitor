@@ -2,6 +2,10 @@
 
 package main
 
+func startSteamUIProcess(exe string, args []string, dir string) (func() error, error) {
+	return startSteamProcess(exe, args, dir)
+}
+
 func steamIsRunning() bool { return false }
 
 func bitcraftIsRunning() bool { return false }

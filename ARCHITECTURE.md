@@ -488,8 +488,10 @@ applies to search results, history insertion, and toast clicks.
 Two headless startup modes are handled before the single-instance lock.
 `--launch-game <game> [args...]` is BitCraft's Steam launch command: a
 windowless Monitor process starts BitCraft as its child, starts the normal
-Monitor process, and waits for the game so Steam's running state and playtime
-match the game. `--remove-steam-launch`, used by the uninstaller, restores the
+Monitor process through the local WMI service so it stays outside Steam's
+process tree, and waits for the game so Steam's running state and playtime
+match the game without the UI keeping the game marked as running or receiving
+its overlay. `--remove-steam-launch`, used by the uninstaller, restores the
 Steam launch options without opening any window.
 
 1. `main` takes the single-instance lock before creating any overlay, tray, or
@@ -828,7 +830,9 @@ irreversible actions.
   installation (BitCraft Preview's per-user Steam stores and Sandboxie are out of scope),
   refuses to write while Steam or BitCraft is running, rejects existing `%command%` wrappers instead of rewriting them, verifies
   the edited value by re-parsing, and removes only its own hook. The uninstaller
-  asks the app to remove the hook before deleting its executable.
+  asks the app to remove the hook before deleting its executable. The Steam
+  launch command starts only its own executable through WMI, without a shell;
+  WMI launch failure or timeout is reported like a direct start failure.
 - Updates for installed builds use MyGo's signature verification with the
   Ed25519 and ML-DSA-65 public keys embedded in `mygo.json`. Private signing
   keys are kept outside the repository and supplied to release CI as secrets.

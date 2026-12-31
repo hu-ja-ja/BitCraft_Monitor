@@ -57,10 +57,11 @@ func startSteamProcess(exe string, args []string, dir string) (func() error, err
 }
 
 // runSteamGame starts BitCraft as a child, then starts the normal Monitor
-// instance. Staying alive until BitCraft exits keeps Steam's playtime and
-// running state tied to the game without a console window.
+// instance outside Steam's process tree. Staying alive until BitCraft exits
+// keeps Steam's playtime and running state tied to the game without a console
+// window, while the UI can outlive the game without Steam tracking it.
 func runSteamGame(args []string, log *slog.Logger) error {
-	return runSteamGameWith(args, os.Executable, startSteamProcess, func(err error) {
+	return runSteamGameWith(args, os.Executable, startSteamProcess, startSteamUIProcess, func(err error) {
 		if log != nil {
 			log.Warn("monitor launch failed", "err", err)
 		}
@@ -68,7 +69,7 @@ func runSteamGame(args []string, log *slog.Logger) error {
 	})
 }
 
-func runSteamGameWith(args []string, monitorExe func() (string, error), start steamProcessStarter, monitorFailed func(error)) error {
+func runSteamGameWith(args []string, monitorExe func() (string, error), start, startUI steamProcessStarter, monitorFailed func(error)) error {
 	if len(args) == 0 {
 		return errors.New("missing game command")
 	}
@@ -81,7 +82,7 @@ func runSteamGameWith(args []string, monitorExe func() (string, error), start st
 		if monitorFailed != nil {
 			monitorFailed(err)
 		}
-	} else if waitUI, err := start(exe, nil, ""); err != nil {
+	} else if waitUI, err := startUI(exe, nil, ""); err != nil {
 		if monitorFailed != nil {
 			monitorFailed(err)
 		}
